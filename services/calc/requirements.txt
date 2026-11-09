@@ -1,0 +1,19 @@
+# Exact versions, including what the three direct dependencies pull in, so every install computes with the same code.
+# To upgrade: change the direct pins, install into a fresh venv, run the tests, then copy `pip freeze` back here.
+fastapi==0.162.0
+uvicorn==0.54.0
+pypdf==5.1.0
+
+annotated-doc==0.0.5
+annotated-types==0.8.0
+anyio==4.15.1
+click==8.5.0
+colorama==0.4.6
+h11==0.16.0
+idna==3.20
+opentelemetry-api==1.45.2
+pydantic==2.14.2
+pydantic_core==2.50.2
+starlette==1.10.0
+typing-inspection==0.4.4
+typing_extensions==4.16.0

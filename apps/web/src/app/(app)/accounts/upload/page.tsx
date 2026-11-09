@@ -1,0 +1,476 @@
+'use client';
+
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Download, Trash2, X } from 'lucide-react';
+import Link from 'next/link';
+import { useEffect, useMemo, useState } from 'react';
+import { Card, EmptyState, ErrorState, Field, FinancialContext, FormError, Money, PageHeader, Skeleton, StatusBadge } from '@/components/ui';
+import { api, formatDate } from '@/lib/api';
+import { useWorkspace } from '@/lib/context';
+import { readFile } from '@/lib/files';
+import { UploadSummaryCard } from './upload-summary';
+
+type Line = { kind_code: string; line_key: string; label: string; amounts: (string | null)[]; treatment: string | null; account_id: string | null; remembered: boolean };
+
+
+function NewAccount({ statement, options, onCreated }: { statement: string; options: any; onCreated: (id: string) => void }) {
+  const client = useQueryClient();
+  const [form, setForm] = useState({ code: '', name: '', subtype: '' });
+  const subtypes = options.subtypes.filter((s: any) => statement === 'TB' || s.statement === statement);
+  const create = useMutation<any>({
+    mutationFn: () => api('/accounts', { method: 'POST', body: { ...form, cashFlowTag: subtypes.find((s: any) => s.code === form.subtype)?.default_cash_flow_tag } }),
+    onSuccess: (r) => { client.invalidateQueries({ queryKey: ['statement-options'] }); onCreated(r.id); },
+  });
+  return (
+    <span className="mt-1 flex flex-wrap items-end gap-1">
+      <input aria-label="New account code" placeholder="Code" className="field w-20" value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} />
+      <input aria-label="New account name" placeholder="Name" className="field w-40" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+      <select aria-label="Classification" className="field" value={form.subtype} onChange={(e) => setForm({ ...form, subtype: e.target.value })}><option value="">Classification…</option>{subtypes.map((s: any) => <option key={s.code} value={s.code}>{s.label}</option>)}</select>
+      <button type="button" className="btn" disabled={!form.code || !form.name || !form.subtype || create.isPending} onClick={() => create.mutate()}>Create</button>
+      <FormError error={create.error} />
+    </span>
+  );
+}
+
+/** What the posted figures say, read back from the ledger by the same reports every module uses. */
+function AnalysisResults({ periodEnd }: { periodEnd: string }) {
+  const { entity, periods, setPeriodId, user } = useWorkspace();
+  const period = useMemo(() => {
+    if (!periodEnd) return undefined;
+    const t = new Date(`${periodEnd.slice(0, 10)}T12:00:00Z`).getTime();
+    return periods.find((p) => {
+      const s = new Date(p.start_date).getTime();
+      const e = new Date(p.end_date).getTime();
+      return (s - 86_400_000) <= t && t <= (e + 86_400_000);
+    }) ?? periods.find((p) => p.name.includes(periodEnd.slice(0, 4)) && p.has_postings) ?? periods.find((p) => p.has_postings);
+  }, [periods, periodEnd]);
+  useEffect(() => { if (period) setPeriodId(period.id); }, [period?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const q = period ? `entityId=${entity.id}&periodId=${period.id}&view=ytd` : '';
+  const income = useQuery<any>({ queryKey: ['statement', 'income-statement', entity.id, period?.id, 'ytd', 'year'], queryFn: () => api(`/reports/income-statement?${q}&compare=year`), enabled: Boolean(period) });
+  const balance = useQuery<any>({ queryKey: ['statement', 'balance-sheet', entity.id, period?.id, 'analysis'], queryFn: () => api(`/reports/balance-sheet?entityId=${entity.id}&periodId=${period!.id}`), enabled: Boolean(period) });
+  const ratios = useQuery<any>({ queryKey: ['analysis', 'ratios', entity.id, period?.id, 'ytd'], queryFn: () => api(`/analysis/ratios?${q}&compare=year`), enabled: Boolean(period) });
+  if (!period) return <Skeleton rows={4} />;
+  const totals = (d: any) => (d?.rows ?? []).filter((r: any) => r.kind === 'total');
+  const shownRatios = (ratios.data?.ratios ?? []).filter((r: any) => r.value !== null).slice(0, 10);
+  const links: [string, string][] = [['/accounts/statements', 'Financial statements'], ['/analysis/ratios', 'Ratios'], ['/analysis/overview', 'Financial analysis'], ['/planning/variance', 'FP&A'], ['/corporate/football-field', 'Valuation'], ['/risk', 'Risk']];
+  return (
+    <div className="space-y-3 p-4">
+      <p className="text-[13px] text-ink-2">Year to date ending {formatDate(periodEnd, user.locale)}, {entity.functional_currency}, from the posted figures. Every report, ratio, plan, valuation and risk measure now reads them.</p>
+      <div className="grid gap-4 lg:grid-cols-3">
+        {[['Income statement', income], ['Balance sheet', balance]].map(([title, query]: any) => (
+          <div key={title} className="min-w-0 rounded-card border border-line">
+            <p className="border-b border-line px-3 py-2 text-[13px] font-semibold">{title}</p>
+            {query.error ? <ErrorState error={query.error} onRetry={() => query.refetch()} /> : !query.data ? <Skeleton rows={4} /> : (
+              <table className="fin-table"><tbody>{totals(query.data).map((r: any) => (
+                <tr key={r.key} className={r.emphasis ? 'font-semibold' : ''}><td>{r.label}</td><td className="num"><Money value={r.current} signed /></td></tr>
+              ))}</tbody></table>
+            )}
+          </div>
+        ))}
+        <div className="min-w-0 rounded-card border border-line">
+          <p className="border-b border-line px-3 py-2 text-[13px] font-semibold">Key ratios</p>
+          {ratios.error ? <ErrorState error={ratios.error} onRetry={() => ratios.refetch()} /> : !ratios.data ? <Skeleton rows={4} /> : shownRatios.length ? (
+            <table className="fin-table"><tbody>{shownRatios.map((r: any) => (
+              <tr key={r.key ?? r.label}><td>{r.label}</td><td className="num">{r.value}{r.suffix ?? ''}</td></tr>
+            ))}</tbody></table>
+          ) : <p className="p-3 text-[13px] text-ink-2">No ratio can be worked out from these figures yet.</p>}
+        </div>
+      </div>
+      <p className="flex flex-wrap gap-x-4 gap-y-1 text-[13px]">{links.map(([href, label]) => <Link key={href} className="text-accent hover:underline" href={href}>{label}</Link>)}</p>
+    </div>
+  );
+}
+
+function Mapping({ id, options }: { id: string; options: any }) {
+  const { can, user, entity } = useWorkspace();
+  const client = useQueryClient();
+  const upload = useQuery<any>({ queryKey: ['statement-import', id], queryFn: () => api(`/statement-imports/${id}`) });
+  const preview = useQuery<any>({ queryKey: ['statement-preview', id], queryFn: () => api(`/statement-imports/${id}/preview`) });
+  const [lines, setLines] = useState<Record<string, { treatment: string | null; accountId: string | null }>>({});
+  const [columns, setColumns] = useState<Record<string, string | null>>({});
+  const [creating, setCreating] = useState<string | null>(null);
+  const [kind, setKind] = useState('AUTO');
+
+  const formatDateInputValue = (val: any, heading?: string): string => {
+    if (val) {
+      const str = String(val);
+      if (/^\d{4}-\d{2}-\d{2}/.test(str)) {
+        const d = str.slice(0, 10);
+        if (d >= '1970-01-01' && d <= '2099-12-31') return d;
+      }
+    }
+    if (heading) {
+      const match = heading.match(/\b(20\d{2})[-/](0[1-9]|1[0-2])[-/](0[1-9]|[12]\d|3[01])\b/);
+      if (match) return `${match[1]}-${match[2]}-${match[3]}`;
+      const iso = heading.match(/\b(20\d{2}-\d{2}-\d{2})\b/);
+      if (iso) return iso[1];
+    }
+    return '';
+  };
+
+  useEffect(() => {
+    if (!upload.data) return;
+    setLines(Object.fromEntries(upload.data.lines.map((l: Line) => [`${l.kind_code}|${l.line_key}`, { treatment: l.treatment, accountId: l.account_id }])));
+    setColumns(Object.fromEntries(upload.data.columns.map((c: any) => [`${c.kind_code}|${c.column_no}`, formatDateInputValue(c.period_end, c.heading) || null])));
+  }, [upload.data]);
+  const refresh = () => {
+    client.invalidateQueries({ queryKey: ['statement-import', id] });
+    client.invalidateQueries({ queryKey: ['statement-preview', id] });
+    client.invalidateQueries({ queryKey: ['statement-imports'] });
+    client.refetchQueries({ queryKey: ['statement-import', id] });
+    client.refetchQueries({ queryKey: ['statement-preview', id] });
+  };
+  const [summary, setSummary] = useState<any>(null);
+  const afterMapping = (r: any) => { setSummary(r); client.invalidateQueries({ queryKey: ['statement-options'] }); refresh(); };
+  // Files are read one after another, so each sees what the previous ones added; the results are shown together.
+  const addFile = useMutation<any[], Error, File[]>({
+    mutationFn: async (files: File[]) => {
+      const results: any[] = [];
+      for (const file of files) {
+        try {
+          const r = await api(`/statement-imports/${id}/files`, { method: 'POST', body: { kindCode: kind, fileName: file.name, ...(await readFile(file)) } });
+          results.push({ file: file.name, ...r });
+        } catch (error) {
+          results.push({ file: file.name, error: (error as Error).message });
+        }
+      }
+      return results;
+    },
+    onSuccess: (results: any[]) => {
+      const ok = results.filter((r) => !r.error);
+      const firstWithProfile = ok.find((r) => r.company_profile);
+      afterMapping({
+        files: results,
+        detected_trial_balance: ok.some((r) => r.detected_trial_balance),
+        balanced: ok.some((r) => r.balanced === false) ? false : ok.some((r) => r.balanced) ? true : null,
+        lines: ok.reduce((n, r) => n + (r.lines ?? 0), 0), columns: Math.max(0, ...ok.map((r) => r.columns ?? 0)),
+        auto_map: { mapped: ok.reduce((n, r) => n + (r.auto_map?.mapped ?? 0), 0), created: ok.flatMap((r) => r.auto_map?.created ?? []), unmatched: ok.flatMap((r) => r.auto_map?.unmatched ?? []) },
+        company_profile: firstWithProfile?.company_profile ?? null,
+      });
+    },
+  });
+  const remap = useMutation<any, Error>({
+    mutationFn: () => api(`/statement-imports/${id}/auto-map`, { method: 'POST', body: {} }),
+    onSuccess: (r: any[]) => afterMapping({ auto_map: { mapped: r.reduce((n, k) => n + k.mapped, 0), created: r.flatMap((k) => k.created), unmatched: r.flatMap((k) => k.unmatched) } }),
+  });
+  const save = useMutation({
+    mutationFn: (extra: object = {}) => api(`/statement-imports/${id}`, {
+      method: 'PATCH',
+      body: {
+        ...extra,
+        columns: Object.entries(columns).map(([k, v]) => { const [kindCode, n] = k.split('|'); return { kindCode, columnNo: Number(n), periodEnd: v || null }; }),
+        lines: Object.entries(lines).map(([k, v]) => { const [kindCode, lineKey] = k.split('|'); return { kindCode, lineKey, treatment: v.treatment, accountId: v.treatment === 'ACCOUNT' ? v.accountId : null }; }),
+      },
+    }),
+    onSuccess: refresh,
+  });
+  const [analysed, setAnalysed] = useState<any>(null);
+  const analyse = useMutation<any, Error>({
+    mutationFn: async () => { await save.mutateAsync({}); return api(`/statement-imports/${id}/analyse`, { method: 'POST', body: {} }); },
+    onSuccess: (r) => { setAnalysed(r); client.invalidateQueries({ queryKey: ['periods'] }); refresh(); },
+  });
+  const approve = useMutation({ mutationFn: () => api(`/statement-imports/${id}/approve`, { method: 'POST', body: {} }), onSuccess: refresh });
+  const reject = useMutation({ mutationFn: () => { const reason = window.prompt('Why send it back?'); return reason ? api(`/statement-imports/${id}/reject`, { method: 'POST', body: { reason } }) : Promise.resolve(); }, onSuccess: refresh });
+  const clearUpload = useMutation({
+    mutationFn: () => api(`/statement-imports/${id}/clear`, { method: 'POST', body: {} }),
+    onSuccess: () => { setSummary(null); refresh(); },
+  });
+  const deleteCol = useMutation({
+    mutationFn: ({ kindCode, columnNo }: { kindCode: string; columnNo: number }) =>
+      api(`/statement-imports/${id}/columns/${kindCode}/${columnNo}`, { method: 'DELETE' }),
+    onSuccess: refresh,
+  });
+  const u = upload.data;
+  const editable = u && ['DRAFT', 'REJECTED'].includes(u.status) && can('statements.import');
+  const byKind = useMemo(() => options.kinds.map((k: any) => ({ ...k, lines: (u?.lines ?? []).filter((l: Line) => l.kind_code === k.code), cols: (u?.columns ?? []).filter((c: any) => c.kind_code === k.code) })), [u, options.kinds]);
+  if (upload.error) return <ErrorState error={upload.error} onRetry={() => upload.refetch()} />;
+  if (!u) return <Skeleton rows={8} />;
+  const p = preview.data;
+  return (
+    <div className="space-y-4">
+      <Card
+        title={u.title}
+        actions={
+          <div className="flex items-center gap-2">
+            <StatusBadge status={u.status} />
+            {editable && u.lines.length > 0 && (
+              <button
+                type="button"
+                className="btn text-xs text-rose-600 hover:bg-rose-50 border-rose-200 inline-flex items-center gap-1"
+                disabled={clearUpload.isPending}
+                onClick={() => {
+                  if (window.confirm('Clear all uploaded statements and columns in this draft to start fresh?')) {
+                    clearUpload.mutate();
+                  }
+                }}
+              >
+                <Trash2 size={13} />
+                <span>{clearUpload.isPending ? 'Clearing…' : 'Clear statements'}</span>
+              </button>
+            )}
+          </div>
+        }
+      >
+        <div className="grid gap-3 p-4 sm:grid-cols-3">
+          <Field label="Each column covers">
+            <select disabled={!editable} className="field w-full" value={u.frequency_code} onChange={(e) => save.mutate({ frequencyCode: e.target.value })}>{options.frequencies.map((f: any) => <option key={f.code} value={f.code}>{f.label}</option>)}</select>
+          </Field>
+          <Field label="Retained earnings account" hint="Takes the balancing figure each period.">
+            <select disabled={!editable} className="field w-full" value={u.retained_account_id ?? ''} onChange={(e) => save.mutate({ retainedAccountId: e.target.value })}>{options.accounts.filter((a: any) => a.statement === 'BS').map((a: any) => <option key={a.id} value={a.id}>{a.code} {a.name}</option>)}</select>
+          </Field>
+          <label className="flex items-center gap-2 self-end text-[13px]"><input type="checkbox" disabled={!editable} checked={u.expenses_negative} onChange={(e) => save.mutate({ expensesNegative: e.target.checked })} /> Expenses are shown as negative numbers or in brackets</label>
+        </div>
+        {editable && (
+          <div className="flex flex-wrap items-end gap-2 border-t border-line p-4">
+            <Field label="Statement"><select className="field" value={kind} onChange={(e) => setKind(e.target.value)}><option value="AUTO">Detect automatically</option>{options.kinds.map((k: any) => <option key={k.code} value={k.code}>{k.label}</option>)}</select></Field>
+            <Field label="Files (.csv, .xlsx or .pdf)" hint="Choose one or several. Every sheet of a workbook is read: trial balances by their Debit and Credit columns, statements by their names. Later years are added beside earlier ones."><input type="file" multiple accept=".csv,.xlsx,.pdf" className="field" onChange={(e) => { const list = Array.from(e.target.files ?? []); if (list.length) addFile.mutate(list); e.target.value = ''; }} /></Field>
+            {addFile.isPending && <span className="pb-2 text-[13px] text-ink-2">Reading every sheet and matching lines…</span>}
+            <FormError error={addFile.error} />
+          </div>
+        )}
+        {summary && (
+          <div className="border-t border-line p-4">
+            <UploadSummaryCard
+              summary={summary}
+              options={options}
+              currentEntityName={entity.name}
+              onDismiss={() => setSummary(null)}
+            />
+          </div>
+        )}
+      </Card>
+
+      {byKind.filter((k: any) => k.lines.length).map((k: any) => (
+        <Card key={k.code} title={k.label} actions={editable && k.statement && <button className="btn" disabled={remap.isPending} onClick={() => remap.mutate()}>{remap.isPending ? 'Matching…' : 'Map automatically'}</button>}>
+          <div className="overflow-auto">
+            <table className="fin-table">
+              <thead>
+                <tr><th>Line</th>{k.cols.map((c: any) => (
+                  <th key={c.column_no} className="num">
+                    <div className="flex items-center justify-end gap-1.5">
+                      <span>{c.heading}</span>
+                      {editable && (
+                        <button
+                          type="button"
+                          className="rounded p-0.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                          title={`Delete column ${c.heading}`}
+                          disabled={deleteCol.isPending}
+                          onClick={() => {
+                            if (window.confirm(`Delete column "${c.heading}" and its figures from this statement?`)) {
+                              deleteCol.mutate({ kindCode: k.code, columnNo: c.column_no });
+                            }
+                          }}
+                        >
+                          <X size={13} />
+                        </button>
+                      )}
+                    </div>
+                    <input aria-label={`Period end for ${c.heading}`} type="date" disabled={!editable} className="field mt-1 block w-36 ms-auto" value={columns[`${k.code}|${c.column_no}`] ?? ''} onChange={(e) => setColumns({ ...columns, [`${k.code}|${c.column_no}`]: e.target.value || null })} />
+                  </th>
+                ))}<th>Treatment</th></tr>
+              </thead>
+              <tbody>
+                {k.lines.map((l: Line) => {
+                  const key = `${l.kind_code}|${l.line_key}`;
+                  const v = lines[key] ?? { treatment: null, accountId: null };
+                  const value = v.treatment === 'ACCOUNT' ? v.accountId ?? '' : v.treatment ? `__${v.treatment}` : '';
+                  return (
+                    <tr key={key} className={v.treatment === 'IGNORE' ? 'text-ink-3' : ''}>
+                      <td>{l.label}{l.remembered && <span className="block text-[11px] text-ink-3">Saved for this company</span>}</td>
+                      {l.amounts.map((a, n) => <td key={n} className="num">{a === null ? '—' : <Money value={a} />}</td>)}
+                      <td>
+                        <select aria-label={`Treatment of ${l.label}`} disabled={!editable} className={`field w-64 ${!v.treatment ? 'border-warning' : ''}`} value={value} onChange={(e) => {
+                          const next = e.target.value;
+                          if (next === '__NEW') { setCreating(key); return; }
+                          setLines({ ...lines, [key]: next.startsWith('__') ? { treatment: next.slice(2), accountId: null } : next ? { treatment: 'ACCOUNT', accountId: next } : { treatment: null, accountId: null } });
+                        }}>
+                          <option value="">Choose…</option>
+                          {k.statement ? <>
+                            <option value="__IGNORE">Subtotal or heading: ignore</option>
+                            {can('accounts.manage') && <option value="__NEW">Create a new account…</option>}
+                            {options.accounts.filter((a: any) => k.statement === 'TB' || a.statement === k.statement).map((a: any) => <option key={a.id} value={a.id}>{a.code} {a.name}</option>)}
+                          </> : <>
+                            <option value="__IGNORE">For reference only</option>
+                            <option value="__NET_CASH_CHANGE">Net change in cash: check it</option>
+                          </>}
+                        </select>
+                        {creating === key && k.statement && <NewAccount statement={k.statement} options={options} onCreated={(accountId) => { setLines({ ...lines, [key]: { treatment: 'ACCOUNT', accountId } }); setCreating(null); }} />}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      ))}
+
+      {u.lines.length > 0 ? (
+        <Card
+          title={u.status === 'POSTED' ? 'Posted Figures' : 'What will be posted'}
+          actions={
+            u.status === 'SUBMITTED' && !u.approval_required && can('statements.import') ? (
+              <button className="btn btn-primary shadow-xs font-semibold px-4" disabled={analyse.isPending} onClick={() => analyse.mutate()}>
+                {analyse.isPending ? 'Analysing…' : 'Analyse'}
+              </button>
+            ) : editable && (
+              <span className="flex items-center gap-2">
+                <button className="btn" disabled={save.isPending} onClick={() => save.mutate({})}>
+                  Save mapping
+                </button>
+                <button
+                  className="btn btn-primary shadow-xs font-semibold px-4 inline-flex items-center gap-1.5"
+                  disabled={analyse.isPending || Boolean(p?.problems?.length)}
+                  onClick={() => analyse.mutate()}
+                  title={p?.problems?.length ? `Resolve ${p.problems.length} issue(s) before posting` : 'Analyse statement figures and post to General Ledger'}
+                >
+                  <span>{analyse.isPending ? 'Analysing…' : u.approval_required ? 'Analyse and send for approval' : 'Analyse'}</span>
+                </button>
+              </span>
+            )
+          }
+        >
+          <FormError error={save.error ?? analyse.error ?? approve.error ?? reject.error ?? remap.error} />
+          {u.status === 'SUBMITTED' && can('journal.approve') && u.created_by !== user.id && (
+            <div className="flex gap-2 p-4"><button className="btn btn-primary" disabled={approve.isPending} onClick={() => approve.mutate()}>Approve and post</button><button className="btn" onClick={() => reject.mutate()}>Send back</button></div>
+          )}
+          {u.status === 'SUBMITTED' && u.created_by === user.id && <p className="p-4 text-[13px] text-ink-2">A second person approves before these figures post.</p>}
+          {preview.error && <ErrorState error={preview.error} onRetry={() => preview.refetch()} />}
+          {u.status === 'POSTED' ? (
+            <p className="p-4 text-[13px]">These figures are in the ledger. Upload a corrected file into a new upload to post only the differences.</p>
+          ) : u.status === 'SUBMITTED' && !u.approval_required ? (
+            <p className="p-4 text-[13px]">Sent for approval before your organisation stopped requiring it. Analyse posts it now.</p>
+          ) : p && (p.problems.length ? (
+            <ul className="list-disc p-4 ps-8 text-[13px] text-warning">{p.problems.map((x: string) => <li key={x}>{x}</li>)}</ul>
+          ) : p.nothing_to_post ? <EmptyState title="Nothing to post">The ledger already holds these figures.</EmptyState> : (
+            <div className="overflow-auto">
+              <table className="fin-table">
+                <thead><tr><th>Period ended</th><th className="num">Profit</th><th className="num">To retained earnings</th><th>Cash flow check</th><th className="num">Lines</th></tr></thead>
+                <tbody>{p.periods.map((x: any) => (
+                  <tr key={x.period_end}>
+                    <td>{formatDate(x.period_end, user.locale)}</td><td className="num"><Money value={x.profit} /></td><td className="num"><Money value={x.balancing_to_retained} /></td>
+                    <td>{x.cash_agrees === null ? 'Not checked' : x.cash_agrees ? 'Agrees' : <span className="text-negative">Stated {x.cash_change_stated}, derived {x.cash_change_derived}</span>}</td>
+                    <td className="num">{x.lines.length}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
+          ))}
+          {analysed?.approval_required && <p className="p-4 text-[13px]">Sent for approval. Your organisation asks a second person to approve uploaded figures before they post; change this under Organisation Settings.</p>}
+          {u.journals.length > 0 && <p className="p-4 text-[13px]">Journals: {u.journals.map((j: any) => <Link key={j.journal_id} className="me-2 text-accent hover:underline" href={`/accounts/journals/${j.journal_id}`}>{j.number ?? j.period_end} ({j.status.toLowerCase().replace('_', ' ')})</Link>)}</p>}
+        </Card>
+      ) : (
+        <Card>
+          <div className="flex flex-col items-center justify-center p-8 text-center text-ink-2">
+            <span className="flex size-12 items-center justify-center rounded-xl bg-slate-100 text-slate-500 mb-3">
+              <Download size={22} className="rotate-180" />
+            </span>
+            <h3 className="text-sm font-semibold text-ink">Upload Financial Statements or Trial Balance</h3>
+            <p className="max-w-md text-[13px] mt-1 text-ink-3">
+              Select one or more Excel (.xlsx), CSV or PDF files above to import. Once parsed, statement lines and the <strong className="text-ink">Analyse</strong> button will appear here to verify mappings and post figures to the General Ledger.
+            </p>
+          </div>
+        </Card>
+      )}
+      {p?.checks && p.periods.length > 0 && u.status !== 'POSTED' && <ValidationChecks preview={p} />}
+      {(u.status === 'POSTED' || (analysed && !analysed.approval_required)) && (u.journals.length > 0 || analysed?.period_ends?.length > 0) && (
+        <Card title="Analysis">
+          <AnalysisResults periodEnd={(analysed?.period_ends?.length ? analysed.period_ends : u.journals.map((j: any) => String(j.period_end).slice(0, 10))).slice(-1)[0]} />
+        </Card>
+      )}
+    </div>
+  );
+}
+
+const CHECK_TONE: Record<string, string> = { PASS: 'bg-positive-soft text-positive', FAIL: 'bg-negative-soft text-negative', NOT_RUN: 'bg-subtle text-ink-2' };
+const CHECK_LABEL: Record<string, string> = { PASS: 'Pass', FAIL: 'Fail', NOT_RUN: 'Not run' };
+
+/** Each validation check by period. Critical failures stop posting; a check without the figures it needs says so rather than passing. */
+function ValidationChecks({ preview }: { preview: any }) {
+  const { user } = useWorkspace();
+  const periods: any[] = preview.periods;
+  const result = (code: string, period: any) => period.checks.find((c: any) => c.code === code);
+  const failed = preview.checks.filter((d: any) => periods.some((p) => result(d.code, p)?.status === 'FAIL'));
+  return (
+    <Card title="Validation checks">
+      <div className="overflow-auto">
+        <table className="fin-table text-[13px]">
+          <thead><tr><th>Check</th><th>Severity</th>{periods.map((p) => <th key={p.period_end}>{formatDate(p.period_end, user.locale)}</th>)}</tr></thead>
+          <tbody>{preview.checks.map((d: any) => (
+            <tr key={d.code}>
+              <td><span className="font-medium">{d.code} {d.name}</span><span className="block text-[12px] text-ink-2">{d.description}</span></td>
+              <td><span className={`rounded-full px-2 py-0.5 text-[12px] ${d.severity === 'CRITICAL' ? 'bg-negative-soft text-negative' : d.severity === 'HIGH' ? 'bg-warning-soft text-warning' : 'bg-subtle text-ink-2'}`}>{d.severity.toLowerCase()}</span></td>
+              {periods.map((p) => {
+                const r = result(d.code, p);
+                if (!d.is_implemented || !r) return <td key={p.period_end} className="text-[12px] text-ink-3">Not yet available</td>;
+                const detail = [r.expected !== null && `Expected ${r.expected}`, r.actual !== null && `actual ${r.actual}`, r.difference !== null && `difference ${r.difference}`, r.note].filter(Boolean).join(', ');
+                return <td key={p.period_end} title={detail}><span className={`rounded-full px-2 py-0.5 text-[12px] font-medium ${CHECK_TONE[r.status]}`}>{CHECK_LABEL[r.status]}</span>{r.status === 'FAIL' && r.difference !== null && <span className="ms-2 tabular text-[12px] text-negative">{r.difference}</span>}</td>;
+              })}
+            </tr>
+          ))}</tbody>
+        </table>
+      </div>
+      {failed.length > 0 && (
+        <ul className="space-y-1 border-t border-line p-4 text-[13px]">
+          {failed.map((d: any) => <li key={d.code}><span className="font-medium">{d.code}:</span> {d.resolution}</li>)}
+        </ul>
+      )}
+    </Card>
+  );
+}
+
+export default function UploadStatementsPage() {
+  const { entity, can, user } = useWorkspace();
+  const client = useQueryClient();
+  const options = useQuery<any>({ queryKey: ['statement-options'], queryFn: () => api('/statement-imports/options'), enabled: can('statements.import') });
+  const list = useQuery<any[]>({ queryKey: ['statement-imports', entity.id], queryFn: () => api(`/statement-imports?entityId=${entity.id}`) });
+  const [open, setOpen] = useState<string | null>(null);
+  const [title, setTitle] = useState('');
+  // ?import=<id> opens that upload, so other pages can hand over to it.
+  useEffect(() => setOpen(new URLSearchParams(window.location.search).get('import')), [entity.id]);
+  const create = useMutation<any>({ mutationFn: () => api('/statement-imports', { method: 'POST', body: { entityId: entity.id, title } }), onSuccess: (r) => { setTitle(''); setOpen(r.id); client.invalidateQueries({ queryKey: ['statement-imports'] }); } });
+  return (
+    <>
+      <PageHeader
+        title="Upload financial statements"
+        description="Upload a company's trial balance, or its income statement, balance sheet and cash flow. Lines are matched to accounts automatically; Analyse posts the figures, and every report, ratio, plan, valuation and risk measure uses them."
+        actions={
+          <div className="flex items-center gap-2">
+            <a
+              href="/FinAI_CA_Complete_Financial_Upload_Template.xlsx"
+              download="FinAI_CA_Complete_Financial_Upload_Template.xlsx"
+              className="btn inline-flex items-center gap-1.5 font-medium"
+            >
+              <Download size={15} />
+              <span>Download CA Master Template (.xlsx)</span>
+            </a>
+            {open && <button className="btn" onClick={() => setOpen(null)}>All uploads</button>}
+          </div>
+        }
+      />
+      <FinancialContext />
+      {open && options.data ? <Mapping id={open} options={options.data} /> : (
+        <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
+          <Card title={`Uploads for ${entity.name}`}>
+            {list.error ? <ErrorState error={list.error} onRetry={() => list.refetch()} /> : !list.data ? <Skeleton rows={4} /> : list.data.length ? (
+              <table className="fin-table">
+                <thead><tr><th>Title</th><th>Statements</th><th>Status</th><th>By</th><th>Created</th></tr></thead>
+                <tbody>{list.data.map((i) => <tr key={i.id}><td><button className="text-start text-accent hover:underline" onClick={() => setOpen(i.id)}>{i.title}</button></td><td>{i.kinds ?? '—'}</td><td><StatusBadge status={i.status} /></td><td>{i.created_by_name}</td><td>{formatDate(i.created_at, user.locale, user.timeZone)}</td></tr>)}</tbody>
+              </table>
+            ) : <EmptyState title="No uploads yet" />}
+          </Card>
+          {can('statements.import') && (
+            <Card title="New upload">
+              <form className="grid gap-3 p-4" onSubmit={(e) => { e.preventDefault(); create.mutate(); }}>
+                <Field label="Title"><input required className="field w-full" placeholder="Accounts for the year ended 31 March 2026" value={title} onChange={(e) => setTitle(e.target.value)} /></Field>
+                <FormError error={create.error} />
+                <button className="btn btn-primary justify-center" disabled={create.isPending}>Start</button>
+                <p className="text-[12px] text-ink-2">Use a separate upload for each company. Choose the company in the Entity selector at the top.</p>
+              </form>
+            </Card>
+          )}
+        </div>
+      )}
+    </>
+  );
+}

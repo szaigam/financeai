@@ -1,0 +1,36 @@
+import { timestamp } from '../../db/db.js';
+import type { Plugin } from '../../plugin.js';
+import { OrganisationController, OrganisationService } from './admin.js';
+import { PlatformAIController, PlatformAIService } from './ai-admin.js';
+import { BillingController, BillingService, WebhookController } from './billing.js';
+import { startSubscription } from './billing-rules.js';
+import { PlatformGate } from './gate.js';
+import { PlatformGovernanceController, PlatformGovernanceService } from './governance.js';
+import { ImportsController, ImportsService } from './imports.js';
+import { OperatorLinkController, OperatorLinkService, WorkspaceLinkController, WorkspaceLinkService } from './links.js';
+import { MastersController, MastersService } from './masters.js';
+import { OperatorAuthController, OperatorController, OperatorGuard, OperatorService } from './operator.js';
+import { ReportBuilderController, ReportBuilderService } from './reports.js';
+import { AccountController, SecurityController, SecurityService } from './security.js';
+
+const plugin: Plugin = {
+  name: 'platform',
+  controllers: [
+    SecurityController, AccountController, OrganisationController, BillingController, WebhookController, ImportsController,
+    ReportBuilderController, OperatorAuthController, OperatorController, MastersController, OperatorLinkController, WorkspaceLinkController,
+    PlatformAIController, PlatformGovernanceController,
+  ],
+  providers: [
+    PlatformGate, SecurityService, OrganisationService, BillingService, ImportsService, ReportBuilderService,
+    OperatorService, OperatorGuard, MastersService, OperatorLinkService, WorkspaceLinkService,
+    PlatformAIService, PlatformGovernanceService,
+  ],
+  async provision(db, tenantId) {
+    await startSubscription(db, tenantId);
+    const now = timestamp();
+    await db.run('INSERT IGNORE INTO tenant_status (tenant_id, status, changed_at) VALUES (?, ?, ?)', [tenantId, 'ACTIVE', now]);
+    await db.run('INSERT IGNORE INTO organisation_settings (tenant_id, updated_at) VALUES (?, ?)', [tenantId, now]);
+  },
+};
+
+export default plugin;

@@ -1,0 +1,892 @@
+"""Financial statement analysis and treasury arithmetic.
+
+Ratio definitions, buckets, scenarios and labels arrive with each request. An undefined figure is None, never zero.
+"""
+import calendar
+from datetime import date, timedelta
+from decimal import Decimal
+
+from fastapi import APIRouter
+from pydantic import BaseModel
+
+from ..money import ZERO, Amount, pct_change, quantize, to_storage
+from ..statements import (
+    AccountAmount, BalanceSheetRequest, CashFlowRequest, IncomeStatementRequest, LayoutLine, _cash_total, balance_sheet,
+    by_section, cash_flow, income_statement, position_measures, profit_measures, signed,
+)
+
+router = APIRouter()
+RATIO_PLACES = 4
+HUNDRED = Decimal(100)
+
+
+def _opt(value: Decimal | None) -> str | None:
+    return None if value is None else to_storage(value)
+
+
+class Row(AccountAmount):
+    subtype: str = ""
+
+
+def _flows(movements: list[Row], extras: dict[str, Decimal]) -> dict[str, Decimal]:
+    totals = by_section([r for r in movements if r.statement == "PL"])
+    profit = profit_measures(totals)
+    flow = cash_flow(CashFlowRequest(movements=movements))
+    ocf, cfi = Decimal(flow["operating"]), Decimal(flow["investing"])
+    return {
+        **profit,
+        "cogs": totals.get("COGS", ZERO), "opex": totals.get("OPEX", ZERO),
+        "depreciation": totals.get("DEPRECIATION", ZERO), "other_income": totals.get("OTHER_INCOME", ZERO),
+        "finance_cost": totals.get("FINANCE_COST", ZERO), "tax": totals.get("TAX", ZERO),
+        "operating_cash_flow": ocf, "free_cash_flow": ocf + cfi, "accruals": profit["net_income"] - ocf,
+        "debt_service": totals.get("FINANCE_COST", ZERO) + extras.get("principal_repaid", ZERO),
+    }
+
+
+def _positions(closing: list[Row]) -> dict[str, Decimal]:
+    position = position_measures(closing)
+
+    def subtype(*codes: str) -> Decimal:
+        return sum((signed(r) for r in closing if r.subtype in codes), ZERO)
+
+    cash = _cash_total(closing)
+    debt = sum((signed(r) for r in closing if r.is_debt), ZERO)
+    inventory = subtype("INVENTORY")
+    return {
+        **position, "cash": cash, "receivables": subtype("RECEIVABLES"), "inventory": inventory, "payables": subtype("PAYABLES"),
+        "quick_assets": position["current_assets"] - inventory, "total_debt": debt, "net_debt": debt - cash,
+        "working_capital": position["current_assets"] - position["current_liabilities"],
+    }
+
+
+class RatioDefinition(BaseModel):
+    ratio_key: str
+    category_code: str = ""
+    label: str = ""
+    formula: str = ""
+    numerator_key: str | None = None
+    denominator_key: str | None = None
+    multiplier: Amount = Decimal(1)
+    times_days: bool = False
+    use_average: bool = False
+    positive_denominator: bool = False
+    unit_code: str = "TIMES"
+    suffix: str = ""
+    lower_is_better: bool = False
+    review_below: Amount | None = None
+    review_above: Amount | None = None
+
+
+class Composition(BaseModel):
+    ratio_key: str
+    component_key: str
+    sign: int
+
+
+class DupontStep(BaseModel):
+    step_no: int
+    label: str
+    formula: str
+    numerator_key: str
+    denominator_key: str
+
+
+class DupontModel(BaseModel):
+    code: str
+    label: str
+    result_ratio_key: str
+    steps: list[DupontStep]
+
+
+class Peer(BaseModel):
+    id: str
+    ratio_key: str
+    peer_name: str
+    period_label: str
+    value: Amount
+    source_note: str
+
+
+class RangeData(BaseModel):
+    label: str = ""
+    start: str
+    end: str
+    movements: list[Row]
+    closing: list[Row]
+    opening: list[Row] = []
+    has_opening: bool = False
+    extras: dict[str, Amount] = {}
+
+
+def _context(data: RangeData) -> dict:
+    return {
+        "flows": _flows(data.movements, data.extras), "positions": _positions(data.closing),
+        "opening": _positions(data.opening) if data.has_opening else None,
+        "days": (date.fromisoformat(data.end) - date.fromisoformat(data.start)).days + 1,
+    }
+
+
+def _measure(ctx: dict, key: str, average: bool) -> tuple[Decimal, bool]:
+    if key in ctx["flows"]:
+        return ctx["flows"][key], False
+    closing = ctx["positions"][key]
+    if average and ctx["opening"] is not None:
+        return (ctx["opening"][key] + closing) / 2, True
+    return closing, False
+
+
+def _ratio_value(d: RatioDefinition, ctx: dict) -> dict:
+    numerator, avg_n = _measure(ctx, d.numerator_key, d.use_average)
+    denominator, avg_d = _measure(ctx, d.denominator_key, d.use_average)
+    averaged = avg_n or avg_d
+    base = {"numerator": to_storage(numerator), "denominator": to_storage(denominator), "averaged": averaged}
+    if denominator == ZERO:
+        return {**base, "value": None, "reason": "The denominator is zero."}
+    if d.positive_denominator and denominator < ZERO:
+        return {**base, "value": None, "reason": "The denominator is negative, so this ratio has no meaning."}
+    value = numerator / denominator * d.multiplier
+    if d.times_days:
+        value *= ctx["days"]
+    return {**base, "value": quantize(value, RATIO_PLACES), "reason": None}
+
+
+def _all_ratios(defs: list[RatioDefinition], compositions: list[Composition], ctx: dict) -> dict[str, dict]:
+    results = {d.ratio_key: _ratio_value(d, ctx) for d in defs if d.numerator_key and d.denominator_key}
+    for d in defs:
+        if d.ratio_key in results:
+            continue
+        parts = [c for c in compositions if c.ratio_key == d.ratio_key]
+        values = [results.get(c.component_key, {}).get("value") for c in parts]
+        if not parts or any(v is None for v in values):
+            results[d.ratio_key] = {
+                "numerator": None, "denominator": None, "averaged": False, "value": None, "reason": "A component is not available.",
+            }
+        else:
+            total = sum((c.sign * v for c, v in zip(parts, values)), ZERO)
+            results[d.ratio_key] = {"numerator": None, "denominator": None, "averaged": False, "value": total, "reason": None}
+    return results
+
+
+def _review(d: RatioDefinition, value: Decimal | None) -> bool:
+    if value is None:
+        return False
+    return (d.review_below is not None and value < d.review_below) or (d.review_above is not None and value > d.review_above)
+
+
+def _dupont(models: list[DupontModel], ctx: dict) -> list[dict]:
+    rendered = []
+    for model in models:
+        steps = []
+        product: Decimal | None = Decimal(1)
+        reason = None
+        for step in model.steps:
+            n, _ = _measure(ctx, step.numerator_key, False)
+            d, _ = _measure(ctx, step.denominator_key, False)
+            factor = None if d == ZERO else n / d
+            if factor is None:
+                product, reason = None, f"{step.label} is not available because its denominator is zero."
+            elif product is not None:
+                product *= factor
+            steps.append({
+                "step_no": step.step_no, "label": step.label, "formula": step.formula,
+                "value": None if factor is None else format(quantize(factor, RATIO_PLACES), "f"),
+            })
+        rendered.append({
+            "code": model.code, "label": model.label, "result_ratio_key": model.result_ratio_key, "steps": steps, "reason": reason,
+            "result_percent": None if product is None else format(quantize(product * HUNDRED, RATIO_PLACES), "f"),
+        })
+    return rendered
+
+
+class RatiosRequest(BaseModel):
+    definitions: list[RatioDefinition]
+    compositions: list[Composition] = []
+    dupont: list[DupontModel] = []
+    current: RangeData
+    comparative: RangeData
+    peers: list[Peer] = []
+
+
+@router.post("/v1/analysis/ratios")
+def ratios(req: RatiosRequest) -> dict:
+    cur_ctx, cmp_ctx = _context(req.current), _context(req.comparative)
+    cur = _all_ratios(req.definitions, req.compositions, cur_ctx)
+    cmp_ = _all_ratios(req.definitions, req.compositions, cmp_ctx)
+    rows = []
+    for d in req.definitions:
+        c, p = cur[d.ratio_key], cmp_[d.ratio_key]
+        comparable = c["value"] is not None and p["value"] is not None
+        rows.append({
+            "ratio_key": d.ratio_key, "category_code": d.category_code, "label": d.label, "formula": d.formula, "unit_code": d.unit_code,
+            "suffix": d.suffix, "lower_is_better": d.lower_is_better, "numerator": c["numerator"], "denominator": c["denominator"],
+            "averaged": c["averaged"], "status": "AVAILABLE" if c["value"] is not None else "NOT_AVAILABLE", "reason": c["reason"],
+            "value": _opt(c["value"]), "comparative": _opt(p["value"]),
+            "change": to_storage(c["value"] - p["value"]) if comparable else None,
+            "review": _review(d, c["value"]),
+            "peers": [
+                {
+                    "id": x.id, "peer_name": x.peer_name, "period_label": x.period_label, "value": to_storage(x.value),
+                    "source_note": x.source_note, "difference": None if c["value"] is None else to_storage(c["value"] - x.value),
+                }
+                for x in req.peers if x.ratio_key == d.ratio_key
+            ],
+        })
+    measures = {k: to_storage(v) for k, v in {**cur_ctx["flows"], **cur_ctx["positions"]}.items()}
+    comparative_measures = {k: to_storage(v) for k, v in {**cmp_ctx["flows"], **cmp_ctx["positions"]}.items()}
+    return {
+        "ratios": rows,
+        "measures": measures,
+        "comparative_measures": comparative_measures,
+        "days": cur_ctx["days"],
+        "comparative_days": cmp_ctx["days"],
+        "dupont": _dupont(req.dupont, cur_ctx),
+        "dupont_comparative": _dupont(req.dupont, cmp_ctx),
+    }
+
+
+def _analysed(current: Decimal, comparative: Decimal, base: Decimal, base_cmp: Decimal) -> dict:
+    return {
+        "change": to_storage(current - comparative),
+        "change_pct": None if (p := pct_change(current, comparative)) is None else format(p, "f"),
+        "common_size": None if base == ZERO else format(quantize(current / base * HUNDRED, 2), "f"),
+        "common_size_comparative": None if base_cmp == ZERO else format(quantize(comparative / base_cmp * HUNDRED, 2), "f"),
+    }
+
+
+def _analyse_rows(rows: list[dict], base: Decimal, base_cmp: Decimal) -> list[dict]:
+    out = []
+    for row in rows:
+        if row["kind"] == "section":
+            lines = []
+            cur_total = cmp_total = ZERO
+            for line in row["lines"]:
+                cur, cmp_ = Decimal(line["current"]), Decimal(line["comparative"])
+                cur_total += cur
+                cmp_total += cmp_
+                lines.append({**line, **_analysed(cur, cmp_, base, base_cmp)})
+            out.append({
+                **row, "lines": lines, "current": to_storage(cur_total), "comparative": to_storage(cmp_total),
+                **_analysed(cur_total, cmp_total, base, base_cmp),
+            })
+        else:
+            out.append({**row, **_analysed(Decimal(row["current"]), Decimal(row["comparative"]), base, base_cmp)})
+    return out
+
+
+class StatementsRequest(BaseModel):
+    income_layout: list[LayoutLine]
+    balance_layout: list[LayoutLine]
+    income_current: list[AccountAmount]
+    income_comparative: list[AccountAmount] = []
+    balance_current: list[AccountAmount]
+    balance_comparative: list[AccountAmount] = []
+
+
+@router.post("/v1/analysis/statements")
+def statements(req: StatementsRequest) -> dict:
+    """Horizontal analysis is the change columns; vertical (common-size) expresses each line against one base."""
+    income = income_statement(IncomeStatementRequest(layout=req.income_layout, current=req.income_current, comparative=req.income_comparative))
+    balance = balance_sheet(BalanceSheetRequest(layout=req.balance_layout, current=req.balance_current, comparative=req.balance_comparative))
+    revenue = profit_measures(by_section(req.income_current))["revenue"]
+    revenue_cmp = profit_measures(by_section(req.income_comparative))["revenue"]
+    assets = position_measures(req.balance_current)["total_assets"]
+    assets_cmp = position_measures(req.balance_comparative)["total_assets"]
+    return {
+        "income": _analyse_rows(income["rows"], revenue, revenue_cmp),
+        "balance": _analyse_rows(balance["rows"], assets, assets_cmp),
+        "balanced": balance["balanced"],
+    }
+
+
+class ReconcileItem(BaseModel):
+    direction: int
+    outstanding: Amount
+
+
+class OpenItemsRequest(BaseModel):
+    rows: list[ReconcileItem]
+
+
+@router.post("/v1/treasury/open-items")
+def open_items(req: OpenItemsRequest) -> dict:
+    return {"total": to_storage(sum((r.direction * r.outstanding for r in req.rows), ZERO))}
+
+
+def add_months(start: date, months: int, anchor_day: int | None = None) -> date:
+    index = start.year * 12 + start.month - 1 + months
+    year, month = index // 12, index % 12 + 1
+    day = min(anchor_day or start.day, calendar.monthrange(year, month)[1])
+    return date(year, month, day)
+
+
+def year_fraction(start: date, end: date, convention: str) -> Decimal:
+    """From start up to but excluding end."""
+    if convention == "ACT_365":
+        return Decimal((end - start).days) / 365
+    if convention == "ACT_360":
+        return Decimal((end - start).days) / 360
+    if convention == "THIRTY_360":
+        d1 = min(start.day, 30)
+        # The end date is exclusive, so a first-of-month end counts as a whole month.
+        d2 = 30 if end.day == 31 and d1 == 30 else end.day
+        return Decimal((end.year - start.year) * 360 + (end.month - start.month) * 30 + d2 - d1) / 360
+    raise ValueError(f"unknown day count {convention}")
+
+
+class AmortisationRequest(BaseModel):
+    principal: Amount
+    annual_rate_percent: Amount
+    start_date: str
+    periods: int
+    months_per_period: int
+    method: str
+    day_count: str
+    functional_minor_units: int
+
+
+def _level_payment(principal: Decimal, rate: Decimal, periods: int, places: int) -> Decimal:
+    if rate == ZERO:
+        return quantize(principal / periods, places)
+    return quantize(principal * rate / (1 - (1 + rate) ** -periods), places)
+
+
+@router.post("/v1/treasury/amortisation")
+def amortisation(req: AmortisationRequest) -> dict:
+    if req.periods < 1 or req.principal <= ZERO:
+        return {"valid": False, "errors": [{"message": "A schedule needs a positive principal and at least one period."}], "lines": []}
+    if req.method not in ("ANNUITY", "EQUAL_PRINCIPAL", "BULLET"):
+        return {"valid": False, "errors": [{"message": f"Unknown repayment method {req.method}."}], "lines": []}
+    places = req.functional_minor_units
+    start = date.fromisoformat(req.start_date)
+    rate = req.annual_rate_percent / HUNDRED
+    periodic = rate * req.months_per_period / 12
+    level = _level_payment(req.principal, periodic, req.periods, places)
+    equal = quantize(req.principal / req.periods, places)
+    balance = req.principal
+    previous = start
+    lines = []
+    total_interest = total_principal = ZERO
+    for n in range(1, req.periods + 1):
+        due = add_months(start, n * req.months_per_period, start.day)
+        interest = quantize(balance * rate * year_fraction(previous, due, req.day_count), places)
+        if n == req.periods:
+            principal = balance  # the last line clears all rounding, so the schedule ends at exactly zero
+        elif req.method == "ANNUITY":
+            principal = max(min(level - interest, balance), ZERO)
+        elif req.method == "EQUAL_PRINCIPAL":
+            principal = min(equal, balance)
+        else:
+            principal = ZERO
+        closing = balance - principal
+        lines.append({
+            "line_no": n, "due_date": due.isoformat(), "opening_balance": to_storage(balance), "principal": to_storage(principal),
+            "interest": to_storage(interest), "payment": to_storage(principal + interest), "closing_balance": to_storage(closing),
+        })
+        total_interest += interest
+        total_principal += principal
+        balance, previous = closing, due
+    return {
+        "valid": True, "errors": [], "lines": lines, "maturity_date": lines[-1]["due_date"], "level_payment": to_storage(level),
+        "total_principal": to_storage(total_principal), "total_interest": to_storage(total_interest), "closing_balance": to_storage(balance),
+    }
+
+
+class BalanceMove(BaseModel):
+    date: str
+    amount: Amount  # positive for a drawdown, negative for a repayment
+
+
+class AccrualRequest(BaseModel):
+    opening_balance: Amount
+    movements: list[BalanceMove]
+    date_from: str
+    date_to: str
+    annual_rate_percent: Amount
+    day_count: str
+    functional_minor_units: int
+
+
+@router.post("/v1/treasury/accrual")
+def accrual(req: AccrualRequest) -> dict:
+    """Interest on the balance each day. A movement counts from its own date; both range ends are included."""
+    start = date.fromisoformat(req.date_from)
+    stop = date.fromisoformat(req.date_to) + timedelta(days=1)
+    rate = req.annual_rate_percent / HUNDRED
+    moves = sorted((date.fromisoformat(m.date), m.amount) for m in req.movements)
+    balance = req.opening_balance + sum((a for d, a in moves if d < start), ZERO)
+    cursor = start
+    interest = ZERO
+    segments = []
+    for when, change in [m for m in moves if start <= m[0] < stop] + [(stop, ZERO)]:
+        if when > cursor:
+            part = balance * rate * year_fraction(cursor, when, req.day_count)
+            interest += part
+            segments.append({"from": cursor.isoformat(), "to": (when - timedelta(days=1)).isoformat(), "balance": to_storage(balance), "interest": to_storage(part)})
+            cursor = when
+        balance += change
+    return {"interest": to_storage(quantize(interest, req.functional_minor_units)), "segments": segments, "closing_balance": to_storage(balance)}
+
+
+class MovementRequest(BaseModel):
+    kind: str
+    limit_amount: Amount
+    outstanding: Amount
+    drawn: Amount = ZERO
+    revolving: bool = False
+    accrued_interest: Amount = ZERO
+    principal: Amount = ZERO
+    interest: Amount = ZERO
+
+
+@router.post("/v1/treasury/movement")
+def movement(req: MovementRequest) -> dict:
+    """Checks a facility movement against its limits and returns the journal shape."""
+    errors = []
+    if req.kind == "DRAWDOWN":
+        used = req.outstanding if req.revolving else req.drawn
+        if used + req.principal > req.limit_amount:
+            errors.append({"message": "This drawdown would exceed the facility limit."})
+        entries = [
+            {"role": "BANK", "debit": to_storage(req.principal), "credit": "0.0000"},
+            {"role": "LIABILITY", "debit": "0.0000", "credit": to_storage(req.principal)},
+        ]
+    elif req.kind == "REPAYMENT":
+        if req.principal > req.outstanding:
+            errors.append({"message": "The principal repaid is more than the balance outstanding."})
+        if req.interest > req.accrued_interest:
+            errors.append({"message": "The interest paid is more than the interest accrued. Accrue interest first."})
+        entries = [
+            {"role": "LIABILITY", "debit": to_storage(req.principal), "credit": "0.0000"},
+            {"role": "ACCRUED", "debit": to_storage(req.interest), "credit": "0.0000"},
+            {"role": "BANK", "debit": "0.0000", "credit": to_storage(req.principal + req.interest)},
+        ]
+    else:
+        entries = [
+            {"role": "EXPENSE", "debit": to_storage(req.interest), "credit": "0.0000"},
+            {"role": "ACCRUED", "debit": "0.0000", "credit": to_storage(req.interest)},
+        ]
+    return {
+        "valid": not errors, "errors": errors,
+        "entries": [e for e in entries if Decimal(e["debit"]) != ZERO or Decimal(e["credit"]) != ZERO],
+    }
+
+
+class ScheduleLine(BaseModel):
+    due_date: str
+    principal: Amount
+    interest: Amount
+
+
+class FacilityRow(BaseModel):
+    id: str
+    limit_amount: Amount
+    is_committed: bool = True
+    revolving: bool = False
+    maturity_date: str
+    drawn: Amount = ZERO
+    repaid: Amount = ZERO
+    accrued: Amount = ZERO
+    interest_paid: Amount = ZERO
+    lines: list[ScheduleLine] = []
+
+
+class Bucket(BaseModel):
+    sort_order: int
+    label: str
+    from_days: int
+    to_days: int | None = None
+
+
+class FacilitiesRequest(BaseModel):
+    as_of: str
+    facilities: list[FacilityRow]
+    buckets: list[Bucket]
+
+
+def _unpaid(row: FacilityRow, outstanding: Decimal, as_of: date) -> list[dict]:
+    """Repayments clear the earliest lines first; whatever a schedule does not cover falls due at maturity."""
+    paid = row.repaid
+    remaining = outstanding
+    unpaid = []
+    for line in row.lines:
+        cleared = min(paid, line.principal)
+        paid -= cleared
+        principal = min(line.principal - cleared, remaining)
+        remaining -= principal
+        future = date.fromisoformat(line.due_date) > as_of
+        interest = line.interest if future and outstanding > ZERO else ZERO
+        if principal > ZERO or interest > ZERO:
+            unpaid.append({"due_date": line.due_date, "principal": principal, "interest": interest})
+    if remaining > ZERO:
+        unpaid.append({"due_date": row.maturity_date, "principal": remaining, "interest": ZERO})
+    return unpaid
+
+
+@router.post("/v1/treasury/facilities")
+def facilities(req: FacilitiesRequest) -> dict:
+    as_of = date.fromisoformat(req.as_of)
+    rows = []
+    amounts = {b.sort_order: ZERO for b in req.buckets}
+    outstanding_total = accrued_total = undrawn_total = limit_total = ZERO
+    for row in req.facilities:
+        outstanding = row.drawn - row.repaid
+        accrued = row.accrued - row.interest_paid
+        used = outstanding if row.revolving else row.drawn
+        undrawn = max(row.limit_amount - used, ZERO)
+        committed = undrawn if row.is_committed and date.fromisoformat(row.maturity_date) > as_of else ZERO
+        unpaid = _unpaid(row, outstanding, as_of)
+        next_line = next((u for u in unpaid if date.fromisoformat(u["due_date"]) >= as_of), None)
+        for item in unpaid:
+            days = (date.fromisoformat(item["due_date"]) - as_of).days
+            for bucket in req.buckets:
+                if bucket.from_days <= days and (bucket.to_days is None or days <= bucket.to_days):
+                    amounts[bucket.sort_order] += item["principal"]
+                    break
+        rows.append({
+            "id": row.id, "outstanding": to_storage(outstanding), "accrued_interest": to_storage(accrued), "undrawn": to_storage(undrawn),
+            "committed_undrawn": to_storage(committed),
+            "unpaid": [{"due_date": u["due_date"], "principal": to_storage(u["principal"]), "interest": to_storage(u["interest"])} for u in unpaid],
+            "next_due": None if next_line is None else {
+                "due_date": next_line["due_date"], "principal": to_storage(next_line["principal"]), "interest": to_storage(next_line["interest"]),
+            },
+        })
+        outstanding_total += outstanding
+        accrued_total += accrued
+        undrawn_total += committed
+        limit_total += row.limit_amount
+    return {
+        "rows": rows, "outstanding": to_storage(outstanding_total), "accrued_interest": to_storage(accrued_total),
+        "committed_undrawn": to_storage(undrawn_total), "limit": to_storage(limit_total),
+        "ladder": [{"label": b.label, "amount": to_storage(amounts[b.sort_order])} for b in sorted(req.buckets, key=lambda b: b.sort_order)],
+    }
+
+
+class CashItem(BaseModel):
+    source: str
+    flow: str
+    date: str
+    amount: Amount
+    months_step: int | None = None
+    repeat_until: str | None = None
+
+
+class Scenario(BaseModel):
+    ar_delay_days: int = 0
+    ar_haircut_pct: Amount = ZERO
+    ap_accelerate_days: int = 0
+    inflow_haircut_pct: Amount = ZERO
+    outflow_uplift_pct: Amount = ZERO
+    facility_drawable_pct: Amount = HUNDRED
+
+
+class ForecastRequest(BaseModel):
+    as_of: str
+    weeks: int
+    opening_cash: Amount
+    committed_undrawn: Amount = ZERO
+    minimum_cash: Amount | None = None
+    items: list[CashItem]
+    scenario: Scenario | None = None
+
+
+def _expand(items: list[CashItem], as_of: date, horizon: date) -> list[CashItem]:
+    expanded = []
+    for item in items:
+        if not item.months_step:
+            expanded.append(item)
+            continue
+        first = date.fromisoformat(item.date)
+        last = min(date.fromisoformat(item.repeat_until), horizon) if item.repeat_until else horizon
+        n = 0
+        while (when := add_months(first, n * item.months_step, first.day)) <= last:
+            # Earlier occurrences of a recurring item are history, not overdue cash.
+            if when >= as_of:
+                expanded.append(item.model_copy(update={"date": when.isoformat(), "months_step": None}))
+            n += 1
+    return expanded
+
+
+def _stressed(item: CashItem, s: Scenario, as_of: date) -> tuple[date, Decimal]:
+    when, amount = date.fromisoformat(item.date), item.amount
+    if item.source == "AR_OPEN":
+        # Overdue money cannot arrive in the past, so a delay runs from the forecast date.
+        return max(when, as_of) + timedelta(days=s.ar_delay_days), amount * (HUNDRED - s.ar_haircut_pct) / HUNDRED
+    if item.source == "AP_OPEN":
+        return when - timedelta(days=s.ap_accelerate_days), amount * (HUNDRED + s.outflow_uplift_pct) / HUNDRED
+    if item.flow == "IN":
+        return when, amount * (HUNDRED - s.inflow_haircut_pct) / HUNDRED
+    return when, amount * (HUNDRED + s.outflow_uplift_pct) / HUNDRED
+
+
+def _forecast(req: ForecastRequest) -> dict:
+    as_of = date.fromisoformat(req.as_of)
+    horizon = as_of + timedelta(days=7 * req.weeks - 1)
+    weeks = [{"in": {}, "out": {}} for _ in range(req.weeks)]
+    overdue = {"IN": ZERO, "OUT": ZERO}
+    beyond = {"IN": ZERO, "OUT": ZERO}
+    for item in _expand(req.items, as_of, horizon):
+        when, amount = _stressed(item, req.scenario, as_of) if req.scenario else (date.fromisoformat(item.date), item.amount)
+        if when > horizon:
+            beyond[item.flow] += amount
+            continue
+        if when < as_of:
+            overdue[item.flow] += amount
+        index = max((when - as_of).days, 0) // 7
+        side = weeks[index]["in" if item.flow == "IN" else "out"]
+        side[item.source] = side.get(item.source, ZERO) + amount
+    undrawn = req.committed_undrawn
+    if req.scenario:
+        undrawn = undrawn * req.scenario.facility_drawable_pct / HUNDRED
+    rows = []
+    balance = req.opening_cash
+    lowest = balance
+    first_deficit = None
+    for n, week in enumerate(weeks):
+        start = as_of + timedelta(days=7 * n)
+        inflow, outflow = sum(week["in"].values(), ZERO), sum(week["out"].values(), ZERO)
+        opening = balance
+        balance = opening + inflow - outflow
+        lowest = min(lowest, balance)
+        surplus = None if req.minimum_cash is None else balance - req.minimum_cash
+        status = None if surplus is None else ("DEFICIT" if surplus < ZERO else "SURPLUS")
+        if status == "DEFICIT" and first_deficit is None:
+            first_deficit = start.isoformat()
+        rows.append({
+            "week": n + 1, "start": start.isoformat(), "end": (start + timedelta(days=6)).isoformat(), "opening": to_storage(opening),
+            "inflows": {k: to_storage(v) for k, v in week["in"].items()}, "outflows": {k: to_storage(v) for k, v in week["out"].items()},
+            "total_in": to_storage(inflow), "total_out": to_storage(outflow), "net": to_storage(inflow - outflow), "closing": to_storage(balance),
+            "liquidity": to_storage(balance + undrawn), "surplus": _opt(surplus), "status": status,
+        })
+    return {
+        "weeks": rows, "opening_cash": to_storage(req.opening_cash), "closing_cash": to_storage(balance), "lowest_cash": to_storage(lowest),
+        "committed_undrawn": to_storage(undrawn), "minimum_cash": _opt(req.minimum_cash), "first_deficit": first_deficit,
+        "overdue_in": to_storage(overdue["IN"]), "overdue_out": to_storage(overdue["OUT"]),
+        "beyond_in": to_storage(beyond["IN"]), "beyond_out": to_storage(beyond["OUT"]),
+    }
+
+
+@router.post("/v1/treasury/forecast")
+def forecast(req: ForecastRequest) -> dict:
+    return _forecast(req)
+
+
+class StressCase(BaseModel):
+    code: str
+    name: str
+    description: str
+    scenario: Scenario
+
+
+class StressRequest(BaseModel):
+    base: ForecastRequest
+    cases: list[StressCase]
+
+
+@router.post("/v1/treasury/stress")
+def stress(req: StressRequest) -> dict:
+    base = _forecast(req.base)
+    cases = []
+    for case in req.cases:
+        result = _forecast(req.base.model_copy(update={"scenario": case.scenario}))
+        cases.append({
+            "code": case.code, "name": case.name, "description": case.description, **case.scenario.model_dump(mode="json"),
+            "closing_cash": result["closing_cash"], "lowest_cash": result["lowest_cash"], "first_deficit": result["first_deficit"],
+            "committed_undrawn": result["committed_undrawn"], "closing_change": to_storage(Decimal(result["closing_cash"]) - Decimal(base["closing_cash"])),
+            "weeks": [{"week": w["week"], "start": w["start"], "closing": w["closing"], "liquidity": w["liquidity"], "status": w["status"]} for w in result["weeks"]],
+        })
+    return {"base": base, "cases": cases}
+
+
+class RunwayMonth(BaseModel):
+    label: str
+    cash_change: Amount
+
+
+class RunwayRequest(BaseModel):
+    cash: Amount
+    months: list[RunwayMonth]
+
+
+@router.post("/v1/treasury/runway")
+def runway(req: RunwayRequest) -> dict:
+    if not req.months:
+        return {"status": "NO_HISTORY", "average_change": None, "runway_months": None, "months": []}
+    average = sum((m.cash_change for m in req.months), ZERO) / len(req.months)
+    burning = average < ZERO
+    return {
+        "status": "BURNING" if burning else "GENERATING", "average_change": to_storage(average),
+        "runway_months": format(quantize(req.cash / -average, 1), "f") if burning else None,
+        "months": [{"label": m.label, "cash_change": to_storage(m.cash_change)} for m in req.months],
+    }
+
+
+class BankRow(BaseModel):
+    id: str
+    book_txn: Amount
+    book_base: Amount
+    statement_balance: Amount | None = None
+    currency: str
+
+
+class PositionRequest(BaseModel):
+    ledger_cash: Amount
+    banks: list[BankRow]
+
+
+@router.post("/v1/treasury/position")
+def position(req: PositionRequest) -> dict:
+    mapped = sum((b.book_base for b in req.banks), ZERO)
+    currencies: dict[str, dict] = {}
+    for bank in req.banks:
+        row = currencies.setdefault(bank.currency, {"currency": bank.currency, "balance": ZERO, "base": ZERO})
+        row["balance"] += bank.book_txn
+        row["base"] += bank.book_base
+    return {
+        "rows": [
+            {
+                "id": b.id, "book_txn": to_storage(b.book_txn), "book_base": to_storage(b.book_base), "statement_balance": _opt(b.statement_balance),
+                "unreconciled": None if b.statement_balance is None else to_storage(b.statement_balance - b.book_txn),
+            }
+            for b in req.banks
+        ],
+        "by_currency": [{**c, "balance": to_storage(c["balance"]), "base": to_storage(c["base"])} for c in sorted(currencies.values(), key=lambda c: c["currency"])],
+        "total": to_storage(req.ledger_cash), "mapped": to_storage(mapped), "other_cash": to_storage(req.ledger_cash - mapped),
+    }
+
+
+class CovenantRow(BaseModel):
+    id: str
+    value: Amount | None = None
+    operator_code: str
+    threshold: Amount
+    warning_margin_pct: Amount = ZERO
+
+
+class CovenantRequest(BaseModel):
+    rows: list[CovenantRow]
+
+
+@router.post("/v1/treasury/covenants")
+def covenants(req: CovenantRequest) -> dict:
+    out = []
+    for row in req.rows:
+        if row.value is None:
+            out.append({"id": row.id, "status_code": "NOT_AVAILABLE", "headroom": None})  # an untestable covenant is never a pass
+            continue
+        headroom = row.value - row.threshold if row.operator_code == "GTE" else row.threshold - row.value
+        margin = abs(row.threshold) * row.warning_margin_pct / HUNDRED
+        status = "BREACH" if headroom < ZERO else ("WARNING" if headroom < margin else "PASS")
+        out.append({"id": row.id, "status_code": status, "headroom": to_storage(headroom)})
+    return {"rows": out, "breaches": sum(1 for r in out if r["status_code"] == "BREACH")}
+
+
+class FxBalance(BaseModel):
+    currency: str
+    kind: str  # RECEIVABLE, PAYABLE or CASH
+    amount: Amount
+    base: Amount
+
+
+class FxRate(BaseModel):
+    currency: str
+    rate: Amount
+    inverted: bool = False
+    rate_date: str
+    source: str | None = None
+
+
+class FxRequest(BaseModel):
+    balances: list[FxBalance]
+    rates: list[FxRate]
+    shock_percent: Amount
+    functional_minor_units: int
+
+
+@router.post("/v1/treasury/fx-exposure")
+def fx_exposure(req: FxRequest) -> dict:
+    rates = {r.currency: r for r in req.rates}
+    grouped: dict[str, dict[str, Decimal]] = {}
+    for b in req.balances:
+        row = grouped.setdefault(b.currency, {"RECEIVABLE": ZERO, "PAYABLE": ZERO, "CASH": ZERO, "carrying": ZERO})
+        row[b.kind] += b.amount
+        row["carrying"] += -b.base if b.kind == "PAYABLE" else b.base
+    rows = []
+    carrying_total = ZERO
+    revalued_total: Decimal | None = ZERO
+    shock_total: Decimal | None = ZERO
+    for currency in sorted(grouped):
+        g = grouped[currency]
+        net = g["RECEIVABLE"] + g["CASH"] - g["PAYABLE"]
+        rate = rates.get(currency)
+        applied = None if rate is None else (1 / rate.rate if rate.inverted else rate.rate)
+        revalued = None if applied is None else quantize(net * applied, req.functional_minor_units)
+        shock = None if revalued is None else quantize(revalued * req.shock_percent / HUNDRED, req.functional_minor_units)
+        carrying_total += g["carrying"]
+        revalued_total = None if revalued is None or revalued_total is None else revalued_total + revalued
+        shock_total = None if shock is None or shock_total is None else shock_total + abs(shock)
+        rows.append({
+            "currency": currency, "receivables": to_storage(g["RECEIVABLE"]), "payables": to_storage(g["PAYABLE"]), "cash": to_storage(g["CASH"]),
+            "net": to_storage(net), "carrying_base": to_storage(g["carrying"]), "rate": None if applied is None else format(quantize(applied, 8), "f"),
+            "rate_date": None if rate is None else rate.rate_date, "rate_source": None if rate is None else rate.source,
+            "revalued_base": _opt(revalued), "unrealised": None if revalued is None else to_storage(revalued - g["carrying"]), "shock_effect": _opt(shock),
+        })
+    return {
+        "rows": rows, "carrying_base": to_storage(carrying_total), "revalued_base": _opt(revalued_total), "gross_shock": _opt(shock_total),
+        "shock_percent": format(req.shock_percent, "f"),
+    }
+
+
+class RateRow(BaseModel):
+    id: str
+    outstanding: Amount
+    floating: bool
+
+
+class RateShock(BaseModel):
+    label: str
+    basis_points: int
+
+
+class RateRequest(BaseModel):
+    rows: list[RateRow]
+    shocks: list[RateShock]
+    months: int
+    functional_minor_units: int
+
+
+@router.post("/v1/treasury/rate-sensitivity")
+def rate_sensitivity(req: RateRequest) -> dict:
+    floating = sum((r.outstanding for r in req.rows if r.floating), ZERO)
+    fixed = sum((r.outstanding for r in req.rows if not r.floating), ZERO)
+    return {
+        "floating": to_storage(floating), "fixed": to_storage(fixed), "months": req.months,
+        "shocks": [
+            {
+                "label": s.label, "basis_points": s.basis_points,
+                "interest_change": to_storage(quantize(floating * s.basis_points / 10000 * req.months / 12, req.functional_minor_units)),
+            }
+            for s in req.shocks
+        ],
+    }
+
+
+class HoldingRow(BaseModel):
+    id: str
+    cost: Amount
+    market_value: Amount | None = None
+
+
+class HoldingsRequest(BaseModel):
+    rows: list[HoldingRow]
+
+
+@router.post("/v1/treasury/holdings")
+def holdings(req: HoldingsRequest) -> dict:
+    valued = [r for r in req.rows if r.market_value is not None]
+    return {
+        "rows": [{"id": r.id, "unrealised": None if r.market_value is None else to_storage(r.market_value - r.cost)} for r in req.rows],
+        "cost": to_storage(sum((r.cost for r in req.rows), ZERO)),
+        "market_value": to_storage(sum((r.market_value for r in valued), ZERO)),
+        "valued_cost": to_storage(sum((r.cost for r in valued), ZERO)),
+        "unvalued": len(req.rows) - len(valued),
+    }

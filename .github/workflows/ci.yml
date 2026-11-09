@@ -1,0 +1,59 @@
+# Quality gate for every push and pull request. Not yet run: the repository has no remote. Each step mirrors a command
+# that does run locally (see README.md); the MySQL service is Oracle MySQL 8.4, which the schema targets but which has
+# only been exercised on MariaDB 10.4 so far, so the first run is also that check.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: ci
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -pci"
+          --health-interval=5s --health-retries=30
+    env:
+      MYSQL_URL: mysql://root:ci@127.0.0.1:3306/financeai
+    steps:
+      - uses: actions/checkout@v4
+
+      # Migrations create triggers; with binary logging on, MySQL refuses them unless this is set.
+      - name: Allow triggers under binary logging
+        run: mysql -h 127.0.0.1 -uroot -pci -e "SET GLOBAL log_bin_trust_function_creators = 1"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install
+        run: |
+          npm ci
+          python -m venv services/calc/.venv
+          services/calc/.venv/bin/pip install -r services/calc/requirements-dev.txt
+
+      - name: Dependency audit
+        run: |
+          npm audit --omit=dev --audit-level=high
+          services/calc/.venv/bin/pip install pip-audit
+          services/calc/.venv/bin/pip-audit -r services/calc/requirements.txt
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Engine tests
+        run: npm run test:calc
+
+      - name: API tests
+        run: npm run test:api

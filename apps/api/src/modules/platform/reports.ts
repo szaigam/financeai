@@ -1,0 +1,316 @@
+import {
+  Body, ConflictException, Controller, Delete, Get, HttpCode, Inject, Injectable, NotFoundException, Param, Patch, Post, Query, Res, UnprocessableEntityException,
+} from '@nestjs/common';
+import { z } from 'zod';
+import { type Actor, CurrentActor, RequirePermission } from '../../auth/auth.js';
+import { DB, type Db, timestamp } from '../../db/db.js';
+import { parse } from '../../http.js';
+import { audit, loadEntity } from '../../ledger/entities.js';
+import { isoDate } from '../../ledger/journals.service.js';
+import { ReportsService } from '../../reports/reports.js';
+import { type Sheet, toCsv, toXlsx } from './files.js';
+
+const DefinitionBody = z.object({
+  name: z.string().min(1).max(120), sourceCode: z.string().min(1), columns: z.array(z.string().min(1)).min(1).max(30),
+  filterText: z.string().max(96).optional().nullable(), isTemplate: z.boolean().default(false),
+});
+const RunQuery = z.object({ entityId: z.string().min(1), periodId: z.string().min(1) });
+const ExportQuery = RunQuery.extend({ format: z.enum(['csv', 'xlsx']).default('xlsx') });
+const CloneBody = z.object({ name: z.string().min(1).max(120) });
+const PackBody = RunQuery.extend({
+  title: z.string().min(1).max(160),
+  sections: z.array(z.object({ sourceCode: z.string().min(1), commentary: z.string().max(5000).optional().nullable() })).min(1).max(20),
+});
+const CommentaryBody = z.object({ commentary: z.string().max(5000).nullable() });
+const ScheduleBody = z.object({
+  definitionId: z.string().min(1), entityId: z.string().min(1), frequencyCode: z.string().min(1), recipients: z.string().min(1).max(500), nextRunOn: isoDate,
+});
+const SchedulePatch = z.object({ isActive: z.boolean() });
+
+const flatten = (rows: any[]) => rows.flatMap((row) => (row.kind === 'section'
+  ? [{ label: row.label, current: null, comparative: null }, ...row.lines.map((l: any) => ({ label: `  ${l.code ? `${l.code} ` : ''}${l.name}`, current: l.current, comparative: l.comparative }))]
+  : [{ label: row.label, current: row.current, comparative: row.comparative }]));
+
+@Injectable()
+export class ReportBuilderService {
+  constructor(@Inject(DB) private db: Db, @Inject(ReportsService) private reports: ReportsService) {}
+
+  async sources() {
+    const [sources, frequencies] = await Promise.all([
+      this.db.query('SELECT code, label, columns_spec FROM report_sources ORDER BY sort_order'),
+      this.db.query('SELECT code, label FROM report_schedule_frequencies ORDER BY sort_order'),
+    ]);
+    return { sources: sources.map((s) => ({ code: s.code, label: s.label, columns: (s.columns_spec as string).split(',') })), frequencies };
+  }
+
+  /** Figures come straight from ReportsService, which gets them from the engine. Nothing is calculated here. */
+  private async rows(actor: Actor, sourceCode: string, q: z.infer<typeof RunQuery>): Promise<Record<string, any>[]> {
+    if (sourceCode === 'TRIAL_BALANCE') return (await this.reports.trialBalance(actor, q)).rows;
+    if (sourceCode === 'INCOME_STATEMENT') return flatten((await this.reports.incomeStatement(actor, { ...q, view: 'ytd', compare: 'year' })).rows);
+    if (sourceCode === 'BALANCE_SHEET') return flatten((await this.reports.balanceSheet(actor, q)).rows);
+    throw new UnprocessableEntityException('Unknown report source.');
+  }
+
+  private async assertSource(input: { sourceCode: string; columns?: string[] }) {
+    const [source] = await this.db.query('SELECT columns_spec FROM report_sources WHERE code = ?', [input.sourceCode]);
+    if (!source) throw new UnprocessableEntityException('Unknown report source.');
+    const allowed = (source.columns_spec as string).split(',');
+    const bad = input.columns?.filter((c) => !allowed.includes(c)) ?? [];
+    if (bad.length) throw new UnprocessableEntityException(`Unknown columns: ${bad.join(', ')}.`);
+  }
+
+  async definitions(actor: Actor) {
+    const rows = await this.db.query('SELECT * FROM report_definitions WHERE tenant_id = ? ORDER BY is_template DESC, name', [actor.tenantId]);
+    return rows.map(({ columns_json, ...d }) => ({ ...d, is_template: Boolean(d.is_template), columns: JSON.parse(columns_json) }));
+  }
+
+  private async definition(actor: Actor, id: string): Promise<any> {
+    const [row] = await this.db.query('SELECT * FROM report_definitions WHERE id = ? AND tenant_id = ?', [id, actor.tenantId]);
+    if (!row) throw new NotFoundException('Report not found.');
+    return { ...row, columns: JSON.parse(row.columns_json) as string[] };
+  }
+
+  async create(actor: Actor, input: z.infer<typeof DefinitionBody>) {
+    await this.assertSource(input);
+    if ((await this.db.query('SELECT id FROM report_definitions WHERE tenant_id = ? AND name = ?', [actor.tenantId, input.name])).length) {
+      throw new ConflictException('A report with this name exists.');
+    }
+    const id = crypto.randomUUID();
+    await this.db.tx(async (tx) => {
+      await tx.run(
+        `INSERT INTO report_definitions (id, tenant_id, name, source_code, columns_json, filter_text, is_template, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [id, actor.tenantId, input.name, input.sourceCode, JSON.stringify(input.columns), input.filterText ?? null, input.isTemplate, actor.id, timestamp(), timestamp()],
+      );
+      await audit(tx, actor, 'report.created', 'report_definition', id, input);
+    });
+    return { id };
+  }
+
+  async update(actor: Actor, id: string, input: z.infer<typeof DefinitionBody>) {
+    await this.definition(actor, id);
+    await this.assertSource(input);
+    await this.db.tx(async (tx) => {
+      await tx.run(
+        'UPDATE report_definitions SET name = ?, source_code = ?, columns_json = ?, filter_text = ?, is_template = ?, updated_at = ? WHERE id = ?',
+        [input.name, input.sourceCode, JSON.stringify(input.columns), input.filterText ?? null, input.isTemplate, timestamp(), id],
+      );
+      await audit(tx, actor, 'report.updated', 'report_definition', id, input);
+    });
+    return { ok: true };
+  }
+
+  async remove(actor: Actor, id: string) {
+    await this.definition(actor, id);
+    if ((await this.db.query('SELECT id FROM report_schedules WHERE definition_id = ?', [id])).length) throw new ConflictException('Remove its schedules first.');
+    await this.db.tx(async (tx) => {
+      await tx.run('DELETE FROM report_definitions WHERE id = ?', [id]);
+      await audit(tx, actor, 'report.deleted', 'report_definition', id);
+    });
+    return { ok: true };
+  }
+
+  async clone(actor: Actor, id: string, name: string) {
+    const source = await this.definition(actor, id);
+    return this.create(actor, { name, sourceCode: source.source_code, columns: source.columns, filterText: source.filter_text, isTemplate: false });
+  }
+
+  async run(actor: Actor, id: string, q: z.infer<typeof RunQuery>) {
+    const definition = await this.definition(actor, id);
+    await loadEntity(this.db, actor, q.entityId);
+    const needle = definition.filter_text?.toLowerCase();
+    const rows = (await this.rows(actor, definition.source_code, q))
+      .filter((r) => !needle || definition.columns.some((c: string) => String(r[c] ?? '').toLowerCase().includes(needle)))
+      .map((r) => Object.fromEntries(definition.columns.map((c: string) => [c, r[c] ?? null])));
+    return { id, name: definition.name, columns: definition.columns, rows };
+  }
+
+  private asTable(columns: string[], rows: Record<string, any>[]) {
+    return [columns, ...rows.map((r) => columns.map((c) => r[c]))];
+  }
+
+  async export(actor: Actor, id: string, q: z.infer<typeof ExportQuery>, res: any) {
+    const report = await this.run(actor, id, q);
+    await audit(this.db, actor, 'report.exported', 'report_definition', id, { format: q.format });
+    this.send(res, report.name, [{ name: report.name, rows: this.asTable(report.columns, report.rows) }], q.format);
+  }
+
+  private send(res: any, name: string, sheets: Sheet[], format: 'csv' | 'xlsx') {
+    const file = name.replace(/[^\w.-]+/g, '-').slice(0, 80) || 'report';
+    if (format === 'xlsx') {
+      res.setHeader('content-type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('content-disposition', `attachment; filename="${file}.xlsx"`);
+      res.end(toXlsx(sheets));
+    } else {
+      res.setHeader('content-type', 'text/csv; charset=utf-8');
+      res.setHeader('content-disposition', `attachment; filename="${file}.csv"`);
+      res.end(toCsv(sheets.flatMap((s) => [[s.name], ...s.rows, []])));
+    }
+  }
+
+  packs(actor: Actor, entityId: string) {
+    return loadEntity(this.db, actor, entityId).then(() => this.db.query(
+      `SELECT p.id, p.title, p.status, p.created_at, p.finalised_at, ap.name AS period_name FROM report_packs p JOIN accounting_periods ap ON ap.id = p.period_id
+       WHERE p.tenant_id = ? AND p.entity_id = ? ORDER BY p.created_at DESC LIMIT 100`, [actor.tenantId, entityId],
+    ));
+  }
+
+  async createPack(actor: Actor, input: z.infer<typeof PackBody>) {
+    await loadEntity(this.db, actor, input.entityId);
+    const [period] = await this.db.query('SELECT id FROM accounting_periods WHERE id = ? AND entity_id = ?', [input.periodId, input.entityId]);
+    if (!period) throw new NotFoundException('Period not found.');
+    for (const s of input.sections) await this.assertSource(s);
+    const id = crypto.randomUUID();
+    await this.db.tx(async (tx) => {
+      await tx.run(
+        'INSERT INTO report_packs (id, tenant_id, entity_id, period_id, title, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [id, actor.tenantId, input.entityId, input.periodId, input.title, actor.id, timestamp()],
+      );
+      for (const [i, s] of input.sections.entries()) {
+        await tx.run('INSERT INTO report_pack_sections (id, pack_id, sort_order, source_code, commentary) VALUES (?, ?, ?, ?, ?)', [crypto.randomUUID(), id, i + 1, s.sourceCode, s.commentary ?? null]);
+      }
+      await audit(tx, actor, 'report_pack.created', 'report_pack', id, { title: input.title });
+    });
+    return { id };
+  }
+
+  private async packRow(actor: Actor, id: string) {
+    const [pack] = await this.db.query('SELECT * FROM report_packs WHERE id = ? AND tenant_id = ?', [id, actor.tenantId]);
+    if (!pack) throw new NotFoundException('Pack not found.');
+    await loadEntity(this.db, actor, pack.entity_id);
+    return pack;
+  }
+
+  async pack(actor: Actor, id: string): Promise<any> {
+    const pack = await this.packRow(actor, id);
+    const sections = await this.db.query(
+      `SELECT s.id, s.source_code, s.commentary, r.label, r.columns_spec FROM report_pack_sections s JOIN report_sources r ON r.code = s.source_code WHERE s.pack_id = ? ORDER BY s.sort_order`, [id],
+    );
+    const q = { entityId: pack.entity_id, periodId: pack.period_id };
+    return {
+      ...pack,
+      sections: await Promise.all(sections.map(async ({ columns_spec, ...s }) => {
+        const columns = (columns_spec as string).split(',');
+        return { ...s, columns, rows: (await this.rows(actor, s.source_code, q)).map((r) => Object.fromEntries(columns.map((c) => [c, r[c] ?? null]))) };
+      })),
+    };
+  }
+
+  async setCommentary(actor: Actor, packId: string, sectionId: string, commentary: string | null) {
+    const pack = await this.packRow(actor, packId);
+    if (pack.status === 'FINAL') throw new ConflictException('A final pack cannot change.');
+    const changed = await this.db.run('UPDATE report_pack_sections SET commentary = ? WHERE id = ? AND pack_id = ?', [commentary, sectionId, packId]);
+    if (!changed) throw new NotFoundException('Section not found.');
+    await audit(this.db, actor, 'report_pack.commentary', 'report_pack', packId, { sectionId });
+    return { ok: true };
+  }
+
+  async finalise(actor: Actor, id: string) {
+    await this.packRow(actor, id);
+    const changed = await this.db.run(`UPDATE report_packs SET status = 'FINAL', finalised_at = ? WHERE id = ? AND status = 'DRAFT'`, [timestamp(), id]);
+    if (!changed) throw new ConflictException('This pack is already final.');
+    await audit(this.db, actor, 'report_pack.finalised', 'report_pack', id);
+    return { ok: true };
+  }
+
+  async exportPack(actor: Actor, id: string, format: 'csv' | 'xlsx', res: any) {
+    const pack = await this.pack(actor, id);
+    await audit(this.db, actor, 'report_pack.exported', 'report_pack', id, { format });
+    this.send(res, pack.title, pack.sections.map((s: any) => ({
+      name: s.label,
+      rows: [...(s.commentary ? [[s.commentary], []] : []), ...this.asTable(s.columns, s.rows)],
+    })), format);
+  }
+
+  schedules(actor: Actor) {
+    return this.db.query(
+      `SELECT s.id, s.frequency_code, s.recipients, s.next_run_on, s.is_active, s.created_at, d.name AS report_name, e.name AS entity_name, f.label AS frequency_label
+       FROM report_schedules s JOIN report_definitions d ON d.id = s.definition_id JOIN legal_entities e ON e.id = s.entity_id
+       JOIN report_schedule_frequencies f ON f.code = s.frequency_code WHERE s.tenant_id = ? ORDER BY s.next_run_on`, [actor.tenantId],
+    );
+  }
+
+  async createSchedule(actor: Actor, input: z.infer<typeof ScheduleBody>) {
+    await this.definition(actor, input.definitionId);
+    await loadEntity(this.db, actor, input.entityId);
+    if (!(await this.db.query('SELECT code FROM report_schedule_frequencies WHERE code = ?', [input.frequencyCode])).length) throw new UnprocessableEntityException('Unknown frequency.');
+    const id = crypto.randomUUID();
+    await this.db.tx(async (tx) => {
+      await tx.run(
+        'INSERT INTO report_schedules (id, tenant_id, definition_id, entity_id, frequency_code, recipients, next_run_on, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [id, actor.tenantId, input.definitionId, input.entityId, input.frequencyCode, input.recipients, input.nextRunOn, actor.id, timestamp()],
+      );
+      await audit(tx, actor, 'report_schedule.created', 'report_schedule', id, input);
+    });
+    return { id };
+  }
+
+  async updateSchedule(actor: Actor, id: string, isActive: boolean) {
+    const changed = await this.db.query('SELECT id FROM report_schedules WHERE id = ? AND tenant_id = ?', [id, actor.tenantId]);
+    if (!changed.length) throw new NotFoundException('Schedule not found.');
+    await this.db.tx(async (tx) => {
+      await tx.run('UPDATE report_schedules SET is_active = ? WHERE id = ?', [isActive, id]);
+      await audit(tx, actor, 'report_schedule.updated', 'report_schedule', id, { isActive });
+    });
+    return { ok: true };
+  }
+}
+
+@Controller('report-builder')
+export class ReportBuilderController {
+  constructor(@Inject(ReportBuilderService) private builder: ReportBuilderService) {}
+
+  @Get('sources') @RequirePermission('reports.read')
+  sources() { return this.builder.sources(); }
+
+  @Get('definitions') @RequirePermission('reports.read')
+  definitions(@CurrentActor() actor: Actor) { return this.builder.definitions(actor); }
+
+  @Post('definitions') @RequirePermission('reports.build')
+  create(@CurrentActor() actor: Actor, @Body() body: unknown) { return this.builder.create(actor, parse(DefinitionBody, body)); }
+
+  @Patch('definitions/:id') @RequirePermission('reports.build')
+  update(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() body: unknown) { return this.builder.update(actor, id, parse(DefinitionBody, body)); }
+
+  @Delete('definitions/:id') @RequirePermission('reports.build')
+  remove(@CurrentActor() actor: Actor, @Param('id') id: string) { return this.builder.remove(actor, id); }
+
+  @Post('definitions/:id/clone') @RequirePermission('reports.build')
+  clone(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() body: unknown) { return this.builder.clone(actor, id, parse(CloneBody, body).name); }
+
+  @Get('definitions/:id/run') @RequirePermission('reports.read')
+  run(@CurrentActor() actor: Actor, @Param('id') id: string, @Query() query: unknown) { return this.builder.run(actor, id, parse(RunQuery, query)); }
+
+  @Get('definitions/:id/export') @RequirePermission('reports.read')
+  export(@CurrentActor() actor: Actor, @Param('id') id: string, @Query() query: unknown, @Res() res: any) { return this.builder.export(actor, id, parse(ExportQuery, query), res); }
+
+  @Get('packs') @RequirePermission('reports.read')
+  packs(@CurrentActor() actor: Actor, @Query('entityId') entityId: string) { return this.builder.packs(actor, entityId); }
+
+  @Post('packs') @RequirePermission('reports.build')
+  createPack(@CurrentActor() actor: Actor, @Body() body: unknown) { return this.builder.createPack(actor, parse(PackBody, body)); }
+
+  @Get('packs/:id') @RequirePermission('reports.read')
+  pack(@CurrentActor() actor: Actor, @Param('id') id: string) { return this.builder.pack(actor, id); }
+
+  @Patch('packs/:id/sections/:sectionId') @RequirePermission('reports.build')
+  commentary(@CurrentActor() actor: Actor, @Param('id') id: string, @Param('sectionId') sectionId: string, @Body() body: unknown) {
+    return this.builder.setCommentary(actor, id, sectionId, parse(CommentaryBody, body).commentary);
+  }
+
+  @Post('packs/:id/finalise') @HttpCode(200) @RequirePermission('reports.build')
+  finalise(@CurrentActor() actor: Actor, @Param('id') id: string) { return this.builder.finalise(actor, id); }
+
+  @Get('packs/:id/export') @RequirePermission('reports.read')
+  exportPack(@CurrentActor() actor: Actor, @Param('id') id: string, @Query('format') format: string, @Res() res: any) {
+    return this.builder.exportPack(actor, id, format === 'csv' ? 'csv' : 'xlsx', res);
+  }
+
+  @Get('schedules') @RequirePermission('reports.read')
+  schedules(@CurrentActor() actor: Actor) { return this.builder.schedules(actor); }
+
+  @Post('schedules') @RequirePermission('reports.build')
+  createSchedule(@CurrentActor() actor: Actor, @Body() body: unknown) { return this.builder.createSchedule(actor, parse(ScheduleBody, body)); }
+
+  @Patch('schedules/:id') @RequirePermission('reports.build')
+  updateSchedule(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() body: unknown) { return this.builder.updateSchedule(actor, id, parse(SchedulePatch, body).isActive); }
+}

@@ -1,0 +1,307 @@
+import assert from 'node:assert/strict';
+import { after, before, describe, it } from 'node:test';
+import { toXlsx } from '../../src/modules/platform/files.js';
+import { readAmount, readPeriodEnd } from '../../src/modules/statements/spreadsheet.js';
+import { Session, startWorld, type World } from '../harness.js';
+
+let w: World;
+let maker: Session;
+let checker: Session;
+let admin: Session;
+
+const ok = (res: { status: number; body: any }, status = 200) => {
+  assert.equal(res.status, status, JSON.stringify(res.body));
+  return res.body;
+};
+const balance = async (code: string, asOf: string, from = '1900-01-01') => {
+  const [row] = await w.db.query(
+    `SELECT COALESCE(SUM(l.base_debit - l.base_credit), 0) AS n FROM journal_lines l JOIN journals j ON j.id = l.journal_id JOIN accounts a ON a.id = l.account_id
+     WHERE j.entity_id = ? AND a.code = ? AND j.status IN ('POSTED','REVERSED') AND j.journal_date BETWEEN ? AND ?`, [w.entityId, code, from, asOf],
+  );
+  return row.n;
+};
+
+const INCOME = 'Line,FY2024,FY2025\nRevenue,1000,1200\nCost of sales,(600),(700)\nGross profit,400,500\nOperating expenses,(200),(250)\nNet profit,200,250\n';
+const BALANCE = 'Line,31/12/2024,31/12/2025\nAssets,,\nCash,500,750\nEquipment,700,650\nTrade payables,200,150\nShare capital,100,100\nRetained earnings,900,1150\nTotal equity and liabilities,1200,1400\n';
+const CASH = 'Line,FY2024,FY2025\nNet cash from operations,600,350\nNet increase in cash,500,250\n';
+
+let equipment: string;
+let payables: string;
+
+async function mapAll(id: string) {
+  const upload = ok(await maker.get(`/statement-imports/${id}`));
+  const account: Record<string, string> = {
+    revenue: w.account['4000'], 'cost of sales': w.account['5000'], 'operating expenses': w.account['6000'], cash: w.account['1000'],
+    equipment, 'trade payables': payables, 'share capital': w.account['3000'],
+  };
+  const lines = upload.lines.map((l: any) => ({
+    kindCode: l.kind_code, lineKey: l.line_key,
+    treatment: account[l.line_key] ? 'ACCOUNT' : l.line_key === 'net increase in cash' ? 'NET_CASH_CHANGE' : 'IGNORE',
+    accountId: account[l.line_key] ?? null,
+  }));
+  ok(await maker.patch(`/statement-imports/${id}`, { expensesNegative: true, lines }));
+  return upload;
+}
+
+before(async () => {
+  w = await startWorld({ name: 'statements', calcPort: 18114 });
+  maker = w.sessions.maker;
+  checker = w.sessions.checker;
+  admin = w.sessions.admin;
+  equipment = ok(await admin.post('/accounts', { code: '1591', name: 'Equipment (reported)', subtype: 'NON_CURRENT_ASSET', cashFlowTag: 'INVESTING' }), 201).id;
+  payables = ok(await admin.post('/accounts', { code: '2091', name: 'Trade payables (reported)', subtype: 'OTHER_CURRENT_LIABILITY', cashFlowTag: 'OPERATING' }), 201).id;
+});
+after(async () => { await w.close(); });
+
+describe('reading files', () => {
+  it('reads figures as statements write them', () => {
+    assert.equal(readAmount('(1,234.50)'), '-1234.50');
+    assert.equal(readAmount('-'), null);
+    assert.equal(readAmount('$ 2,000'), '2000');
+    assert.equal(readAmount('Revenue'), null);
+  });
+
+  it('reads period headings, and leaves ambiguous ones for a person', () => {
+    assert.equal(readPeriodEnd('FY2025', 4), '2025-03-31');
+    assert.equal(readPeriodEnd('2025', 1), '2025-12-31');
+    assert.equal(readPeriodEnd('31/12/2024', 1), '2024-12-31');
+    assert.equal(readPeriodEnd('Mar-25', 1), '2025-03-31');
+    assert.equal(readPeriodEnd('45657', 1), '2024-12-31');
+    assert.equal(readPeriodEnd('03/04/2025', 1), null);
+    assert.equal(readPeriodEnd('Current year', 1), null);
+  });
+});
+
+describe('statement upload', () => {
+  let id: string;
+
+  it('reads CSV statements and suggests subtotals as ignored', async () => {
+    id = ok(await maker.post('/statement-imports', { entityId: w.entityId, title: 'Client accounts 2025' }), 201).id;
+    ok(await maker.post(`/statement-imports/${id}/files`, { kindCode: 'INCOME', fileName: 'pl.csv', content: INCOME }), 201);
+    ok(await maker.post(`/statement-imports/${id}/files`, { kindCode: 'BALANCE', fileName: 'bs.csv', content: BALANCE }), 201);
+    ok(await maker.post(`/statement-imports/${id}/files`, { kindCode: 'CASH_FLOW', fileName: 'cf.csv', content: CASH }), 201);
+    const upload = ok(await maker.get(`/statement-imports/${id}`));
+    assert.deepEqual(upload.columns.filter((c: any) => c.kind_code === 'BALANCE').map((c: any) => c.period_end), ['2024-12-31', '2025-12-31']);
+    assert.ok(!upload.lines.some((l: any) => l.label === 'Assets'), 'a heading without figures is not a line');
+    assert.equal(upload.lines.find((l: any) => l.line_key === 'gross profit').treatment, 'IGNORE');
+    assert.equal(upload.lines.find((l: any) => l.line_key === 'net increase in cash').treatment, 'NET_CASH_CHANGE');
+    assert.equal(upload.lines.find((l: any) => l.line_key === 'cost of sales').amounts[0], '-600');
+  });
+
+  it('lists what still needs a decision before anything posts', async () => {
+    const preview = ok(await maker.get(`/statement-imports/${id}/preview`));
+    assert.ok(preview.problems.some((p: string) => p.includes('"Revenue"')));
+    assert.equal((await maker.post(`/statement-imports/${id}/submit`)).status, 422);
+  });
+
+  it('refuses a line mapped to the wrong statement', async () => {
+    const upload = ok(await maker.get(`/statement-imports/${id}`));
+    ok(await maker.patch(`/statement-imports/${id}`, { lines: [{ kindCode: 'INCOME', lineKey: 'revenue', treatment: 'ACCOUNT', accountId: w.account['1000'] }] }));
+    assert.ok(ok(await maker.get(`/statement-imports/${id}/preview`)).problems.some((p: string) => p.includes('other statement')));
+    assert.ok(upload);
+  });
+
+  it('plans one balanced journal per period, worked by hand', async () => {
+    await mapAll(id);
+    const preview = ok(await maker.get(`/statement-imports/${id}/preview`));
+    assert.deepEqual(preview.problems, []);
+    const [y24, y25] = preview.periods;
+    assert.equal(y24.balancing_to_retained, '-700.0000', 'opening retained earnings 900 less profit 200');
+    assert.equal(y24.profit, '200.0000');
+    assert.equal(y25.balancing_to_retained, '0.0000', 'retained earnings moved by exactly the profit');
+    assert.equal(y25.cash_agrees, true);
+    assert.equal(y25.cash_change_derived, '250.0000');
+    // The checks run on every period: profit from the lines agrees with the statement's "Net profit", and the cash ties.
+    const status = (p: any, code: string) => p.checks.find((c: any) => c.code === code).status;
+    assert.deepEqual(['V3', 'V5', 'V9', 'V16'].map((c) => status(y25, c)), ['PASS', 'PASS', 'PASS', 'PASS']);
+    assert.equal(status(y25, 'V2'), 'NOT_RUN', 'the balance sheet states no total assets line');
+    assert.equal(preview.checks.length, 17);
+    // Retained earnings 900 + profit 250 = 1150; the cash flow shows no dividends paid, so none are assumed.
+    const v8 = y25.checks.find((c: any) => c.code === 'V8');
+    assert.deepEqual([v8.status, v8.expected, v8.actual], ['PASS', '1150.0000', '1150.0000']);
+    assert.equal(status(y24, 'V8'), 'NOT_RUN', 'no balance sheet before 2024');
+    // The cash flow states only its operating total, so the sections cannot be added; no opening cash or profit line either.
+    assert.match(y25.checks.find((c: any) => c.code === 'V4').note, /investing activities, net cash from financing activities/);
+    assert.deepEqual(['V4', 'V6', 'V7'].map((c) => status(y25, c)), ['NOT_RUN', 'NOT_RUN', 'NOT_RUN']);
+  });
+
+  it('ties a full cash flow statement to the other statements, worked by hand', async () => {
+    const next = ok(await maker.post('/statement-imports', { entityId: w.entityId, title: 'Full cash flow' }), 201).id;
+    const income = 'Line,FY2024,FY2025\nRevenue,1000,1200\nCost of sales,(600),(700)\nOperating expenses,(200),(250)\nProfit before tax,200,250\nNet profit,200,250\n';
+    const balance = `${BALANCE}Total assets,1200,1400\n`;
+    // 2024: 600 - 100 + 0 = 500. 2025: 350 - 50 - 50 = 250. Opening cash 500 is the 2024 balance sheet's cash; closing 750 this year's.
+    const cash = 'Line,FY2024,FY2025\nProfit before tax,200,250\nNet cash from operating activities,600,350\nNet cash used in investing activities,(100),(50)\n'
+      + 'Net cash from financing activities,0,(50)\nNet increase in cash,500,250\nCash at beginning of year,0,500\nCash at end of year,500,750\n';
+    for (const [kindCode, content] of [['INCOME', income], ['BALANCE', balance], ['CASH_FLOW', cash]]) ok(await maker.post(`/statement-imports/${next}/files`, { kindCode, fileName: 'x.csv', content }), 201);
+    ok(await maker.patch(`/statement-imports/${next}`, { expensesNegative: true }));
+    let preview = ok(await maker.get(`/statement-imports/${next}/preview`));
+    assert.deepEqual(preview.problems, []);
+    const status = (p: any, code: string) => p.checks.find((c: any) => c.code === code).status;
+    const [y24, y25] = preview.periods;
+    assert.deepEqual(['V2', 'V3', 'V4', 'V5', 'V6', 'V7', 'V8'].map((c) => status(y25, c)), ['PASS', 'PASS', 'PASS', 'PASS', 'PASS', 'PASS', 'PASS']);
+    assert.deepEqual(['V4', 'V6', 'V7', 'V8'].map((c) => status(y24, c)), ['PASS', 'PASS', 'PASS', 'NOT_RUN'], '2024 has no earlier balance sheet, so only its closing cash is compared');
+    assert.equal(y24.checks.find((c: any) => c.code === 'V6').note, 'Compared closing cash.');
+    // An opening cash of 400 against 500 on the 2024 balance sheet fails, shown for review; a high check does not stop posting.
+    ok(await maker.post(`/statement-imports/${next}/files`, { kindCode: 'CASH_FLOW', fileName: 'x.csv', content: cash.replace('Cash at beginning of year,0,500', 'Cash at beginning of year,0,400') }), 201);
+    preview = ok(await maker.get(`/statement-imports/${next}/preview`));
+    const v6 = preview.periods[1].checks.find((c: any) => c.code === 'V6');
+    assert.deepEqual([v6.status, v6.expected, v6.actual], ['FAIL', '500.0000', '400.0000']);
+    assert.deepEqual(preview.problems, []);
+  });
+
+  it('stops revenue counted twice from posting', async () => {
+    // Gross profit mapped to revenue as well adds 400 and 500 of income the statement does not show.
+    ok(await maker.patch(`/statement-imports/${id}`, { lines: [{ kindCode: 'INCOME', lineKey: 'gross profit', treatment: 'ACCOUNT', accountId: w.account['4000'] }] }));
+    const preview = ok(await maker.get(`/statement-imports/${id}/preview`));
+    const failed = preview.periods[0].checks.find((c: any) => c.code === 'V3');
+    assert.deepEqual([failed.status, failed.expected, failed.actual], ['FAIL', '200.0000', '600.0000']);
+    assert.ok(preview.problems.some((p: string) => p.startsWith('V3 Income statement chain fails for 2024-12-31')));
+    assert.equal((await maker.post(`/statement-imports/${id}/analyse`)).status, 422);
+    ok(await maker.patch(`/statement-imports/${id}`, { lines: [{ kindCode: 'INCOME', lineKey: 'gross profit', treatment: 'IGNORE', accountId: null }] }));
+    assert.deepEqual(ok(await maker.get(`/statement-imports/${id}/preview`)).problems, []);
+  });
+
+  it('posts only after a second person approves, then ties to the statements', async () => {
+    const { journals } = ok(await maker.post(`/statement-imports/${id}/submit`));
+    assert.equal(journals.length, 2);
+    assert.equal(await balance('1000', '2025-12-31'), '0.0000', 'nothing posts before approval');
+    assert.equal((await maker.post(`/statement-imports/${id}/approve`)).status, 403);
+    ok(await checker.post(`/statement-imports/${id}/approve`));
+    assert.equal(ok(await maker.get(`/statement-imports/${id}`)).status, 'POSTED');
+    assert.equal(await balance('1000', '2025-12-31'), '750.0000');
+    assert.equal(await balance('1591', '2025-12-31'), '650.0000');
+    assert.equal(await balance('2091', '2025-12-31'), '-150.0000');
+    assert.equal(await balance('4000', '2025-12-31', '2025-01-01'), '-1200.0000');
+    assert.equal(await balance('3100', '2025-12-31'), '-700.0000');
+  });
+
+  it('feeds the reports, so analysis works on uploaded figures', async () => {
+    const [period] = await w.db.query(`SELECT id FROM accounting_periods WHERE entity_id = ? AND start_date = '2025-12-01'`, [w.entityId]);
+    const ratios = ok(await w.sessions.cfo.get(`/analysis/ratios?entityId=${w.entityId}&periodId=${period.id}&view=ytd`));
+    assert.equal(ratios.measures.revenue, '1200.0000');
+    const tb = ok(await w.sessions.cfo.get(`/reports/trial-balance?entityId=${w.entityId}&periodId=${period.id}`));
+    assert.ok(tb);
+  });
+
+  it('posts nothing when the same figures are uploaded again', async () => {
+    const again = ok(await maker.post('/statement-imports', { entityId: w.entityId, title: 'Same again' }), 201).id;
+    for (const [kindCode, content] of [['INCOME', INCOME], ['BALANCE', BALANCE]]) ok(await maker.post(`/statement-imports/${again}/files`, { kindCode, fileName: 'x.csv', content }), 201);
+    const upload = ok(await maker.get(`/statement-imports/${again}`));
+    assert.ok(upload.lines.filter((l: any) => l.treatment === 'ACCOUNT').every((l: any) => l.remembered), 'the mapping is remembered per client');
+    ok(await maker.patch(`/statement-imports/${again}`, { expensesNegative: true }));
+    assert.equal(ok(await maker.get(`/statement-imports/${again}/preview`)).nothing_to_post, true);
+    assert.equal((await maker.post(`/statement-imports/${again}/submit`)).status, 409);
+  });
+
+  it('reads an Excel workbook and posts only the change', async () => {
+    const book = toXlsx([{ name: 'BS', rows: [['Line', '31/12/2026'], ['Cash', '900'], ['Equipment', '600'], ['Trade payables', '100'], ['Share capital', '100'], ['Retained earnings', '1300']] }]);
+    const next = ok(await maker.post('/statement-imports', { entityId: w.entityId, title: '2026 balance sheet' }), 201).id;
+    ok(await maker.post(`/statement-imports/${next}/files`, { kindCode: 'BALANCE', fileName: 'bs.xlsx', content: book.toString('base64'), encoding: 'base64' }), 201);
+    const preview = ok(await maker.get(`/statement-imports/${next}/preview`));
+    assert.deepEqual(preview.problems, []);
+    const cash = preview.periods[0].lines.find((l: any) => l.account_id === w.account['1000']);
+    assert.equal(cash.debit, '150.0000', '900 stated less 750 held');
+  });
+
+  it('sends a rejected upload back for correction and discards its journals', async () => {
+    const next = ok(await maker.post('/statement-imports', { entityId: w.entityId, title: 'To reject' }), 201).id;
+    ok(await maker.post(`/statement-imports/${next}/files`, { kindCode: 'BALANCE', fileName: 'bs.csv', content: 'Line,31/12/2027\nCash,1000\nShare capital,100\n' }), 201);
+    ok(await maker.post(`/statement-imports/${next}/submit`));
+    ok(await checker.post(`/statement-imports/${next}/reject`, { reason: 'Wrong year' }));
+    const upload = ok(await maker.get(`/statement-imports/${next}`));
+    assert.equal(upload.status, 'REJECTED');
+    assert.equal(upload.journals.length, 0);
+    const [{ n }] = await w.db.query(`SELECT COUNT(*) AS n FROM journals WHERE narration LIKE '%To reject%'`);
+    assert.equal(Number(n), 0);
+  });
+
+  it('rejects files it cannot read, clearly', async () => {
+    const next = ok(await maker.post('/statement-imports', { entityId: w.entityId, title: 'Bad' }), 201).id;
+    assert.match((await maker.post(`/statement-imports/${next}/files`, { kindCode: 'BALANCE', fileName: 'x.csv', content: 'only,words\nhere,there\n' })).body.message, /No column of figures/);
+    assert.match((await maker.post(`/statement-imports/${next}/files`, { kindCode: 'BALANCE', fileName: 'x.xls', content: 'abc' })).body.message, /xlsx/);
+    assert.match((await maker.post(`/statement-imports/${next}/files`, { kindCode: 'BALANCE', fileName: 'x.csv', content: 'Line,2025\nCash,1\nCash,2\n' })).body.message, /appears twice/);
+  });
+
+  it('keeps other organisations and roles out', async () => {
+    assert.equal((await w.sessions.stranger.get(`/statement-imports/${id}`)).status, 404);
+    assert.equal((await w.sessions.auditor.post('/statement-imports', { entityId: w.entityId, title: 'x' })).status, 403);
+  });
+
+  it('accepts a file larger than the old 100 kB request limit', async () => {
+    const rows = Array.from({ length: 300 }, (_, i) => `Line ${i} ${'x'.repeat(300)},${i}`).join('\n');
+    const next = ok(await maker.post('/statement-imports', { entityId: w.entityId, title: 'Large' }), 201).id;
+    const res = await maker.post(`/statement-imports/${next}/files`, { kindCode: 'INCOME', fileName: 'big.csv', content: `Line,2025\n${rows}\n` });
+    assert.equal(res.status, 201, JSON.stringify(res.body).slice(0, 200));
+  });
+
+  it('reads a multi-sheet CA enterprise workbook without errors, classifying schedules, reference sheets, and trial balance', async () => {
+    const book = toXlsx([
+      { name: 'START_HERE', rows: [['FinAI Instructions', 'Read first'], ['Version', '2.0']] },
+      { name: 'Company_Profile', rows: [['Legal_Name', 'Country'], ['Acme Corp', 'USA']] },
+      { name: 'AP_Invoices', rows: [['Invoice_ID', 'Supplier', 'Amount'], ['INV-1', 'Vendor A', '5000']] },
+      {
+        name: 'Trial_Balance',
+        rows: [
+          ['Account_Code', 'Account_Name', 'Closing_Debit', 'Closing_Credit', 'Period_End', 'Currency'],
+          ['1000', 'Cash', '1500', '0', '2026-12-31', 'USD'],
+          ['3000', 'Share capital', '0', '1500', '2026-12-31', 'USD'],
+        ],
+      },
+      { name: 'Recurring_Journals', rows: [['Template_ID', 'Debit', 'Credit'], ['RJ-1', '100', '0']] },
+      { name: 'Data_Dictionary', rows: [['Field', 'Description'], ['Account_Code', 'Code']] },
+    ]);
+    const next = ok(await maker.post('/statement-imports', { entityId: w.entityId, title: 'Multi-Sheet CA Upload' }), 201).id;
+    const res = ok(await maker.post(`/statement-imports/${next}/files`, { kindCode: 'AUTO', fileName: 'ca_upload.xlsx', content: book.toString('base64'), encoding: 'base64' }), 201);
+    assert.equal(res.detected_trial_balance, true);
+    assert.equal(res.balanced, true);
+    assert.equal(res.lines, 2);
+    const tbSheet = res.sheets.find((s: any) => s.sheet === 'Trial_Balance');
+    assert.equal(tbSheet.kind_code, 'TRIAL_BALANCE');
+    assert.equal(tbSheet.skipped, null);
+    const rjSheet = res.sheets.find((s: any) => s.sheet === 'Recurring_Journals');
+    assert.equal(rjSheet.kind_code, 'SCHEDULE');
+    const startSheet = res.sheets.find((s: any) => s.sheet === 'START_HERE');
+    assert.equal(startSheet.kind_code, 'REFERENCE');
+    assert.ok(!res.sheets.some((s: any) => !s.kind_code && s.skipped));
+  });
+});
+
+describe('deleting records', () => {
+  const draft = () => maker.post('/journals', {
+    entityId: w.entityId, journalDate: '2026-03-10', narration: 'Draft', lines: [{ accountId: w.account['1000'], currency: 'USD', debit: '5' }, { accountId: w.account['3000'], currency: 'USD', credit: '5' }],
+  });
+
+  it('lets a preparer delete their own draft, and nobody delete a posted journal', async () => {
+    const mine = ok(await draft(), 201).id;
+    assert.equal((await checker.delete(`/journals/${mine}`)).status, 403);
+    ok(await maker.delete(`/journals/${mine}`));
+    assert.equal((await maker.get(`/journals/${mine}`)).status, 404);
+    const posted = ok(await draft(), 201).id;
+    ok(await maker.post(`/journals/${posted}/submit`));
+    await w.approveAndPost(posted);
+    const res = await maker.delete(`/journals/${posted}`);
+    assert.equal(res.status, 409);
+    assert.match(res.body.message, /Reverse it/);
+  });
+
+  it('deletes an unused account and refuses one in use', async () => {
+    const spare = ok(await admin.post('/accounts', { code: '7999', name: 'Spare', subtype: 'OPEX', cashFlowTag: 'OPERATING' }), 201).id;
+    ok(await admin.delete(`/accounts/${spare}`));
+    const used = await admin.delete(`/accounts/${w.account['1000']}`);
+    assert.equal(used.status, 409);
+    assert.match(used.body.message, /Deactivate it instead/);
+    assert.equal((await maker.delete(`/accounts/${equipment}`)).status, 403);
+    assert.equal((await w.sessions.stranger.delete(`/accounts/${equipment}`)).status, 404);
+  });
+
+  it('deletes an unused party, dimension and exchange rate', async () => {
+    const party = ok(await maker.post('/subledger/ar/parties', { code: 'DEL', name: 'Delete me', currency: 'USD', paymentTermsDays: 30 }), 201).id;
+    ok(await maker.delete(`/subledger/parties/${party}`));
+    const types = ok(await admin.get('/context')).dimensionTypes;
+    const dim = ok(await admin.post('/dimensions', { typeCode: types[0].code, code: 'DEL', name: 'Delete me' }), 201).id;
+    ok(await admin.delete(`/dimensions/${dim}`));
+    ok(await admin.post('/exchange-rates', { fromCurrency: 'EUR', toCurrency: 'USD', rateDate: '2026-01-05', rate: '1.1' }), 201);
+    const rate = ok(await admin.get('/exchange-rates')).find((r: any) => r.rate_date === '2026-01-05');
+    ok(await admin.delete(`/exchange-rates/${rate.id}`));
+  });
+});

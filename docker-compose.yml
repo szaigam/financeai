@@ -1,0 +1,79 @@
+# Production Container Orchestration for FinAI Suite
+services:
+  mysql:
+    image: mysql:8.4
+    command: --log-bin-trust-function-creators=1
+    environment:
+      MYSQL_DATABASE: financeai
+      MYSQL_USER: finance
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?set MYSQL_PASSWORD}
+      MYSQL_RANDOM_ROOT_PASSWORD: 'yes'
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ['CMD', 'mysqladmin', 'ping', '-h', '127.0.0.1']
+      interval: 5s
+      retries: 20
+
+  calc:
+    build: services/calc
+    restart: unless-stopped
+    environment:
+      CALC_SHARED_SECRET: ${CALC_SHARED_SECRET:?set CALC_SHARED_SECRET}
+    healthcheck:
+      test: ['CMD', 'python', '-c', 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8001/health")']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  ai:
+    build: services/ai
+    restart: unless-stopped
+    environment:
+      PIP_ENV: production
+    healthcheck:
+      test: ['CMD', 'python', '-c', 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8002/health")']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+      calc:
+        condition: service_started
+      ai:
+        condition: service_started
+    environment:
+      NODE_ENV: production
+      MYSQL_URL: mysql://finance:${MYSQL_PASSWORD}@mysql:3306/financeai
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
+      DATA_ENCRYPTION_KEY: ${DATA_ENCRYPTION_KEY:?set DATA_ENCRYPTION_KEY}
+      DATA_ENCRYPTION_KEYS_PREVIOUS: ${DATA_ENCRYPTION_KEYS_PREVIOUS:-}
+      CALC_SHARED_SECRET: ${CALC_SHARED_SECRET}
+      CALC_URL: http://calc:8001
+      AI_SERVICE_URL: http://ai:8002
+      API_HOST: 0.0.0.0
+      API_PORT: 4000
+    ports:
+      - '4000:4000'
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        API_URL: http://api:4000
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - '3000:3000'
+
+volumes:
+  mysql-data:

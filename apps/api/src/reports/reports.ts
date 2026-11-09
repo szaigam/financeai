@@ -1,0 +1,383 @@
+import { Controller, Get, Inject, Injectable, NotFoundException, Query } from '@nestjs/common';
+import { z } from 'zod';
+import { type Actor, CurrentActor, RequirePermission } from '../auth/auth.js';
+import { CalcClient } from '../calc.js';
+import { DB, type Db, getSetting } from '../db/db.js';
+import { parse } from '../http.js';
+import { loadEntity } from '../ledger/entities.js';
+
+const Base = z.object({ entityId: z.string().min(1), periodId: z.string().min(1) });
+const Statement = Base.extend({
+  view: z.enum(['period', 'ytd']).default('period'),
+  compare: z.enum(['previous', 'year']).default('year'),
+});
+const Dashboard = Base.extend({ months: z.coerce.number().int().min(2).max(36).optional() });
+const Overview = Base.extend({
+  range: z.enum(['MTD', 'QTD', 'YTD']).default('MTD'),
+  dimensionId: z.string().optional(),
+  targetCurrency: z.string().optional(),
+});
+
+interface Range { from?: string; to: string }
+
+function shiftYear(date: string, years: number): string {
+  const [y, m, d] = date.split('-').map(Number);
+  const lastDay = new Date(Date.UTC(y + years, m, 0)).getUTCDate();
+  return `${y + years}-${String(m).padStart(2, '0')}-${String(Math.min(d, lastDay)).padStart(2, '0')}`;
+}
+
+function fiscalYearStart(date: string, startMonth: number): string {
+  const [y, m] = date.split('-').map(Number);
+  const year = m >= startMonth ? y : y - 1;
+  return `${year}-${String(startMonth).padStart(2, '0')}-01`;
+}
+
+function dayBefore(date: string): string {
+  return new Date(Date.parse(`${date}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+}
+
+/** The first day of the month `months` away from the month holding `date`. */
+function monthStart(date: string, months: number): string {
+  const [y, m] = date.split('-').map(Number);
+  const d = new Date(Date.UTC(y, m - 1 + months, 1));
+  return d.toISOString().slice(0, 10);
+}
+
+function monthEnd(date: string): string {
+  return dayBefore(monthStart(date, 1));
+}
+
+@Injectable()
+export class ReportsService {
+  constructor(@Inject(DB) private db: Db, @Inject(CalcClient) private calc: CalcClient) {}
+
+  private async scope(actor: Actor, entityId: string, periodId: string) {
+    const entity = await loadEntity(this.db, actor, entityId);
+    const [period] = await this.db.query(
+      'SELECT * FROM accounting_periods WHERE id = ? AND tenant_id = ? AND entity_id = ?', [periodId, actor.tenantId, entityId],
+    );
+    if (!period) throw new NotFoundException('Period not found.');
+    return { entity, period };
+  }
+
+  private async layout(statement: string): Promise<any[]> {
+    const rows = await this.db.query(
+      'SELECT kind, line_key, label, emphasis FROM statement_lines WHERE statement = ? ORDER BY sort_order', [statement],
+    );
+    return rows.map((r) => ({ ...r, emphasis: Boolean(r.emphasis) }));
+  }
+
+  /** Posted amounts per account. A REVERSED journal stays in the ledger, offset by its reversal. */
+  private async balances(actor: Actor, entityId: string, { from, to }: Range, dimensionId?: string) {
+    const rows = await this.db.query(
+      `SELECT a.id AS account_id, a.code, a.name, a.cash_flow_tag, a.subtype,
+         s.account_type, s.statement, s.section, s.normal_side, s.is_debt,
+         SUM(l.base_debit) AS debit, SUM(l.base_credit) AS credit
+       FROM journal_lines l
+       JOIN journals j ON j.id = l.journal_id
+       JOIN accounts a ON a.id = l.account_id
+       JOIN account_subtypes s ON s.code = a.subtype
+       WHERE j.tenant_id = ? AND j.entity_id = ? AND j.status IN ('POSTED','REVERSED')
+         AND j.journal_date <= ? ${from ? 'AND j.journal_date >= ?' : ''}
+         ${dimensionId ? 'AND EXISTS (SELECT 1 FROM journal_line_dimensions ld WHERE ld.line_id = l.id AND ld.dimension_id = ?)' : ''}
+       GROUP BY a.id, a.code, a.name, a.cash_flow_tag, a.subtype, s.account_type, s.statement, s.section, s.normal_side, s.is_debt
+       ORDER BY a.code`,
+      [actor.tenantId, entityId, to, ...(from ? [from] : []), ...(dimensionId ? [dimensionId] : [])],
+    );
+    return rows.map((r) => ({ ...r, is_debt: Boolean(r.is_debt) }));
+  }
+
+  private meta(entity: any, period: any, extra: object = {}) {
+    return {
+      entity: entity.name,
+      currency: entity.functional_currency,
+      minor_units: entity.minor_units,
+      standard: entity.accounting_standard,
+      period: period.name,
+      period_status: period.status,
+      ...extra,
+    };
+  }
+
+  async trialBalance(actor: Actor, q: z.infer<typeof Base>) {
+    const { entity, period } = await this.scope(actor, q.entityId, q.periodId);
+    const fyStart = fiscalYearStart(period.start_date, entity.fiscal_year_start_month);
+    const [prior, ytd, current, labels] = await Promise.all([
+      this.balances(actor, q.entityId, { to: dayBefore(fyStart) }),
+      this.balances(actor, q.entityId, { from: fyStart, to: dayBefore(period.start_date) }),
+      this.balances(actor, q.entityId, { from: period.start_date, to: period.end_date }),
+      this.layout('TB'),
+    ]);
+    const merged = new Map<string, any>();
+    const put = (rows: any[], debitKey: string, creditKey: string) => {
+      for (const r of rows) {
+        const row = merged.get(r.account_id) ?? {
+          account_id: r.account_id, code: r.code, name: r.name, type: r.account_type, statement: r.statement,
+          prior_year_debit: '0', prior_year_credit: '0', year_to_open_debit: '0',
+          year_to_open_credit: '0', period_debit: '0', period_credit: '0',
+        };
+        row[debitKey] = r.debit;
+        row[creditKey] = r.credit;
+        merged.set(r.account_id, row);
+      }
+    };
+    put(prior, 'prior_year_debit', 'prior_year_credit');
+    put(ytd, 'year_to_open_debit', 'year_to_open_credit');
+    put(current, 'period_debit', 'period_credit');
+    const rows = [...merged.values()].sort((a, b) => a.code.localeCompare(b.code));
+    return {
+      ...this.meta(entity, period),
+      ...(await this.calc.call('/v1/trial-balance', {
+        rows, prior_result_label: labels.find((l) => l.line_key === 'prior_result')?.label,
+      })),
+    };
+  }
+
+  private ranges(entity: any, period: any, view: string, compare: string) {
+    const from = view === 'ytd' ? fiscalYearStart(period.start_date, entity.fiscal_year_start_month) : period.start_date;
+    const current = { from, to: period.end_date };
+    if (compare === 'year' || view === 'ytd') {
+      return { current, comparative: { from: shiftYear(from, -1), to: shiftYear(period.end_date, -1) } };
+    }
+    const end = dayBefore(period.start_date);
+    return { current, comparative: { from: `${end.slice(0, 7)}-01`, to: end } };
+  }
+
+  async incomeStatement(actor: Actor, q: z.infer<typeof Statement>) {
+    const { entity, period } = await this.scope(actor, q.entityId, q.periodId);
+    const { current, comparative } = this.ranges(entity, period, q.view, q.compare);
+    const [cur, cmp, layout] = await Promise.all([
+      this.balances(actor, q.entityId, current), this.balances(actor, q.entityId, comparative), this.layout('PL'),
+    ]);
+    const result = await this.calc.call('/v1/statements/income', { layout, current: cur, comparative: cmp });
+    return { ...this.meta(entity, period, { current_range: current, comparative_range: comparative }), ...result };
+  }
+
+  async balanceSheet(actor: Actor, q: z.infer<typeof Base>) {
+    const { entity, period } = await this.scope(actor, q.entityId, q.periodId);
+    const comparativeDate = shiftYear(period.end_date, -1);
+    const [cur, cmp, layout] = await Promise.all([
+      this.balances(actor, q.entityId, { to: period.end_date }),
+      this.balances(actor, q.entityId, { to: comparativeDate }),
+      this.layout('BS'),
+    ]);
+    const result = await this.calc.call('/v1/statements/balance-sheet', { layout, current: cur, comparative: cmp });
+    return { ...this.meta(entity, period, { as_of: period.end_date, comparative_as_of: comparativeDate }), ...result };
+  }
+
+  async cashFlow(actor: Actor, q: z.infer<typeof Statement>) {
+    const { entity, period } = await this.scope(actor, q.entityId, q.periodId);
+    const { current } = this.ranges(entity, period, q.view, q.compare);
+    const [movements, opening, layout] = await Promise.all([
+      this.balances(actor, q.entityId, current),
+      this.balances(actor, q.entityId, { to: dayBefore(current.from) }),
+      this.layout('CF'),
+    ]);
+    const result = await this.calc.call('/v1/statements/cash-flow', { movements, opening });
+    const labels = Object.fromEntries(layout.map((l) => [l.line_key, l.label]));
+    return { ...this.meta(entity, period, { range: current, labels }), ...result };
+  }
+
+  /** Opening equity, the period's result and every journal that moved an equity account, closing to the balance sheet. */
+  async equityChanges(actor: Actor, q: z.infer<typeof Statement>) {
+    const { entity, period } = await this.scope(actor, q.entityId, q.periodId);
+    const { current } = this.ranges(entity, period, q.view, q.compare);
+    const [opening, movementsInPeriod, closing, layout, journals] = await Promise.all([
+      this.balances(actor, q.entityId, { to: dayBefore(current.from) }),
+      this.balances(actor, q.entityId, current),
+      this.balances(actor, q.entityId, { to: current.to }),
+      this.layout('SOCE'),
+      this.db.query(
+        `SELECT j.id AS journal_id, CONCAT(COALESCE(j.number, ''), ' ', DATE_FORMAT(j.journal_date, '%Y-%m-%d'), ' ', j.narration) AS label,
+           l.account_id, SUM(l.base_debit) AS debit, SUM(l.base_credit) AS credit
+         FROM journal_lines l JOIN journals j ON j.id = l.journal_id JOIN accounts a ON a.id = l.account_id JOIN account_subtypes s ON s.code = a.subtype
+         WHERE j.tenant_id = ? AND j.entity_id = ? AND j.status IN ('POSTED','REVERSED') AND j.journal_date BETWEEN ? AND ?
+           AND s.statement = 'BS' AND s.section = 'EQUITY'
+         GROUP BY j.id, j.number, j.journal_date, j.narration, l.account_id ORDER BY j.journal_date, j.number`,
+        [actor.tenantId, q.entityId, current.from, current.to],
+      ),
+    ]);
+    const result = await this.calc.call('/v1/statements/equity', {
+      opening, period: movementsInPeriod, closing, movements: journals.map((m) => ({ ...m, label: m.label.trim() })),
+    });
+    const labels = Object.fromEntries(layout.map((l) => [l.line_key, l.label]));
+    return { ...this.meta(entity, period, { range: current, labels }), ...result };
+  }
+
+  /**
+   * The executive overview. MTD is the selected month against the one before; QTD the fiscal quarter to date against the
+   * same months of the quarter before; YTD the fiscal year to date against the same months a year earlier.
+   */
+  async overview(actor: Actor, q: z.infer<typeof Overview>) {
+    const { entity, period } = await this.scope(actor, q.entityId, q.periodId);
+    const fy = fiscalYearStart(period.start_date, entity.fiscal_year_start_month);
+    const monthsIntoYear = (Number(period.start_date.slice(0, 4)) - Number(fy.slice(0, 4))) * 12 + Number(period.start_date.slice(5, 7)) - Number(fy.slice(5, 7));
+    const quarterStart = monthStart(fy, Math.floor(monthsIntoYear / 3) * 3);
+    const ranges = {
+      MTD: { current: { from: period.start_date, to: period.end_date }, previous: { from: monthStart(period.start_date, -1), to: dayBefore(period.start_date) } },
+      QTD: { current: { from: quarterStart, to: period.end_date }, previous: { from: monthStart(quarterStart, -3), to: monthEnd(monthStart(period.start_date, -3)) } },
+      YTD: { current: { from: fy, to: period.end_date }, previous: { from: shiftYear(fy, -1), to: shiftYear(period.end_date, -1) } },
+    }[q.range];
+    const load = async (r: { from: string; to: string }, label: string) => {
+      const [movements, closing, opening] = await Promise.all([
+        this.balances(actor, q.entityId, r, q.dimensionId),
+        this.balances(actor, q.entityId, { to: r.to }, q.dimensionId),
+        this.balances(actor, q.entityId, { to: dayBefore(r.from) }, q.dimensionId),
+      ]);
+      return { label, start: r.from, end: r.to, movements, closing, opening };
+    };
+    const label = (r: { from: string; to: string }) => (r.from.slice(0, 7) === r.to.slice(0, 7) ? r.from.slice(0, 7) : `${r.from.slice(0, 7)} to ${r.to.slice(0, 7)}`);
+    const count = await getSetting(this.db, 'dashboard_months');
+    const periods = (await this.db.query(
+      `SELECT * FROM accounting_periods WHERE tenant_id = ? AND entity_id = ? AND start_date <= ? ORDER BY start_date DESC LIMIT ?`,
+      [actor.tenantId, q.entityId, period.start_date, count],
+    )).reverse();
+    const [current, previous, months, rules, bands, summaryLines] = await Promise.all([
+      load(ranges.current, label(ranges.current)), load(ranges.previous, label(ranges.previous)),
+      Promise.all(periods.map(async (p) => {
+        const [movements, closing] = await Promise.all([
+          this.balances(actor, q.entityId, { from: p.start_date, to: p.end_date }, q.dimensionId),
+          this.balances(actor, q.entityId, { to: p.end_date }, q.dimensionId),
+        ]);
+        return { label: p.name, start: p.start_date, end: p.end_date, movements, closing };
+      })),
+      this.db.query('SELECT code AS `key`, label, metric, good_threshold AS good, weak_threshold AS weak, higher_is_better, weight FROM health_score_components WHERE is_active = 1 ORDER BY sort_order'),
+      this.db.query('SELECT label, min_score, tone FROM health_score_bands ORDER BY min_score DESC'),
+      this.db.query('SELECT measure, label, rise_is_good FROM finance_summary_lines ORDER BY sort_order'),
+    ]);
+    const fsm = entity.fiscal_year_start_month;
+    const result = await this.calc.call('/v1/dashboard/overview', {
+      current, previous, months,
+      quarter_starts: periods.filter((p) => (Number(p.start_date.slice(5, 7)) - fsm + 12) % 3 === 0).map((p) => p.start_date),
+      year_starts: periods.filter((p) => Number(p.start_date.slice(5, 7)) === fsm).map((p) => p.start_date),
+      health_rules: rules.map((r) => ({ ...r, higher_is_better: Boolean(r.higher_is_better) })), health_bands: bands,
+      summary_measures: summaryLines.map((l) => l.measure),
+    });
+    const line = new Map(summaryLines.map((l) => [l.measure as string, l]));
+    // Wording, unit and direction of each ratio come from the ratio definitions kept under Formula Management.
+    const ratioKeys = Object.keys(result.ratios);
+    const definitions = await this.db.query(
+      `SELECT r.ratio_key, r.label, u.suffix, r.lower_is_better FROM ratio_definitions r JOIN ratio_units u ON u.code = r.unit_code WHERE r.ratio_key IN (?) ORDER BY r.sort_order`,
+      [ratioKeys],
+    );
+    const ratios = definitions.map((d) => ({ key: d.ratio_key, label: d.label, suffix: d.suffix, lower_is_better: Boolean(d.lower_is_better), ...result.ratios[d.ratio_key] }));
+
+    let conversion: { target_currency: string; rate: string; rate_date: string; source: string } | null = null;
+    if (q.targetCurrency && q.targetCurrency !== entity.functional_currency) {
+      const [rateRow] = await this.db.query(
+        `SELECT rate, rate_date, source FROM exchange_rates WHERE tenant_id = ? AND from_currency = ? AND to_currency = ? AND rate_date <= ? ORDER BY rate_date DESC LIMIT 1`,
+        [actor.tenantId, entity.functional_currency, q.targetCurrency, period.end_date],
+      );
+      if (rateRow) {
+        conversion = { target_currency: q.targetCurrency, rate: String(rateRow.rate), rate_date: String(rateRow.rate_date).slice(0, 10), source: String(rateRow.source) };
+      }
+    }
+
+    return {
+      ...this.meta(entity, period, { range: q.range, dimension_id: q.dimensionId ?? null }),
+      conversion,
+      ...result,
+      ratios,
+      summary: result.summary.map((s: any) => {
+        const l = line.get(s.measure);
+        return { ...s, label: l?.label ?? s.measure, rise_is_good: l?.rise_is_good === null || l?.rise_is_good === undefined ? null : Boolean(l.rise_is_good) };
+      }),
+    };
+  }
+
+  async dashboard(actor: Actor, q: z.infer<typeof Dashboard>) {
+    const { entity, period } = await this.scope(actor, q.entityId, q.periodId);
+    const count = q.months ?? await getSetting(this.db, 'dashboard_months');
+    const periods = (await this.db.query(
+      `SELECT * FROM accounting_periods WHERE tenant_id = ? AND entity_id = ? AND start_date <= ?
+       ORDER BY start_date DESC LIMIT ?`,
+      [actor.tenantId, q.entityId, period.start_date, count],
+    )).reverse();
+    const months = await Promise.all(periods.map(async (p) => {
+      const [movements, closing] = await Promise.all([
+        this.balances(actor, q.entityId, { from: p.start_date, to: p.end_date }),
+        this.balances(actor, q.entityId, { to: p.end_date }),
+      ]);
+      return { label: p.name, start: p.start_date, end: p.end_date, movements, closing };
+    }));
+    const [kpis, rules, charts, primary] = await Promise.all([
+      this.db.query('SELECT kpi_key, label, kind, formula, lower_is_better FROM kpi_definitions ORDER BY sort_order'),
+      this.db.query('SELECT metric, title, kind, rise_is_bad, threshold_pct, calculation FROM observation_rules ORDER BY sort_order'),
+      this.db.query('SELECT chart_key, title, source_note, mark, series FROM dashboard_charts ORDER BY sort_order'),
+      actor.roles.length
+        ? this.db.query(`SELECT DISTINCT kpi_key FROM role_kpis WHERE role_code IN (${actor.roles.map(() => '?').join(',')})`, actor.roles)
+        : [],
+    ]);
+    const [pending] = await this.db.query(
+      `SELECT COUNT(*) AS total FROM journals WHERE tenant_id = ? AND entity_id = ? AND status = 'PENDING_APPROVAL'`,
+      [actor.tenantId, q.entityId],
+    );
+    const [unposted] = await this.db.query(
+      `SELECT COUNT(*) AS total FROM journals WHERE tenant_id = ? AND entity_id = ? AND period_id = ?
+       AND status IN ('DRAFT','PENDING_APPROVAL','APPROVED')`,
+      [actor.tenantId, q.entityId, q.periodId],
+    );
+    const result = await this.calc.call('/v1/dashboard', {
+      months,
+      kpis: kpis.map(({ lower_is_better: _ignored, ...k }) => k),
+      rules: rules.map((r) => ({ ...r, rise_is_bad: Boolean(r.rise_is_bad) })),
+    });
+    const keys = new Set(primary.map((r) => r.kpi_key));
+    const lowerIsBetter = new Set(kpis.filter((k) => k.lower_is_better).map((k) => k.kpi_key));
+    return {
+      ...this.meta(entity, period),
+      ...result,
+      kpis: result.kpis.map((k: any) => ({ ...k, is_primary: keys.has(k.key), lower_is_better: lowerIsBetter.has(k.key) })),
+      charts: charts.map((c) => ({ ...c, series: JSON.parse(c.series) })),
+      pending_approvals: Number(pending.total),
+      unposted_in_period: Number(unposted.total),
+    };
+  }
+}
+
+@Controller('reports')
+export class ReportsController {
+  constructor(@Inject(ReportsService) private reports: ReportsService) {}
+
+  @Get('trial-balance')
+  @RequirePermission('reports.read')
+  trialBalance(@CurrentActor() actor: Actor, @Query() query: unknown) {
+    return this.reports.trialBalance(actor, parse(Base, query));
+  }
+
+  @Get('income-statement')
+  @RequirePermission('reports.read')
+  incomeStatement(@CurrentActor() actor: Actor, @Query() query: unknown) {
+    return this.reports.incomeStatement(actor, parse(Statement, query));
+  }
+
+  @Get('balance-sheet')
+  @RequirePermission('reports.read')
+  balanceSheet(@CurrentActor() actor: Actor, @Query() query: unknown) {
+    return this.reports.balanceSheet(actor, parse(Base, query));
+  }
+
+  @Get('cash-flow')
+  @RequirePermission('reports.read')
+  cashFlow(@CurrentActor() actor: Actor, @Query() query: unknown) {
+    return this.reports.cashFlow(actor, parse(Statement, query));
+  }
+
+  @Get('equity-changes')
+  @RequirePermission('reports.read')
+  equityChanges(@CurrentActor() actor: Actor, @Query() query: unknown) {
+    return this.reports.equityChanges(actor, parse(Statement, query));
+  }
+
+  @Get('overview')
+  @RequirePermission('reports.read')
+  overview(@CurrentActor() actor: Actor, @Query() query: unknown) {
+    return this.reports.overview(actor, parse(Overview, query));
+  }
+
+  @Get('dashboard')
+  @RequirePermission('reports.read')
+  dashboard(@CurrentActor() actor: Actor, @Query() query: unknown) {
+    return this.reports.dashboard(actor, parse(Dashboard, query));
+  }
+}

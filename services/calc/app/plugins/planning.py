@@ -1,0 +1,584 @@
+"""Budget, forecast and scenario arithmetic. Plans never reach the ledger; this module only aggregates and projects."""
+import re
+from decimal import Decimal
+
+from fastapi import APIRouter
+from pydantic import BaseModel
+
+from ..money import ZERO, Amount, fmt, pct_change, quantize, to_storage
+from ..statements import profit_measures
+
+router = APIRouter()
+
+# Two-sided Student t critical values, by degrees of freedom. These are mathematical constants, not policy.
+# Between listed rows the lower degrees of freedom is used, which only ever widens the range.
+_T_TABLE: dict[int, dict[int, str]] = {
+    1: {80: "3.078", 90: "6.314", 95: "12.706"}, 2: {80: "1.886", 90: "2.920", 95: "4.303"},
+    3: {80: "1.638", 90: "2.353", 95: "3.182"}, 4: {80: "1.533", 90: "2.132", 95: "2.776"},
+    5: {80: "1.476", 90: "2.015", 95: "2.571"}, 6: {80: "1.440", 90: "1.943", 95: "2.447"},
+    7: {80: "1.415", 90: "1.895", 95: "2.365"}, 8: {80: "1.397", 90: "1.860", 95: "2.306"},
+    9: {80: "1.383", 90: "1.833", 95: "2.262"}, 10: {80: "1.372", 90: "1.812", 95: "2.228"},
+    11: {80: "1.363", 90: "1.796", 95: "2.201"}, 12: {80: "1.356", 90: "1.782", 95: "2.179"},
+    13: {80: "1.350", 90: "1.771", 95: "2.160"}, 14: {80: "1.345", 90: "1.761", 95: "2.145"},
+    15: {80: "1.341", 90: "1.753", 95: "2.131"}, 16: {80: "1.337", 90: "1.746", 95: "2.120"},
+    17: {80: "1.333", 90: "1.740", 95: "2.110"}, 18: {80: "1.330", 90: "1.734", 95: "2.101"},
+    19: {80: "1.328", 90: "1.729", 95: "2.093"}, 20: {80: "1.325", 90: "1.725", 95: "2.086"},
+    21: {80: "1.323", 90: "1.721", 95: "2.080"}, 22: {80: "1.321", 90: "1.717", 95: "2.074"},
+    23: {80: "1.319", 90: "1.714", 95: "2.069"}, 24: {80: "1.318", 90: "1.711", 95: "2.064"},
+    25: {80: "1.316", 90: "1.708", 95: "2.060"}, 26: {80: "1.315", 90: "1.706", 95: "2.056"},
+    27: {80: "1.314", 90: "1.703", 95: "2.052"}, 28: {80: "1.313", 90: "1.701", 95: "2.048"},
+    29: {80: "1.311", 90: "1.699", 95: "2.045"}, 30: {80: "1.310", 90: "1.697", 95: "2.042"},
+    40: {80: "1.303", 90: "1.684", 95: "2.021"}, 60: {80: "1.296", 90: "1.671", 95: "2.000"},
+    120: {80: "1.289", 90: "1.658", 95: "1.980"},
+}
+
+
+def t_critical(df: int, confidence: int) -> Decimal | None:
+    usable = max((d for d in _T_TABLE if d <= df), default=None)
+    if usable is None or confidence not in _T_TABLE[usable]:
+        return None
+    return Decimal(_T_TABLE[usable][confidence])
+
+
+def _sum(values) -> Decimal:
+    return sum(values, ZERO)
+
+
+# ---- Grid ----
+
+
+class GridCell(BaseModel):
+    key: str
+    bucket: str
+    amount: Amount
+
+
+class GridRequest(BaseModel):
+    buckets: list[str]
+    keys: list[str]
+    cells: list[GridCell]
+
+
+@router.post("/v1/planning/grid")
+def grid(req: GridRequest) -> dict:
+    """Totals a set of cells into rows, columns and a grand total, for monthly, quarterly and annual views."""
+    table: dict[tuple[str, str], Decimal] = {}
+    for cell in req.cells:
+        table[(cell.key, cell.bucket)] = table.get((cell.key, cell.bucket), ZERO) + cell.amount
+    rows = []
+    for key in req.keys:
+        values = [table.get((key, b), ZERO) for b in req.buckets]
+        rows.append({"key": key, "cells": [to_storage(v) for v in values], "total": to_storage(_sum(values))})
+    columns = [_sum(table.get((k, b), ZERO) for k in req.keys) for b in req.buckets]
+    return {"rows": rows, "totals": [to_storage(v) for v in columns], "total": to_storage(_sum(columns))}
+
+
+# ---- Actuals on the account's normal side ----
+
+
+class NaturalRow(BaseModel):
+    key: str
+    bucket: str
+    debit: Amount
+    credit: Amount
+    normal_side: str
+
+
+class NaturalRequest(BaseModel):
+    rows: list[NaturalRow]
+
+
+def _natural(row: NaturalRow) -> Decimal:
+    return row.debit - row.credit if row.normal_side == "DEBIT" else row.credit - row.debit
+
+
+@router.post("/v1/planning/natural")
+def natural(req: NaturalRequest) -> dict:
+    return {"rows": [{"key": r.key, "bucket": r.bucket, "amount": to_storage(_natural(r))} for r in req.rows]}
+
+
+# ---- Variance ----
+
+
+class VarianceCell(BaseModel):
+    key: str
+    group: str
+    bucket: str
+    plan: Amount
+    actual: Amount
+    higher_is_favourable: bool
+
+
+class VarianceRequest(BaseModel):
+    buckets: list[str]
+    cells: list[VarianceCell]
+
+
+def _direction(variance: Decimal, higher_is_favourable: bool) -> str:
+    if variance == ZERO:
+        return "ON_PLAN"
+    return "FAVOURABLE" if (variance > ZERO) == higher_is_favourable else "ADVERSE"
+
+
+def _measure(plan: Decimal, actual: Decimal, higher_is_favourable: bool) -> dict:
+    variance = actual - plan
+    return {
+        "plan": to_storage(plan), "actual": to_storage(actual), "variance": to_storage(variance),
+        "variance_percent": fmt(pct_change(actual, plan)), "direction": _direction(variance, higher_is_favourable),
+    }
+
+
+@router.post("/v1/planning/variance")
+def variance(req: VarianceRequest) -> dict:
+    """Variance is actual less plan. The direction comes from the classification the caller read, never from the sign alone."""
+    rows: dict[str, dict] = {}
+    groups: dict[str, dict] = {}
+    for cell in req.cells:
+        row = rows.setdefault(cell.key, {"group": cell.group, "plan": ZERO, "actual": ZERO, "higher": cell.higher_is_favourable, "buckets": {}})
+        row["plan"] += cell.plan
+        row["actual"] += cell.actual
+        bucket = row["buckets"].setdefault(cell.bucket, [ZERO, ZERO])
+        bucket[0] += cell.plan
+        bucket[1] += cell.actual
+        group = groups.setdefault(cell.group, {"plan": ZERO, "actual": ZERO, "higher": cell.higher_is_favourable, "impact": ZERO, "buckets": {}})
+        group["plan"] += cell.plan
+        group["actual"] += cell.actual
+        group["impact"] += (cell.actual - cell.plan) if cell.higher_is_favourable else (cell.plan - cell.actual)
+        total = group["buckets"].setdefault(cell.bucket, [ZERO, ZERO])
+        total[0] += cell.plan
+        total[1] += cell.actual
+
+    def by_bucket(buckets: dict, higher: bool) -> list[dict]:
+        return [{"bucket": b, **_measure(*buckets.get(b, (ZERO, ZERO)), higher)} for b in req.buckets]
+
+    net = _sum(g["impact"] for g in groups.values())
+    return {
+        "rows": [{"key": k, "group": r["group"], **_measure(r["plan"], r["actual"], r["higher"]), "buckets": by_bucket(r["buckets"], r["higher"])} for k, r in rows.items()],
+        "groups": [{
+            "group": k, **_measure(g["plan"], g["actual"], g["higher"]), "impact": to_storage(g["impact"]), "buckets": by_bucket(g["buckets"], g["higher"]),
+        } for k, g in groups.items()],
+        "net_impact": to_storage(net), "net_direction": _direction(net, True),
+    }
+
+
+# ---- Statistical forecasting ----
+
+
+class ForecastSeries(BaseModel):
+    key: str
+    history: list[Amount]
+
+
+class ForecastRequest(BaseModel):
+    method: str
+    horizon: int
+    window: int | None = None
+    min_history: int
+    confidence: int | None = None
+    minor_units: int
+    series: list[ForecastSeries]
+
+
+def _moving_average(history: list[Decimal], horizon: int, window: int) -> tuple[list[Decimal], str]:
+    mean = _sum(history[-window:]) / window
+    return [mean] * horizon, f"Mean of the last {window} months"
+
+
+def _seasonal_naive(history: list[Decimal], horizon: int, season: int) -> tuple[list[Decimal], str]:
+    last = history[-season:]
+    return [last[i % season] for i in range(horizon)], f"Same month of the previous {season}-month season"
+
+
+def _linear(history: list[Decimal], horizon: int, confidence: int | None, places: int):
+    n = len(history)
+    count = Decimal(n)
+    xs = [Decimal(i) for i in range(n)]
+    x_mean = _sum(xs) / count
+    y_mean = _sum(history) / count
+    sxx = _sum((x - x_mean) ** 2 for x in xs)
+    slope = _sum((x - x_mean) * (y - y_mean) for x, y in zip(xs, history)) / sxx
+    intercept = y_mean - slope * x_mean
+    points = [Decimal(n + i) for i in range(horizon)]
+    values = [intercept + slope * x for x in points]
+    basis = f"Least-squares line, slope {fmt(quantize(slope, places))} a month, over {n} months"
+    if confidence is None or n < 3:
+        return values, None, None, basis
+    df = n - 2
+    critical = t_critical(df, confidence)
+    if critical is None:
+        return values, None, None, basis
+    sse = _sum((y - (intercept + slope * x)) ** 2 for x, y in zip(xs, history))
+    s = (sse / Decimal(df)).sqrt()
+    margins = [critical * s * (1 + 1 / count + (x - x_mean) ** 2 / sxx).sqrt() for x in points]
+    return values, [v - m for v, m in zip(values, margins)], [v + m for v, m in zip(values, margins)], basis
+
+
+def _project(req: ForecastRequest, history: list[Decimal]) -> dict:
+    window = req.window
+    needed = req.min_history
+    if req.method in ("MOVING_AVERAGE", "SEASONAL_NAIVE"):
+        if not window or window < 1:
+            return {"ok": False, "error": "This method needs a window of at least one month."}
+        needed = max(needed, window)
+    if len(history) < needed:
+        return {"ok": False, "error": f"Needs {needed} months of posted history; {len(history)} available."}
+    lower = upper = None
+    if req.method == "MOVING_AVERAGE":
+        values, basis = _moving_average(history, req.horizon, window)
+    elif req.method == "SEASONAL_NAIVE":
+        values, basis = _seasonal_naive(history, req.horizon, window)
+    elif req.method == "LINEAR_TREND":
+        values, lower, upper, basis = _linear(history, req.horizon, req.confidence, req.minor_units)
+    else:
+        return {"ok": False, "error": f"Unknown method {req.method}."}
+    rounded = lambda items: [to_storage(quantize(v, req.minor_units)) for v in items] if items is not None else None
+    return {"ok": True, "values": rounded(values), "lower": rounded(lower), "upper": rounded(upper), "basis": basis, "history_months": len(history)}
+
+
+@router.post("/v1/planning/forecast")
+def forecast(req: ForecastRequest) -> dict:
+    """Projects each series from its own history. A series without enough history returns an error, never a guess."""
+    results = [{"key": s.key, **_project(req, s.history)} for s in req.series]
+    return {
+        "method": req.method, "confidence": req.confidence if any(r.get("lower") for r in results) else None, "series": results,
+    }
+
+
+# ---- Forecast accuracy ----
+
+
+class AccuracyRow(BaseModel):
+    key: str
+    bucket: str
+    forecast: Amount
+    actual: Amount
+
+
+class AccuracyRequest(BaseModel):
+    rows: list[AccuracyRow]
+
+
+def _accuracy(rows: list[AccuracyRow]) -> dict:
+    absolute = _sum(abs(r.actual - r.forecast) for r in rows)
+    actual = _sum(abs(r.actual) for r in rows)
+    bias = _sum(r.forecast - r.actual for r in rows)
+    scored = [r for r in rows if r.actual != ZERO]
+    mape = None
+    if scored:
+        mape = quantize(_sum(abs(r.actual - r.forecast) / abs(r.actual) for r in scored) / Decimal(len(scored)) * 100, 2)
+    wape = quantize(absolute / actual * 100, 2) if actual != ZERO else None
+    return {
+        "observations": len(rows), "zero_actuals_excluded_from_mape": len(rows) - len(scored),
+        "mean_absolute_error": to_storage(absolute / Decimal(len(rows))) if rows else None,
+        "bias": to_storage(bias), "mape_percent": fmt(mape), "wape_percent": fmt(wape),
+        "accuracy_percent": fmt(max(Decimal(100) - wape, ZERO)) if wape is not None else None,
+    }
+
+
+@router.post("/v1/planning/accuracy")
+def accuracy(req: AccuracyRequest) -> dict:
+    """WAPE is total absolute error over total absolute actual. Bias above zero means the forecast ran high."""
+    keys = list(dict.fromkeys(r.key for r in req.rows))
+    return {"overall": _accuracy(req.rows), "rows": [{"key": k, **_accuracy([r for r in req.rows if r.key == k])} for k in keys]}
+
+
+# ---- Drivers ----
+
+_TOKEN = re.compile(r"\s*(?:(\d+(?:\.\d+)?)|([A-Za-z_][A-Za-z0-9_]*)|(.))")
+
+
+class FormulaError(ValueError):
+    pass
+
+
+def _tokens(formula: str) -> list[tuple[str, str]]:
+    found = []
+    for number, name, symbol in _TOKEN.findall(formula.strip()):
+        if number:
+            found.append(("number", number))
+        elif name:
+            found.append(("name", name.upper()))
+        elif symbol in tuple("+-*/()"):
+            found.append(("symbol", symbol))
+        elif symbol.strip():
+            raise FormulaError(f"Unexpected character {symbol!r}.")
+    if not found:
+        raise FormulaError("The formula is empty.")
+    return found
+
+
+class _Parser:
+    """Recursive descent over + - * / and brackets, so a formula can only ever do arithmetic on named assumptions."""
+
+    def __init__(self, tokens: list[tuple[str, str]], values: dict[str, Decimal] | None):
+        self.tokens = tokens
+        self.values = values
+        self.at = 0
+        self.names: list[str] = []
+
+    def peek(self) -> str | None:
+        return self.tokens[self.at][1] if self.at < len(self.tokens) and self.tokens[self.at][0] == "symbol" else None
+
+    def expression(self) -> Decimal:
+        value = self.term()
+        while self.peek() in ("+", "-"):
+            sign = self.peek()
+            self.at += 1
+            right = self.term()
+            value = value + right if sign == "+" else value - right
+        return value
+
+    def term(self) -> Decimal:
+        value = self.factor()
+        while self.peek() in ("*", "/"):
+            sign = self.peek()
+            self.at += 1
+            right = self.factor()
+            if sign == "*":
+                value = value * right
+            elif self.values is None:
+                pass
+            elif right == ZERO:
+                raise FormulaError("The formula divides by zero.")
+            else:
+                value = value / right
+        return value
+
+    def factor(self) -> Decimal:
+        if self.peek() in ("-", "+"):
+            sign = self.peek()
+            self.at += 1
+            value = self.factor()
+            return -value if sign == "-" else value
+        if self.peek() == "(":
+            self.at += 1
+            value = self.expression()
+            if self.peek() != ")":
+                raise FormulaError("A bracket is not closed.")
+            self.at += 1
+            return value
+        if self.at >= len(self.tokens) or self.tokens[self.at][0] == "symbol":
+            raise FormulaError("The formula is incomplete.")
+        kind, text = self.tokens[self.at]
+        self.at += 1
+        if kind == "number":
+            return Decimal(text)
+        self.names.append(text)
+        if self.values is None:
+            return ZERO
+        if text not in self.values:
+            raise FormulaError(f"{text} is not an assumption in this version.")
+        return self.values[text]
+
+
+def _parse(formula: str, values: dict[str, Decimal] | None) -> tuple[Decimal, list[str]]:
+    parser = _Parser(_tokens(formula), values)
+    result = parser.expression()
+    if parser.at != len(parser.tokens):
+        raise FormulaError("The formula has something left over at the end.")
+    return result, parser.names
+
+
+def _substitute(formula: str, values: dict[str, Decimal]) -> str:
+    parts = []
+    for kind, text in _tokens(formula):
+        parts.append(fmt(values[text].normalize() + ZERO) if kind == "name" else text)
+    return " ".join(parts)
+
+
+class FormulaRequest(BaseModel):
+    formula: str
+
+
+@router.post("/v1/planning/formula")
+def formula_check(req: FormulaRequest) -> dict:
+    try:
+        _, names = _parse(req.formula, None)
+    except FormulaError as error:
+        return {"valid": False, "error": str(error), "names": []}
+    return {"valid": True, "error": None, "names": list(dict.fromkeys(names))}
+
+
+class Assumption(BaseModel):
+    code: str
+    value: Amount
+    by_period: dict[str, Amount] = {}
+
+
+class Driver(BaseModel):
+    id: str
+    formula: str
+
+
+class DriversRequest(BaseModel):
+    periods: list[str]
+    minor_units: int
+    assumptions: list[Assumption]
+    drivers: list[Driver]
+
+
+@router.post("/v1/planning/drivers")
+def drivers(req: DriversRequest) -> dict:
+    """Evaluates each driver for each month and keeps the working, so every figure can be traced to its assumptions."""
+    lines = []
+    errors = []
+    for driver in req.drivers:
+        for period in req.periods:
+            values = {a.code.upper(): a.by_period.get(period, a.value) for a in req.assumptions}
+            try:
+                result, _ = _parse(driver.formula, values)
+            except FormulaError as error:
+                errors.append({"driver_id": driver.id, "period": period, "message": str(error)})
+                continue
+            rounded = quantize(result, req.minor_units)
+            lines.append({
+                "driver_id": driver.id, "period": period, "amount": to_storage(rounded),
+                "trace": f"{' '.join(t for _, t in _tokens(driver.formula))} = {_substitute(driver.formula, values)} = {fmt(rounded)}",
+            })
+    return {"lines": lines, "errors": errors, "valid": not errors}
+
+
+# ---- Scenarios ----
+
+
+class ScenarioCell(BaseModel):
+    group: str
+    amount: Amount
+    net_sign: int
+    adjustments: list[Amount] = []
+
+
+class ScenarioColumn(BaseModel):
+    id: str
+    cells: list[ScenarioCell]
+
+
+class ScenarioRequest(BaseModel):
+    minor_units: int
+    groups: list[str]
+    base: ScenarioColumn
+    scenarios: list[ScenarioColumn]
+
+
+def _scenario_totals(column: ScenarioColumn, groups: list[str], places: int) -> tuple[dict[str, Decimal], Decimal]:
+    totals = {g: ZERO for g in groups}
+    net = ZERO
+    for cell in column.cells:
+        value = cell.amount
+        for percent in cell.adjustments:
+            value = value * (1 + percent / 100)
+        value = quantize(value, places)
+        totals[cell.group] = totals.get(cell.group, ZERO) + value
+        net += value * cell.net_sign
+    return totals, net
+
+
+@router.post("/v1/planning/scenario-compare")
+def scenario_compare(req: ScenarioRequest) -> dict:
+    """Each scenario is the base version with percentages compounded per cell, then compared with the base."""
+    base, base_net = _scenario_totals(req.base, req.groups, req.minor_units)
+
+    def column(col: ScenarioColumn) -> dict:
+        totals, net = _scenario_totals(col, req.groups, req.minor_units)
+        return {
+            "id": col.id,
+            "groups": [{
+                "group": g, "amount": to_storage(totals.get(g, ZERO)), "change": to_storage(totals.get(g, ZERO) - base.get(g, ZERO)),
+                "change_percent": fmt(pct_change(totals.get(g, ZERO), base.get(g, ZERO))),
+            } for g in req.groups],
+            "net_result": to_storage(net), "net_change": to_storage(net - base_net), "net_change_percent": fmt(pct_change(net, base_net)),
+        }
+
+    return {"base": column(req.base), "scenarios": [column(c) for c in req.scenarios]}
+
+
+# ---- Profit measures for actuals, budgets and forecasts ----
+
+# The measures FP&A compares, with whether a higher actual than plan is good.
+MEASURES = (("revenue", True), ("gross_profit", True), ("operating_expenses", False), ("ebitda", True), ("net_income", True))
+
+
+class MeasureRow(BaseModel):
+    series: str
+    bucket: str
+    section: str
+    amount: Amount  # in the account's natural direction, as plan lines and natural actuals are
+    key: str = ""  # the account, for the largest differences
+
+
+class MeasuresRequest(BaseModel):
+    series: list[str]
+    buckets: list[str]
+    rows: list[MeasureRow]
+    actual: str | None = None
+    plan: str | None = None
+    compare: list[str] | None = None  # buckets the comparison covers, such as this month or the year to date; all when None
+    driver_count: int = 0
+    # Series complete up to and including a bucket, where a bucket with no rows means zero rather than no figures:
+    # actuals from posted journals are, since a month with no postings had no activity. A budget is not.
+    complete_through: dict[str, str] = {}
+
+
+# Sections where more than planned is good; for every other section (costs, tax) less is good.
+HIGHER_IS_GOOD = {"REVENUE", "OTHER_INCOME"}
+
+
+def _profit(rows: list[MeasureRow]) -> dict[str, Decimal]:
+    totals: dict[str, Decimal] = {}
+    for row in rows:
+        totals[row.section] = totals.get(row.section, ZERO) + row.amount
+    return {**profit_measures(totals), "operating_expenses": totals.get("OPEX", ZERO)}
+
+
+@router.post("/v1/planning/measures")
+def measures(req: MeasuresRequest) -> dict:
+    """
+    Revenue, gross profit, operating expenses, EBITDA and net income for each series (such as actuals, a budget and a
+    forecast) in each bucket and in total, by the same section rules as the income statement. With an actual and a plan
+    series named, also each measure's variance: actual less plan, as a percentage of plan, and whether it is favourable.
+    """
+    names = [m for m, _ in MEASURES]
+    out = lambda values: {k: to_storage(values[k]) for k in names}  # noqa: E731
+    present = {(r.series, r.bucket) for r in req.rows} | {(s, b) for s, last in req.complete_through.items() for b in req.buckets if b <= last}
+    buckets = [{
+        "bucket": b,
+        # A series with no rows in a bucket has no figures there, which is not the same as zero.
+        "series": {s: out(_profit([r for r in req.rows if r.series == s and r.bucket == b])) if (s, b) in present else None for s in req.series},
+    } for b in req.buckets]
+    totals = {s: _profit([r for r in req.rows if r.series == s]) for s in req.series}
+    comparison: list[dict] = []
+    drivers: list[dict] = []
+    compared: set[str] = set()
+    if req.actual and req.plan:
+        # Only buckets with both actuals and plan are compared, so a part year never reads as a saving.
+        compared = {b for s, b in present if s == req.actual} & {b for s, b in present if s == req.plan}
+        if req.compare is not None:
+            compared &= set(req.compare)
+        actual = _profit([r for r in req.rows if r.series == req.actual and r.bucket in compared])
+        plan = _profit([r for r in req.rows if r.series == req.plan and r.bucket in compared])
+        for key, higher_is_good in MEASURES:
+            variance = actual[key] - plan[key]
+            comparison.append({
+                "measure": key, "actual": to_storage(actual[key]), "plan": to_storage(plan[key]), "variance": to_storage(variance),
+                "variance_percent": fmt(pct_change(actual[key], plan[key])),
+                "favourable": None if variance == ZERO else (variance > ZERO) == higher_is_good,
+            })
+        if req.driver_count:
+            # The accounts that differ most from plan over the compared buckets, by size of the difference.
+            by_key: dict[str, dict] = {}
+            for r in req.rows:
+                if not r.key or r.bucket not in compared or r.series not in (req.actual, req.plan):
+                    continue
+                entry = by_key.setdefault(r.key, {"section": r.section, "actual": ZERO, "plan": ZERO})
+                entry["actual" if r.series == req.actual else "plan"] += r.amount
+            ranked = sorted(by_key.items(), key=lambda kv: abs(kv[1]["actual"] - kv[1]["plan"]), reverse=True)
+            for key, e in ranked[:req.driver_count]:
+                variance = e["actual"] - e["plan"]
+                if variance == ZERO:
+                    break
+                drivers.append({
+                    "key": key, "section": e["section"], "actual": to_storage(e["actual"]), "plan": to_storage(e["plan"]), "variance": to_storage(variance),
+                    "variance_percent": fmt(pct_change(e["actual"], e["plan"])),
+                    "favourable": (variance > ZERO) == (e["section"] in HIGHER_IS_GOOD),
+                })
+    return {"buckets": buckets, "totals": {s: out(v) for s, v in totals.items()}, "comparison": comparison, "drivers": drivers, "compared_buckets": sorted(compared)}

@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.next/
+.next-*/
+.env
+.env.local
+__pycache__/
+.pytest_cache/
+.venv/
+*.tsbuildinfo
+data/
+dist-*/
+backups/
+*.sql

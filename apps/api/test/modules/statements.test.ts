@@ -264,6 +264,61 @@ describe('statement upload', () => {
     assert.equal(startSheet.kind_code, 'REFERENCE');
     assert.ok(!res.sheets.some((s: any) => !s.kind_code && s.skipped));
   });
+
+  it('imports supporting schedules only as stated, skipping incomplete rows and never changing company settings', async () => {
+    const [before] = await w.db.query('SELECT name, jurisdiction_code, functional_currency, standard_code FROM legal_entities WHERE id = ?', [w.entityId]);
+    const [debtAccount] = await w.db.query(`SELECT a.code FROM accounts a WHERE a.tenant_id = (SELECT tenant_id FROM legal_entities WHERE id = ?) AND a.subtype = 'LONG_TERM_DEBT' LIMIT 1`, [w.entityId]);
+    const book = toXlsx([
+      { name: 'Company_Profile', rows: [['Legal_Name', 'Country', 'Functional_Currency'], ['Renamed By Upload', 'GB', 'GBP']] },
+      { name: 'Close_Checklist', rows: [['Task', 'Status'], ['Bank reconciliation', 'Done']] },
+      { name: 'AP_Invoices', rows: [
+        ['Invoice_ID', 'Vendor_ID', 'Vendor_Name', 'Invoice_Date', 'Due_Date', 'Net_Amount', 'Tax_Amount', 'Account_Code'],
+        ['BILL-OK', 'V1', 'Vendor One', '2026-03-05', '2026-04-04', '1234.56', '222.22', '6000'],
+        ['BILL-NODATE', 'V1', 'Vendor One', '', '2026-04-04', '100', '0', '6000'],
+      ] },
+      { name: 'Fixed_Assets', rows: [['Asset_ID', 'Asset_Name', 'Cost'], ['FA-1', 'Laptop', '900']] },
+      { name: 'Debt_Schedule', rows: [
+        ['Facility_ID', 'Lender', 'Principal', 'Interest_Rate', 'Start_Date', 'Maturity_Date'],
+        ['TL-1', 'First Bank', '500000', '8.5', '2026-01-01', '2030-12-31'],
+        ['TL-2', '', '100000', '', '2026-01-01', '2028-12-31'],
+      ] },
+      { name: 'Risks', rows: [['Risk_ID', 'Risk_Title', 'Category', 'Likelihood', 'Impact'], ['R1', 'Key supplier', 'OPERATIONAL', '4', '3'], ['R2', 'Unscored', 'OPERATIONAL', '', '']] },
+      { name: 'Deal_Data', rows: [['Deal_ID', 'Deal_Name'], ['D1', 'Project X']] },
+      { name: 'Trial_Balance', rows: [
+        ['Account_Code', 'Account_Name', 'Closing_Debit', 'Closing_Credit', 'Period_End', 'Currency'],
+        ['1000', 'Cash', '10', '0', '2026-12-31', 'USD'], ['3000', 'Share capital', '0', '10', '2026-12-31', 'USD'],
+      ] },
+    ]);
+    const next = ok(await maker.post('/statement-imports', { entityId: w.entityId, title: 'Schedules' }), 201).id;
+    const res = ok(await maker.post(`/statement-imports/${next}/files`, { kindCode: 'AUTO', fileName: 'schedules.xlsx', content: book.toString('base64'), encoding: 'base64' }), 201);
+    const notes: string[] = res.subledgers.notes;
+    const [after] = await w.db.query('SELECT name, jurisdiction_code, functional_currency, standard_code FROM legal_entities WHERE id = ?', [w.entityId]);
+    assert.deepEqual(after, before, 'company settings are not changed by a workbook');
+    assert.ok(notes.some((n) => n.startsWith('Company_Profile') && /not changed/.test(n)));
+    assert.equal(Number((await w.db.query('SELECT COUNT(*) AS n FROM close_tasks WHERE entity_id = ?', [w.entityId]))[0].n), 0, 'no close evidence is invented');
+    assert.ok(notes.some((n) => n.startsWith('Deal_Data')));
+    assert.equal(Number((await w.db.query(`SELECT COUNT(*) AS n FROM deals WHERE entity_id = ? AND code = 'D1'`, [w.entityId]))[0].n), 0);
+
+    assert.equal(res.subledgers.apInvoices, 1);
+    const [bill] = await w.db.query(`SELECT status, net_total, tax_total, total, document_date, due_date FROM documents WHERE entity_id = ? AND number = 'BILL-OK'`, [w.entityId]);
+    assert.equal(bill.status, 'DRAFT', 'a bill from a workbook is reviewed and submitted like any other');
+    assert.equal(bill.total, '1456.7800', 'amounts are exact decimals');
+    assert.equal(bill.document_date, '2026-03-05');
+    assert.ok(notes.some((n) => /AP_Invoices row 3: skipped, needs date/.test(n)));
+
+    assert.equal(res.subledgers.fixedAssets, 0);
+    assert.ok(notes.some((n) => n.startsWith('Fixed_Assets') && /asset class|needs/.test(n)));
+    if (debtAccount) {
+      const [loan] = await w.db.query(`SELECT interest_rate, lender, currency FROM debt_facilities WHERE entity_id = ? AND code = 'TL-1'`, [w.entityId]);
+      assert.equal(Number(loan.interest_rate), 8.5, 'rates are percentages, as on screen');
+      assert.equal(loan.currency, 'USD');
+    }
+    assert.ok(notes.some((n) => /Debt_Schedule row 3: skipped, needs lender/.test(n)));
+    assert.equal(Number((await w.db.query(`SELECT COUNT(*) AS n FROM debt_facilities WHERE entity_id = ? AND code = 'TL-2'`, [w.entityId]))[0].n), 0);
+
+    assert.equal(res.subledgers.risks, 1);
+    assert.ok(notes.some((n) => /Risks row 3: skipped, needs likelihood/.test(n)));
+  });
 });
 
 describe('deleting records', () => {

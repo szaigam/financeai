@@ -9,8 +9,7 @@ import { DB, type Db, getSetting, type Queryable, timestamp } from '../../db/db.
 import { parse } from '../../http.js';
 import { audit } from '../../ledger/entities.js';
 import {
-  addDays, addPeriod, GATEWAY_ACTOR, lapsed, limitKinds, operatorAudit, PLAN_LIMITS, RESOURCES, type Resource, subscription, tenantLifecycle, textSetting, today, usageCounts,
-} from './billing-rules.js';
+  addDays, addPeriod, GATEWAY_ACTOR, lapsed, limitKinds, operatorAudit, PLAN_LIMITS, RESOURCES, type Resource, subscription, tenantLifecycle, textSetting, today, usageCounts, effectiveLimits } from './billing-rules.js';
 import { adapters, gatewayEnv, gatewayState, type NormalisedEvent } from './gateways.js';
 import { appUrl } from './security.js';
 
@@ -98,13 +97,15 @@ export class BillingService {
     // Whole days left until the trial or paid-up period ends, counted from today in UTC.
     const ends = sub.status === 'TRIAL' ? sub.trial_ends_on : sub.renews_on;
     const daysLeft = ends ? Math.max(0, Math.round((Date.parse(`${ends}T00:00:00Z`) - Date.parse(`${today()}T00:00:00Z`)) / 86_400_000)) : null;
+    const effective = await effectiveLimits(this.db, actor.tenantId, sub);
     const meter = (used: number, limit: number | null) => ({
       used, limit, at_limit: limit !== null && used >= limit, warning: limit !== null && used * 100 >= limit * warnPercent,
     });
     return {
       subscription: { ...sub, lapsed_reason: lapsed(sub), lifecycle: await tenantLifecycle(this.db, actor.tenantId, sub), days_left: daysLeft, period_ends_on: ends ?? null },
       billing: { ...details, contact_name: admins[0]?.name ?? null, contact_email: details.contact_email ?? admins[0]?.email ?? null },
-      usage: Object.fromEntries(RESOURCES.map((r) => [r, meter(usage[r], sub[PLAN_LIMITS[r].column])])),
+      // The limit that applies is the plan's plus active add-ons, the same figure the gate enforces.
+      usage: Object.fromEntries(RESOURCES.map((r) => [r, { ...meter(usage[r], effective[r].effective), plan_limit: effective[r].plan, add_ons: effective[r].add_ons }])),
       limits: kinds.map((k) => ({ ...k, column: PLAN_LIMITS[k.code as Resource]?.column })).filter((k) => k.column),
       plans, requests, invoices, payments, labels,
       gateways: gateways.filter((g) => g.is_enabled).map(publicGateway),

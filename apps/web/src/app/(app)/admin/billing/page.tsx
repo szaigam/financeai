@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle, ArrowRight, ArrowUpRight, Building2, CalendarDays, Check, CreditCard, FileText, FileUp, Gauge, LayoutGrid, Layers, Link2, Pencil, Receipt,
-  RefreshCw, Settings, Sparkles, Star, Users, type LucideIcon,
+  Lock, RefreshCw, Settings, Sparkles, Star, Users, type LucideIcon,
 } from 'lucide-react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
@@ -57,13 +57,47 @@ function UsageMeter({ limit, meter }: { limit: any; meter: any }) {
     <div className="text-[13px]" title={limit.description}>
       <div className="flex items-center justify-between gap-2">
         <span className="flex items-center gap-2 font-medium"><Icon size={16} className="text-ink-2" aria-hidden />{limit.label}</span>
-        <span className="tabular text-ink-2">{meter.used.toLocaleString()} of {meter.limit === null ? 'unlimited' : meter.limit.toLocaleString()}</span>
+        <span className="tabular text-ink-2" title={meter.add_ons ? `Plan ${meter.plan_limit} + add-ons ${meter.add_ons}` : undefined}>{meter.used.toLocaleString()} of {meter.limit === null ? 'unlimited' : meter.limit.toLocaleString()}{meter.add_ons ? ` (incl. +${meter.add_ons} add-ons)` : ''}</span>
       </div>
       <div className="mt-2 h-2 rounded-full bg-subtle" role="progressbar" aria-label={limit.label} aria-valuenow={meter.used} aria-valuemax={meter.limit ?? undefined}>
         <div className={`h-2 rounded-full ${tone}`} style={{ width: `${Math.max(3, share * 100)}%` }} />
       </div>
       {meter.at_limit ? <p role="alert" className="mt-1 text-[12px] text-negative">At the limit. New ones are refused.</p> : meter.warning && <p className="mt-1 text-[12px] text-warning">Close to the limit.</p>}
     </div>
+  );
+}
+
+const CLOSED: Record<string, string> = { PLAN: 'Not in your plan', RELEASE: 'Not released yet', DEPENDENCY: 'Needs another module', OVERRIDE: 'Switched off by the platform' };
+
+/** What the subscription gives, from the same answer the API enforces: add-ons held and each capability's access. */
+function SubscriptionIncludes() {
+  const q = useQuery<any>({ queryKey: ['org-entitlements'], queryFn: () => api('/org/entitlements') });
+  if (q.error) return <Card className="mb-4"><ErrorState error={q.error} onRetry={() => q.refetch()} /></Card>;
+  if (!q.data) return null;
+  const active = q.data.add_ons.filter((a: any) => a.status === 'ACTIVE');
+  const closed = q.data.capabilities.filter((c: any) => !c.open);
+  return (
+    <Panel title="Included in your subscription" icon={Layers} info="Worked out from your plan, add-ons and any change the platform operator has made. Requests outside it are refused by the server.">
+      <div className="grid gap-4 lg:grid-cols-2">
+        <div>
+          <p className="mb-1.5 text-[13px] font-semibold">Add-ons</p>
+          {active.length ? (
+            <ul className="space-y-1 text-[13px]">{active.map((a: any) => <li key={a.id} className="flex justify-between gap-2"><span>{a.name}{a.quantity > 1 ? ` × ${a.quantity}` : ''}</span><span className="text-ink-2">{a.ends_on ? `until ${String(a.ends_on).slice(0, 10)}` : 'ongoing'}</span></li>)}</ul>
+          ) : <p className="text-[13px] text-ink-2">None. Ask the platform operator for extra companies, users or features.</p>}
+        </div>
+        <div>
+          <p className="mb-1.5 text-[13px] font-semibold">Capabilities ({q.data.capabilities.length - closed.length} of {q.data.capabilities.length} open)</p>
+          <ul className="max-h-56 space-y-1 overflow-y-auto text-[13px]">
+            {q.data.capabilities.map((c: any) => (
+              <li key={c.code} className="flex items-start justify-between gap-2">
+                <span className="flex items-start gap-1.5">{c.open ? <Check size={14} className="mt-0.5 shrink-0 text-positive" aria-hidden /> : <Lock size={13} className="mt-0.5 shrink-0 text-ink-3" aria-hidden />}{c.label}</span>
+                {!c.open && <span className="shrink-0 text-[12px] text-ink-2">{CLOSED[c.reason] ?? 'Closed'}</span>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+    </Panel>
   );
 }
 
@@ -196,6 +230,8 @@ function Billing() {
               {limits.map((l: any) => <UsageMeter key={l.code} limit={l} meter={usage[l.code]} />)}
             </div>
           </Panel>
+
+          <SubscriptionIncludes />
 
           <section id="plans" className="scroll-mt-4 rounded-[14px] border border-line bg-surface p-4">
             <h2 className="flex items-center gap-2 text-[17px] font-semibold"><Layers size={18} className="text-ink-2" aria-hidden />Choose the right plan for your team</h2>

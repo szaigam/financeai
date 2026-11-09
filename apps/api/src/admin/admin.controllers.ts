@@ -462,7 +462,9 @@ export class ContextController {
          UNION ALL SELECT p.role_code, p.permission_code FROM tenant_role_permissions p JOIN tenant_roles t ON t.code = p.role_code WHERE t.tenant_id = ?`,
         [actor.tenantId],
       ),
-      this.db.query('SELECT code, parent_code, label, icon, route, permission_code FROM modules ORDER BY sort_order'),
+      // A module customers may not have yet (planned, in testing, disabled) is not shown at all.
+      this.db.query(`SELECT m.code, m.parent_code, m.label, m.icon, m.route, m.permission_code FROM modules m
+        JOIN module_release_states r ON r.code = m.release_state_code WHERE r.is_customer_available = 1 ORDER BY m.sort_order`),
       this.db.query('SELECT code, label, party_label, party_plural, document_plural, settlement_label, settlement_plural FROM subledgers ORDER BY sort_order'),
       this.db.query('SELECT code, ledger_code, label, direction, is_system FROM document_types ORDER BY sort_order'),
       this.db.query('SELECT code, label FROM tax_types ORDER BY sort_order'),

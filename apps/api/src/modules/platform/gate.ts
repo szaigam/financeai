@@ -4,7 +4,7 @@ import cookieParser from 'cookie-parser';
 import jwt from 'jsonwebtoken';
 import { config } from '../../config.js';
 import { DB, type Db, getSetting, type Queryable, timestamp } from '../../db/db.js';
-import { limitProblem, moduleProblem, resourceForPath } from './billing-rules.js';
+import { capabilityProblem, limitProblem, moduleProblem, resourceForPath } from './billing-rules.js';
 import { sha256, verifyPassword } from './crypto.js';
 
 export const SESSION_COOKIE = 'fin_session';
@@ -97,6 +97,39 @@ export class PlatformGate {
     return false;
   }
 
+  /**
+   * Counting and creating are separate steps, so parallel requests could each see room for one more. Creates that
+   * count against a limit therefore run one at a time per organisation and limit: a named database lock is taken,
+   * the limit is checked inside it, and the lock is held until the response has finished, by which time the created
+   * record is committed and the next request counts it.
+   */
+  private withinLimit(req: any, res: any, tenantId: string, resource: string): Promise<boolean> {
+    return new Promise<boolean>((resolve, reject) => {
+      const finished = new Promise<void>((done) => { res.once('finish', done); res.once('close', done); });
+      this.db.tx(async (q) => {
+        const name = `finai:limit:${tenantId}:${resource}`;
+        const [{ got }] = await q.query('SELECT GET_LOCK(?, 15) AS got', [name]);
+        if (!Number(got)) {
+          deny(res, 409, 'Another request for the same limit is still running. Try again.', 'LIMIT_BUSY');
+          resolve(false);
+          return;
+        }
+        try {
+          const problem = await limitProblem(q, tenantId, resource as any);
+          if (problem) {
+            deny(res, 403, problem.message, problem.code);
+            resolve(false);
+            return;
+          }
+          resolve(true);
+          await finished;
+        } finally {
+          await q.query('SELECT RELEASE_LOCK(?)', [name]);
+        }
+      }).catch(reject);
+    });
+  }
+
   private async handle(req: any, res: any): Promise<boolean> {
     const path: string = req.path;
     if (!path.startsWith('/api/')) return true;
@@ -151,15 +184,14 @@ export class PlatformGate {
       deny(res, 403, excluded.message, excluded.code);
       return false;
     }
+    const capability = await capabilityProblem(this.db, row.tenant_id, req.method, path);
+    if (capability) {
+      deny(res, 403, capability.message, capability.code);
+      return false;
+    }
     if (req.method === 'POST') {
       const resource = resourceForPath(path);
-      if (resource) {
-        const problem = await limitProblem(this.db, row.tenant_id, resource);
-        if (problem) {
-          deny(res, 403, problem.message, problem.code);
-          return false;
-        }
-      }
+      if (resource) return this.withinLimit(req, res, row.tenant_id, resource);
     }
     return true;
   }

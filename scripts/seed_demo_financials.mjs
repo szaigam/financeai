@@ -1,5 +1,9 @@
+import { refuseUnlessTestDatabase } from './lib/fabricated-data-guard.mjs';
 import mysql from 'mysql2/promise';
 import { randomUUID } from 'node:crypto';
+
+// Hard-codes the ids of a real company and user, so it is refused everywhere except an explicitly named test database.
+refuseUnlessTestDatabase('seed_demo_financials.mjs', 'mysql://root@127.0.0.1:3306/financeai');
 
 async function seed() {
   const c = await mysql.createConnection({ host: '127.0.0.1', port: 3306, user: 'root', database: 'financeai' });

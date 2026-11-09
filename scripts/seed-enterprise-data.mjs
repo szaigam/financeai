@@ -1,7 +1,9 @@
+import { refuseUnlessTestDatabase } from './lib/fabricated-data-guard.mjs';
 import mysql from 'mysql2/promise';
 import crypto from 'node:crypto';
 
 const DB_URL = process.env.MYSQL_URL || 'mysql://root:@localhost:3306/financeai';
+refuseUnlessTestDatabase('seed-enterprise-data.mjs', DB_URL);
 
 if (process.env.NODE_ENV === 'production' && !process.env.ALLOW_PROD_SEED) {
   console.error('CRITICAL GUARD: seed-enterprise-data.mjs is restricted to development and staging environments.');

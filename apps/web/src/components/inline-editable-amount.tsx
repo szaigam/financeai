@@ -47,6 +47,7 @@ export function InlineEditableAmount({
   const [isPending, setIsPending] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [justSaved, setJustSaved] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const [optimisticAmount, setOptimisticAmount] = useState<string | null>(null);
 
   const inputRef = useRef<HTMLInputElement>(null);
@@ -128,10 +129,16 @@ export function InlineEditableAmount({
         },
       });
 
-      setOptimisticAmount(clean);
       setIsEditing(false);
-      setJustSaved(true);
-      setTimeout(() => setJustSaved(false), 3000);
+      if (res?.status === 'PENDING_APPROVAL') {
+        // Nothing is posted yet, so the figure on screen stays as the ledger has it.
+        setNotice(res.message ?? 'Submitted for approval.');
+        setTimeout(() => setNotice(null), 8000);
+      } else {
+        setOptimisticAmount(clean);
+        setJustSaved(true);
+        setTimeout(() => setJustSaved(false), 3000);
+      }
 
       // Invalidate all downstream accounting, reports, and overview queries
       await Promise.all([
@@ -324,7 +331,7 @@ export function InlineEditableAmount({
                 disabled={isPending}
                 className="px-3 py-1 rounded-lg bg-indigo-600 text-white font-semibold text-[11px] hover:bg-indigo-700 transition"
               >
-                Apply & Recalculate
+                Submit for approval
               </button>
             </div>
           </div>
@@ -339,9 +346,10 @@ export function InlineEditableAmount({
         justSaved ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-300' : ''
       } ${className}`}
       onClick={startEditing}
-      title="Click to edit value and dynamically recalculate"
+      title="Click to propose a new value; it is posted once a second person approves it"
     >
       <Money value={displayValue} signed={signed} />
+      {notice && <span role="status" className="absolute end-0 top-full z-10 mt-1 w-64 rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-start text-[11px] font-normal text-amber-900 shadow-sm">{notice}</span>}
       <button
         type="button"
         onClick={startEditing}

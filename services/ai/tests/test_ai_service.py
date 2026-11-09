@@ -121,3 +121,19 @@ def test_telemetry():
     data = res.json()
     assert data["total_inferences"] > 0
     assert data["system_status"] == "HEALTHY"
+
+
+def test_fallback_states_no_unsupported_facts():
+    """Without a model the service may only repeat the engine's figures; it must not assess the company."""
+    from app.agents.reasoning import FinancialReasoningEngine
+
+    question = "Is our cash runway healthy and are covenants met?"
+    tool = "Tool Results:\n{\"cash\": \"818000.0000\", \"currency\": \"INR\"}"
+    answer = FinancialReasoningEngine.synthesize("", question + "\n\n" + tool, question + "\n\n" + tool)
+    assert "818000.0000" in answer
+    assert "No language model is available" in answer
+    for claim in ["within safe covenants", "stable financial standing", "Suspense accounts", "Total Debits equal", "sufficient headroom", "$"]:
+        assert claim not in answer, claim
+
+    empty = FinancialReasoningEngine.synthesize("", question, question)
+    assert "No figures were retrieved" in empty

@@ -1,3 +1,4 @@
+import { refuseUnlessTestDatabase } from './lib/fabricated-data-guard.mjs';
 // Ingests the CA Complete Financial Upload Template dynamically into the FinAI Suite database
 // and executes calculations across all modules via the Python Calc Engine.
 import { createConnection } from 'mysql2/promise';
@@ -8,6 +9,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 process.loadEnvFile(join(root, '.env'));
 
 const MYSQL_URL = process.env.MYSQL_URL || 'mysql://root@127.0.0.1:3306/financeai';
+refuseUnlessTestDatabase('ingest_ca_template.mjs', MYSQL_URL);
 const CALC_URL = process.env.CALC_URL || 'http://127.0.0.1:8001';
 const CALC_SECRET = process.env.CALC_SHARED_SECRET || '';
 

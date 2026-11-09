@@ -98,7 +98,8 @@ const pip: Adapter = async (request) => {
         text: '',
         toolCalls,
         raw: toolCalls,
-        usage: { input: 50, output: 20 },
+        // Tools were chosen by keyword, not by a model, so no tokens were used.
+        usage: { input: 0, output: 0 },
       };
     }
   }
@@ -131,12 +132,16 @@ const pip: Adapter = async (request) => {
     // local fallback
   }
 
+  // The AI service did not answer. Say so, and pass on only what the calculation engine returned; never an assessment.
+  const figures = lastMessageText.includes('Tool Results:') ? lastMessageText.split('Tool Results:')[1].trim() : '';
   return {
     stop: 'done',
-    text: `Based on the verified financial figures for this entity, the performance indicators demonstrate consistent operational results. Cash runway and working capital remain strictly within targeted thresholds according to the deterministic calculation engine.`,
+    text: figures
+      ? `The AI service did not answer, so FinAI has not written an analysis. These are the figures from the calculation engine, as returned:\n\n${figures}`
+      : 'The AI service did not answer, so FinAI has not written an analysis of this question. Try again, or ask your administrator to check AI Infrastructure.',
     toolCalls: [],
     raw: null,
-    usage: { input: 100, output: 50 }
+    usage: { input: 0, output: 0 },
   };
 };
 

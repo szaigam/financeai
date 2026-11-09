@@ -41,12 +41,11 @@ export const AdjustBalanceBody = z.object({
   entityId: z.string().min(1),
   periodId: z.string().min(1),
   accountId: z.string().min(1),
-  targetAmount: z.coerce.string().transform((val) => {
-    const s = String(val).replace(/,/g, '').trim();
-    const n = Number(s);
-    if (isNaN(n)) throw new Error('Invalid numeric value');
-    return n.toFixed(4);
-  }),
+  // A number, with thousands separators allowed. Anything else is a 400, not a server error.
+  targetAmount: z.coerce.string()
+    .transform((val) => String(val).replace(/,/g, '').trim())
+    .refine((s) => s !== '' && Number.isFinite(Number(s)), { message: 'Enter the target amount as a number.' })
+    .transform((s) => Number(s).toFixed(4)),
   balancingAccountId: z.string().optional().nullable(),
   mode: z.enum(['adjusting_journal', 'direct_rebalance', 'auto']).default('auto'),
   reason: z.string().max(500).optional().nullable(),
@@ -699,12 +698,11 @@ export class JournalsService {
     const narration = input.reason?.trim() ||
       `Adjustment: ${account.code} ${account.name} updated to ${target.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-    let journalNumber = '';
     await this.db.tx(async (tx) => {
       const now = timestamp();
       await tx.run(
         `INSERT INTO journals (id, tenant_id, entity_id, period_id, journal_date, reference, narration, status, source, created_by, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, 'ADJUST', ?, 'APPROVED', 'ADJUSTMENT', ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, 'ADJUST', ?, 'DRAFT', 'ADJUSTMENT', ?, ?, ?)`,
         [journalId, actor.tenantId, input.entityId, input.periodId, journalDate, narration, actor.id, now, now],
       );
 
@@ -720,11 +718,11 @@ export class JournalsService {
         ],
       );
 
-      journalNumber = await this.nextNumber(tx, input.entityId);
-      await this.transition(tx, actor, journalId, 'APPROVED', 'POSTED', 'number = ?, posted_by = ?, posted_at = ?', [journalNumber, actor.id, now]);
+      // An adjustment is a journal like any other: submitted here, approved and posted by a second person, so the
+      // ledger changes only once someone other than the requester has agreed.
+      await this.transition(tx, actor, journalId, 'DRAFT', 'PENDING_APPROVAL', 'submitted_by = ?', [actor.id]);
 
-      await audit(tx, actor, 'journal.posted', 'journal', journalId, {
-        number: journalNumber,
+      await audit(tx, actor, 'journal.submitted', 'journal', journalId, {
         type: 'INLINE_ADJUSTMENT',
         account: `${account.code} ${account.name}`,
         targetAmount: target,
@@ -735,14 +733,15 @@ export class JournalsService {
 
     return {
       ok: true,
-      adjusted: true,
+      adjusted: false,
       mode: 'adjusting_journal',
+      status: 'PENDING_APPROVAL',
       journalId,
-      journalNumber,
       account: `${account.code} - ${account.name}`,
       previousBalance: curAmount,
-      newBalance: target,
+      proposedBalance: target,
       delta,
+      message: 'The adjustment is submitted for approval. Balances change once a second person approves and posts it.',
     };
   }
 }

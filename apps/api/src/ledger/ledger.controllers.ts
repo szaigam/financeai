@@ -206,7 +206,7 @@ export class JournalsController {
 
   @Post('adjust-balance')
   @HttpCode(200)
-  @RequirePermission('ledger.read')
+  @RequirePermission('journal.create')
   adjustBalance(@CurrentActor() actor: Actor, @Body() body: unknown) {
     return this.journals.adjustBalance(actor, parse(AdjustBalanceBody, body));
   }
@@ -289,7 +289,7 @@ export class LedgerController {
 
   @Post('adjust-balance')
   @HttpCode(200)
-  @RequirePermission('ledger.read')
+  @RequirePermission('journal.create')
   adjustBalance(@CurrentActor() actor: Actor, @Body() body: unknown) {
     return this.journals.adjustBalance(actor, parse(AdjustBalanceBody, body));
   }

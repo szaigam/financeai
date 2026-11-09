@@ -13,7 +13,6 @@ import { assertWithinLimit } from '../platform/billing-rules.js';
 import { type AutoMapResult, autoMap } from './automap.js';
 import { lineKey, readAmount, readPeriodEnd, readSheets } from './spreadsheet.js';
 import { syncWorkbookSubledgers } from './subledger-sync.js';
-import { autoInitializeCompanyIntelligence } from '../corporate/company-intelligence.js';
 
 const TRIAL_BALANCE = 'TRIAL_BALANCE';
 /** The statement type when the person leaves it to the file. */
@@ -999,11 +998,6 @@ export class StatementsService implements JournalHooks {
     }
     const { journals } = await this.submit(actor, id, false);
     for (const journalId of journals) await this.journals.postWithoutApproval(actor, journalId, 'Uploaded statements; the organisation does not require approval of uploads');
-    try {
-      await autoInitializeCompanyIntelligence(this.db, this.calc, actor, upload.entity_id);
-    } catch (err) {
-      console.error('autoInitializeCompanyIntelligence error in analyse:', err);
-    }
     return { status: 'POSTED', posted: journals.length, period_ends: ends, approval_required: false };
   }
 
@@ -1021,11 +1015,6 @@ export class StatementsService implements JournalHooks {
     for (const row of rows) {
       if (row.status === 'PENDING_APPROVAL') await this.journals.approve(actor, row.id);
       if (row.status !== 'POSTED') await this.journals.post(actor, row.id);
-    }
-    try {
-      await autoInitializeCompanyIntelligence(this.db, this.calc, actor, upload.entity_id);
-    } catch (err) {
-      console.error('autoInitializeCompanyIntelligence error in approve:', err);
     }
     return this.get(actor, id);
   }

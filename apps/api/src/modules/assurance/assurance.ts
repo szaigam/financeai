@@ -9,7 +9,6 @@ import { parse, patchOf } from '../../http.js';
 import { audit, canAccessEntity, controlAccount, loadEntity } from '../../ledger/entities.js';
 import { amount, isoDate, JournalBody, type JournalHooks, JournalsService } from '../../ledger/journals.service.js';
 import { SubledgerService } from '../../subledger/subledger.service.js';
-import { autoInitializeCompanyIntelligence } from '../corporate/company-intelligence.js';
 
 const SOURCE = 'ASSURANCE';
 const score = z.coerce.number().int().min(1).max(5);
@@ -445,17 +444,6 @@ export class AssuranceService implements JournalHooks {
       ),
       this.db.query('SELECT code, label FROM payment_frequencies ORDER BY sort_order'),
     ]);
-    if (rows.length === 0) {
-      try {
-        await autoInitializeCompanyIntelligence(this.db, this.calc, actor, entityId);
-        rows = await this.db.query(
-          `SELECT o.*, j.name AS jurisdiction, f.label AS frequency FROM compliance_obligations o JOIN jurisdictions j ON j.code = o.jurisdiction_code JOIN payment_frequencies f ON f.code = o.frequency_code
-           WHERE o.tenant_id = ? AND o.entity_id = ? AND o.is_active = 1 ORDER BY o.next_due_on`, [actor.tenantId, entityId],
-        );
-      } catch (err) {
-        console.error('autoInitializeCompanyIntelligence error in obligations:', err);
-      }
-    }
     return { rows: rows.map((r) => ({ ...r, is_regulatory_report: Boolean(r.is_regulatory_report) })), history, frequencies };
   }
 

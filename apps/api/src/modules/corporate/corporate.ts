@@ -10,7 +10,6 @@ import { audit, canAccessEntity, loadEntity } from '../../ledger/entities.js';
 import { amount, isoDate } from '../../ledger/journals.service.js';
 import { featureProblem, moduleAccess } from '../platform/billing-rules.js';
 import { AnalysisService } from '../treasury/analysis.js';
-import { autoInitializeCompanyIntelligence } from './company-intelligence.js';
 
 /** Amounts stay strings on the way to the engine, so a browser number can never become a float in a model. */
 const assumption = z.union([z.string().max(4000), z.array(z.record(z.string(), z.string().max(255))).max(200)]);
@@ -102,20 +101,6 @@ export class CorporateService {
        WHERE m.tenant_id = ? AND m.entity_id = ? ${q.kind ? 'AND m.kind_code = ?' : ''} ${dealFilter} ORDER BY ${dealOrder}m.updated_at DESC LIMIT 200`,
       [actor.tenantId, q.entityId, ...(q.kind ? [q.kind] : []), ...dealParams],
     );
-    if (rows.length === 0 && !q.dealId) {
-      try {
-        await autoInitializeCompanyIntelligence(this.db, this.calc, actor, q.entityId);
-        rows = await this.db.query(
-          `SELECT m.id, m.kind_code, k.label AS kind_label, m.name, m.deal_id, d.name AS deal_name, m.updated_at, u.name AS created_by_name,
-             (SELECT MAX(v.version_no) FROM finance_model_versions v WHERE v.model_id = m.id) AS latest_version
-           FROM finance_models m JOIN model_kinds k ON k.code = m.kind_code JOIN users u ON u.id = m.created_by LEFT JOIN deals d ON d.id = m.deal_id
-           WHERE m.tenant_id = ? AND m.entity_id = ? ${q.kind ? 'AND m.kind_code = ?' : ''} ORDER BY m.updated_at DESC LIMIT 200`,
-          [actor.tenantId, q.entityId, ...(q.kind ? [q.kind] : [])],
-        );
-      } catch (err) {
-        console.error('autoInitializeCompanyIntelligence error in list:', err);
-      }
-    }
     return rows;
   }
 
@@ -191,19 +176,6 @@ export class CorporateService {
        WHERE m.tenant_id = ? AND m.entity_id = ? AND k.is_valuation = 1 ORDER BY k.sort_order, m.name`,
       [actor.tenantId, entityId],
     );
-    if (rows.length === 0) {
-      try {
-        await autoInitializeCompanyIntelligence(this.db, this.calc, actor, entityId);
-        rows = await this.db.query(
-          `SELECT m.id, m.name, k.label AS method, v.result, v.version_no FROM finance_models m JOIN model_kinds k ON k.code = m.kind_code
-           JOIN finance_model_versions v ON v.model_id = m.id AND v.version_no = (SELECT MAX(x.version_no) FROM finance_model_versions x WHERE x.model_id = m.id)
-           WHERE m.tenant_id = ? AND m.entity_id = ? AND k.is_valuation = 1 ORDER BY k.sort_order, m.name`,
-          [actor.tenantId, entityId],
-        );
-      } catch (err) {
-        console.error('autoInitializeCompanyIntelligence error in footballField:', err);
-      }
-    }
     return rows.flatMap((r) => {
       const range = readJson(r.result)?.range;
       return range ? [{ id: r.id, name: r.name, method: r.method, version: r.version_no, low: range.low, high: range.high }] : [];

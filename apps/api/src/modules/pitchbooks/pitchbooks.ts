@@ -9,7 +9,6 @@ import { audit, canAccessEntity, loadEntity } from '../../ledger/entities.js';
 import { CalcClient } from '../../calc.js';
 import { CorporateService } from '../corporate/corporate.js';
 import { AnalysisService } from '../treasury/analysis.js';
-import { autoInitializeCompanyIntelligence } from '../corporate/company-intelligence.js';
 
 const CreateBody = z.object({
   entityId: z.string().min(1), periodId: z.string().min(1), dealId: z.string().optional().nullable(), title: z.string().trim().min(1).max(160),
@@ -40,18 +39,6 @@ export class PitchbooksService {
        JOIN accounting_periods p ON p.id = b.period_id LEFT JOIN deals d ON d.id = b.deal_id JOIN users u ON u.id = b.created_by
        WHERE b.tenant_id = ? AND b.entity_id = ? ORDER BY b.updated_at DESC LIMIT 100`, [actor.tenantId, entityId],
     );
-    if (rows.length === 0) {
-      try {
-        await autoInitializeCompanyIntelligence(this.db, this.calc, actor, entityId);
-        rows = await this.db.query(
-          `SELECT b.id, b.title, b.prepared_for, b.status, b.updated_at, p.name AS period, d.name AS deal, u.name AS created_by_name FROM pitchbooks b
-           JOIN accounting_periods p ON p.id = b.period_id LEFT JOIN deals d ON d.id = b.deal_id JOIN users u ON u.id = b.created_by
-           WHERE b.tenant_id = ? AND b.entity_id = ? ORDER BY b.updated_at DESC LIMIT 100`, [actor.tenantId, entityId],
-        );
-      } catch (err) {
-        console.error('autoInitializeCompanyIntelligence error in pitchbooks list:', err);
-      }
-    }
     return rows;
   }
 

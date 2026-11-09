@@ -89,25 +89,37 @@ Two agents changed this repository at the same time on 9 November. Between 15:43
 
 The repository has no commits, so there is no history to merge from. Until one agent owns each area, changes can overwrite each other silently.
 
-## 7. Against the SaaS transformation brief
+## 7. Remediation done on 9 November (after this report's first version)
 
-Already in place, from the source and the passing tests:
-- Super Admin console with its own operator sign-in and two-factor authentication.
-- Plans with module and limit columns.
-- Plan limits enforced server-side on users, companies, journals and connections.
-- Subscription states including scheduled cancellation and lapse.
-- Gateways, tax rules for subscription invoices, invoices and recorded payments.
-- Tenant suspension and reactivation; impersonation with audit; announcements; masters; a role matrix; an operator audit log.
-- Tax packs, registrations and returns.
-- An approval-rules engine for journals.
+| Defect | Status | Evidence |
+|---|---|---|
+| P0-1 fabricated journals | **Resolved by the owner's decision to delete the four affected companies** (Ashok Enterprize, ABC Demo Private Limited, Test, Test2) with the company deletion engine: 452, 285, 295 and 278 records, each job verified. Live database backed up first; migration 061 applied first. Independent check: none of the 68 company-id columns references a deleted company; no fabricated journal and no orphan journal line remains; all 36 delete guards are still in place. Remaining: Syed ABC (organisation Szaigam, 9 journals, untouched) and ABC Demo Corp (a separate organisation, no journals, untouched). The three seeding scripts now refuse to run unless pointed at an explicitly named test database. | Deletion jobs in ; commit 6864e79 |
+| P0-2 AI canned assessments | **Fixed.** Without a model the AI service returns only the calculation engine's figures and says no analysis was written; the API's own fallback does the same; keyword tool selection reports zero tokens. |  8 pass (new regression test); copilot API tests 19 pass |
+| P0-3 adjustment bypass | **Fixed.** Needs ; submitted for approval and posted only by a second person. The 7 earlier self-posted adjustments were in the deleted companies. |  passes |
+| P2-1 500 on bad amount | **Fixed** (400). | same test |
+| P1-1, P1-2, P1-3, P3-1, P3-2 | Open | |
 
-Not established or not built:
-- Real payment processing (blocked, section 3).
-- Feature-level entitlements below module level.
-- Add-ons and coupons.
-- Usage metering beyond plan-limit counts.
-- A versioned statutory form engine and filing submission.
-- A general workflow engine beyond journal approvals.
-- Module readiness states.
+Git: the repository had no history. Baseline commit cb6e82a, then 6864e79 for these fixes. The other agent was stopped at the owner's request.
 
-A detailed gap matrix should follow once ownership of the codebase is settled (section 6).
+## 8. Gap matrix against the SaaS transformation brief
+
+From the live schema () and source. "Exists" means tables, API and tests exist; it does not mean every behaviour in the brief is met.
+
+| Brief area | What exists | Gap |
+|---|---|---|
+| Super Admin console (/platform) | Separate operator sign-in with two-factor; operator roles and areas; dashboard; tenants (create, suspend, reactivate, plan change, invoices); masters; role matrix; announcements; support; impersonation with audit; monitoring; compliance exports | Date, country, plan and tenant filters on KPIs; charts named in the brief; tenant lifecycle states beyond active/suspended (draft, provisioning, archived) |
+| Module registry |  (menu tree with permission), , ,  (server-side gate by API path) | Version, dependencies, readiness state (planned → published), country compatibility, configuration schema |
+| Feature-level entitlements | None below module level | A features table under modules, per-plan and per-tenant assignment, server guard |
+| Plan builder | : price, currency, billing period, trial days, limits on users, companies, monthly journals, connections, monthly imports, monthly AI tokens | Annual and monthly prices on one plan, plan versions, storage, export and API-request limits, support level, upgrade and downgrade rules |
+| Subscription lifecycle | : status, trial end, renewal, grace end, scheduled cancellation; ; enforcement tested (subscription-lifecycle, plan-limits tests) | Explicit transition table; past-due and payment-failed states driven by gateway events; scheduled downgrades |
+| Add-ons and coupons | AI token packages and credits only | Generic add-ons that change effective limits; coupons and discounts |
+| Entitlement engine | Plan limits checked server-side per API path (), module locks per plan and tenant | One service returning effective access (plan + add-ons + overrides + status); atomic limit checks under concurrency |
+| Billing and payments | , , ,  (webhooks with signature check), gateways, currencies, country defaults, invoice tax rules, proration preview | Real gateway run (blocked: no sandbox keys); refunds and credit notes; billing profiles; reconciliation with gateway transactions |
+| Usage metering | Counts derived from records at check time; AI token transactions | Usage events and monthly aggregation; warning thresholds; overage charges; customer usage page |
+| Country and tax configuration | , , tax packs with rates (unverified drafts), tax codes, registrations, returns with lines, filing frequencies | Rule versions with official source and approval workflow; packs for UAE, US, UK, SG, AU, CA verified by a qualified person |
+| Statutory form engine | None | Form and form-version registry, field schema, validation, drafts, submission tracking |
+| Workflow engine |  for journals and documents; maker-checker in journals, plans, statement imports, close checklist | General workflow definitions, SLAs, escalations |
+| Notifications | , user preferences, email providers and templates (operator) | Delivery rules and retries per event; email not tested (no provider) |
+| Security | Tenant isolation verified over 580 routes; user two-factor exists (); sessions; rate limits; encrypted credentials | Database is MariaDB, so PostgreSQL row-level security is not available; break-glass access policy |
+
+Recommended order, as the brief's own phases: (1) entitlement service with feature-level entitlements and add-ons, since everything else reads from it; (2) usage events and atomic limits; (3) subscription transitions driven by verified payment events, once sandbox keys exist; (4) tax rule versioning and the form engine; (5) the general workflow engine.

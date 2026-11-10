@@ -180,7 +180,26 @@ export async function effectiveLimits(db: Queryable, tenantId: string, sub?: any
  * module it depends on is open, and it is always included, or an override on it or its group says so, or failing an
  * override the plan or an active add-on includes it. A group is open when any of its items is.
  */
-export async function moduleAccess(db: Queryable, tenantId: string): Promise<Map<string, Access>> {
+// A page asks for about fifteen things at once, and every request checks module access. One calculation per
+// organisation serves the burst: it is kept for ACCESS_TTL_MS, and any change that can alter access (an operator or
+// billing write, see gate.ts) clears it at once, so a change applies on the next request.
+const ACCESS_TTL_MS = 2000;
+const accessCache = new Map<string, { at: number; value: Promise<Map<string, Access>> }>();
+
+export function clearAccessCache() {
+  accessCache.clear();
+}
+
+export function moduleAccess(db: Queryable, tenantId: string): Promise<Map<string, Access>> {
+  const hit = accessCache.get(tenantId);
+  if (hit && Date.now() - hit.at < ACCESS_TTL_MS) return hit.value;
+  const value = computeModuleAccess(db, tenantId);
+  accessCache.set(tenantId, { at: Date.now(), value });
+  value.catch(() => accessCache.delete(tenantId));
+  return value;
+}
+
+async function computeModuleAccess(db: Queryable, tenantId: string): Promise<Map<string, Access>> {
   const [modules, [sub], overrides, dependencies, grants] = await Promise.all([
     db.query(`SELECT m.code, m.parent_code, m.label, m.always_included, s.is_customer_available FROM modules m
               JOIN module_release_states s ON s.code = m.release_state_code`),

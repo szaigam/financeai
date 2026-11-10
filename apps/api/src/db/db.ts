@@ -35,8 +35,18 @@ function wrap(conn: Pool | PoolConnection): Queryable {
 
 export function openDb(url: string = config.mysqlUrl): Db {
   // DECIMAL stays a string and DATE stays YYYY-MM-DD, so no value passes through a JS number or Date.
-  const pool = createPool({ uri: url, dateStrings: true, timezone: 'Z', decimalNumbers: false, connectionLimit: 20 });
-  pool.pool.on('connection', (conn: any) => conn.query(SESSION));
+  // Keep-alive and an idle timeout let the pool notice connections a database restart has closed, instead of handing
+  // a dead one to the next request.
+  const pool = createPool({
+    uri: url, dateStrings: true, timezone: 'Z', decimalNumbers: false, connectionLimit: 20,
+    enableKeepAlive: true, keepAliveInitialDelay: 10_000, maxIdle: 10, idleTimeout: 60_000,
+  });
+  // The session settings run on every new connection. A failure is reported, never left as an unhandled 'error'
+  // event that would end the process.
+  pool.pool.on('connection', (conn: any) => {
+    conn.on('error', (e: any) => console.error('Database connection error', e?.code ?? e?.message));
+    conn.query(SESSION, (e: any) => { if (e) console.error('Database session settings failed', e.code ?? e.message); });
+  });
   return {
     ...wrap(pool),
     async tx(fn) {
@@ -47,7 +57,8 @@ export function openDb(url: string = config.mysqlUrl): Db {
         await conn.commit();
         return result;
       } catch (error) {
-        await conn.rollback();
+        // A connection the database dropped cannot roll back; the transaction is already gone with it.
+        await conn.rollback().catch(() => undefined);
         throw error;
       } finally {
         conn.release();

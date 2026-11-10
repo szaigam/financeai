@@ -4,6 +4,7 @@ import { type Actor, CurrentActor, Public } from '../../auth/auth.js';
 import { DB, type Db, getSetting } from '../../db/db.js';
 import { parse } from '../../http.js';
 import { effectiveLimits, limitKinds, today, usageCounts } from './billing-rules.js';
+import { flushApiRequests } from './metering.js';
 import { OperatorArea, OperatorGuard } from './operator.js';
 
 const MonthsQuery = z.object({ months: z.coerce.number().int().min(1).max(24).default(6) });
@@ -20,6 +21,7 @@ export class UsageService {
 
   /** Each meter by month, the limits that apply now with how much is used, and which are near or at their limit. */
   async forTenant(tenantId: string, months: number) {
+    await flushApiRequests(this.db);
     const from = monthStart(months - 1);
     const [meters, rows, limits, counts, kinds, warnPercent] = await Promise.all([
       this.db.query('SELECT code, label, unit, description FROM usage_meters ORDER BY sort_order'),
@@ -48,6 +50,7 @@ export class UsageService {
 
   /** Every organisation's use this month, largest first per meter, for the operator. Counts only, no content. */
   async platform() {
+    await flushApiRequests(this.db);
     const from = monthStart(0);
     const [meters, rows] = await Promise.all([
       this.db.query('SELECT code, label, unit FROM usage_meters ORDER BY sort_order'),

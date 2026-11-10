@@ -1,11 +1,11 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { type BeforeApplicationShutdown, Inject, Injectable } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
 import cookieParser from 'cookie-parser';
 import jwt from 'jsonwebtoken';
 import { config } from '../../config.js';
 import { DB, type Db, getSetting, type Queryable, timestamp } from '../../db/db.js';
-import { capabilityProblem, limitProblem, moduleProblem, resourceForPath } from './billing-rules.js';
-import { recordUsage } from './metering.js';
+import { capabilityProblem, clearAccessCache, limitProblem, moduleProblem, resourceForPath } from './billing-rules.js';
+import { countApiRequest, flushApiRequests } from './metering.js';
 import { sha256, verifyPassword } from './crypto.js';
 
 export const SESSION_COOKIE = 'fin_session';
@@ -66,7 +66,12 @@ function capture(req: any, res: any, next: (error?: unknown) => void, json: bool
  * route. That is also what lets a webhook's raw bytes be kept, so main.ts needs no change.
  */
 @Injectable()
-export class PlatformGate {
+export class PlatformGate implements BeforeApplicationShutdown {
+  /** Request counts still in memory are written before the API stops. */
+  async beforeApplicationShutdown() {
+    await flushApiRequests(this.db).catch(() => undefined);
+  }
+
   constructor(@Inject(DB) private db: Db, @Inject(HttpAdapterHost) host: HttpAdapterHost) {
     host.httpAdapter.use((req: any, res: any, next: (error?: unknown) => void) => {
       const proceed = (error?: unknown) => {
@@ -134,6 +139,8 @@ export class PlatformGate {
   private async handle(req: any, res: any): Promise<boolean> {
     const path: string = req.path;
     if (!path.startsWith('/api/')) return true;
+    // Operator, billing and gateway writes can change what an organisation may use: the shared access result goes.
+    if (req.method !== 'GET' && /^\/api\/(platform|billing|org)\//.test(path)) res.once('finish', clearAccessCache);
     if (req.method === 'POST' && path === '/api/auth/login') return this.passwordRoute(req, res);
 
     const token = req.cookies?.[SESSION_COOKIE];
@@ -185,7 +192,7 @@ export class PlatformGate {
       deny(res, 403, excluded.message, excluded.code);
       return false;
     }
-    res.once('finish', () => { recordUsage(this.db, row.tenant_id, 'API_REQUESTS', 1).catch(() => { /* metering must not affect the request */ }); });
+    res.once('finish', () => countApiRequest(this.db, row.tenant_id));
     const capability = await capabilityProblem(this.db, row.tenant_id, req.method, path);
     if (capability) {
       deny(res, 403, capability.message, capability.code);

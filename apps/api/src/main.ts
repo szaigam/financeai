@@ -37,6 +37,19 @@ export async function createApp(options: { log?: boolean } = {}) {
   return app;
 }
 
+// A database that restarts or drops a connection must not take the API down with it: requests in flight fail with a
+// 500 and the pool reconnects for the next one. Anything else unexpected still ends the process, so the launcher can
+// restart it from a clean state.
+const TRANSIENT = new Set(['ECONNREFUSED', 'ECONNRESET', 'PROTOCOL_CONNECTION_LOST', 'ETIMEDOUT', 'EPIPE', 'ER_CON_COUNT_ERROR', 'PROTOCOL_SEQUENCE_TIMEOUT']);
+const isTransient = (e: any) => TRANSIENT.has(e?.code) || e?.fatal === true;
+process.on('unhandledRejection', (reason: any) => {
+  console.error('Unhandled rejection', reason?.code ?? '', reason?.message ?? reason);
+});
+process.on('uncaughtException', (error: any) => {
+  console.error('Uncaught exception', error?.code ?? '', error?.message ?? error);
+  if (!isTransient(error)) process.exit(1);
+});
+
 if (process.argv[1]?.endsWith('main.js')) {
   const app = await createApp({ log: true });
   await app.listen(config.port, config.host);

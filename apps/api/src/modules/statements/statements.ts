@@ -12,6 +12,7 @@ import { isoDate, JournalBody, type JournalHooks, JournalsService } from '../../
 import { assertWithinLimit } from '../platform/billing-rules.js';
 import { recordUsage } from '../platform/metering.js';
 import { type AutoMapResult, autoMap } from './automap.js';
+import { meaningReader } from './meanings.js';
 import { lineKey, readAmount, readPeriodEnd, readSheets } from './spreadsheet.js';
 import { syncWorkbookSubledgers } from './subledger-sync.js';
 
@@ -871,24 +872,17 @@ export class StatementsService implements JournalHooks {
       if (used && !c.period_end) problems.push(`${kinds.find((k) => k.code === c.kind_code)?.label}: give the period end of column "${c.heading}".`);
     }
     if (!upload.retained_account_id) problems.push('Choose the retained earnings account.');
-    const [meaningRows, checkDefinitions] = await Promise.all([
-      this.db.query('SELECT kind_code, pattern, meaning, sign_rule FROM statement_line_meanings'),
+    const [readMeaning, checkDefinitions] = await Promise.all([
+      meaningReader(this.db),
       this.db.query('SELECT code, name, description, severity, is_implemented, resolution FROM statement_checks ORDER BY sort_order'),
     ]);
-    // The statements' own lines read by what their wording means (totals, profit, opening cash, retained earnings, dividends),
-    // for the validation checks. A pattern is the whole line name with % for any text. Wording marked OTHER resembles a meaning
-    // but is not one and always wins; otherwise the longest pattern decides, so "net cash used in investing activities" is
-    // read by its own rule rather than the general one. The engine keeps the first line of each meaning for each period,
-    // which is the bottom line that statements put first, such as "Profit for the year" before its attribution.
-    const meanings = meaningRows.map((m: any) => ({
-      ...m, weight: m.pattern.replace(/%/g, '').length,
-      re: new RegExp(`^${m.pattern.split('%').map((s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`),
-    }));
+    // The statements' own lines read by what their wording means, for the validation checks. The engine keeps the first
+    // line of each meaning for each period, which is the bottom line that statements put first, such as "Profit for the
+    // year" before its attribution.
     const stated: { kind: string; meaning: string; period_end: string; amount: string; sign_rule: string }[] = [];
     for (const line of upload.lines) {
-      const matches = meanings.filter((m) => m.kind_code === line.kind_code && m.re.test(line.line_key));
-      if (!matches.length || matches.some((m) => m.meaning === 'OTHER')) continue;
-      const meaning = matches.sort((a, b) => b.weight - a.weight)[0];
+      const meaning = readMeaning(line.kind_code, line.line_key);
+      if (!meaning) continue;
       line.amounts.forEach((amount: string | null, n: number) => {
         const end = upload.columns.find((c: any) => c.kind_code === line.kind_code && c.column_no === n)?.period_end;
         if (amount !== null && end) stated.push({ kind: line.kind_code, meaning: meaning.meaning, period_end: end, amount, sign_rule: meaning.sign_rule });

@@ -235,6 +235,23 @@ describe('statement upload', () => {
     assert.equal((await w.sessions.auditor.post('/statement-imports', { entityId: w.entityId, title: 'x' })).status, 403);
   });
 
+  it('auto-maps US 10-K wording: a subtotal is never posted, and non-current is not current', async () => {
+    const next = ok(await admin.post('/statement-imports', { entityId: w.entityId, title: '10-K wording' }), 201).id;
+    ok(await admin.post(`/statement-imports/${next}/files`, { kindCode: 'INCOME', fileName: 'pl.csv',
+      content: 'Line,2025\nNet sales,500\nIncome before provision for income taxes,120\nProvision for income taxes,(20)\nNet income,100\n' }), 201);
+    ok(await admin.post(`/statement-imports/${next}/files`, { kindCode: 'BALANCE', fileName: 'bs.csv',
+      content: 'Line,31/12/2025\nOther non-current liabilities,40\nOther current liabilities,30\n' }), 201);
+    ok(await admin.post(`/statement-imports/${next}/auto-map`));
+    const upload = ok(await admin.get(`/statement-imports/${next}`));
+    const line = (key: string) => upload.lines.find((l: any) => l.line_key === key);
+    assert.equal(line('income before provision for income taxes').treatment, 'IGNORE');
+    assert.equal(line('net income').treatment, 'IGNORE');
+    assert.equal(line('provision for income taxes').treatment, 'ACCOUNT');
+    const subtype = async (key: string) => (await w.db.query('SELECT subtype FROM accounts WHERE id = ?', [line(key).account_id]))[0].subtype;
+    assert.equal(await subtype('other non-current liabilities'), 'OTHER_NON_CURRENT_LIABILITY');
+    assert.equal(await subtype('other current liabilities'), 'OTHER_CURRENT_LIABILITY');
+  });
+
   it('accepts a file larger than the old 100 kB request limit', async () => {
     const rows = Array.from({ length: 300 }, (_, i) => `Line ${i} ${'x'.repeat(300)},${i}`).join('\n');
     const next = ok(await maker.post('/statement-imports', { entityId: w.entityId, title: 'Large' }), 201).id;

@@ -1,6 +1,7 @@
 import type { Actor } from '../../auth/auth.js';
 import { type Queryable, timestamp } from '../../db/db.js';
 import { audit } from '../../ledger/entities.js';
+import { meaningReader } from './meanings.js';
 import { lineKey } from './spreadsheet.js';
 
 /** "1010 Cash and Cash Equivalents" → code 1010 and the name; a line without a leading code keeps its whole label. */
@@ -39,6 +40,7 @@ export async function autoMap(db: Queryable, actor: Actor, upload: { id: string;
     db.query(`SELECT a.id, a.code, a.name, a.subtype, s.statement, s.default_cash_flow_tag FROM accounts a JOIN account_subtypes s ON s.code = a.subtype WHERE a.tenant_id = ? AND a.is_active = 1`, [actor.tenantId]),
     db.query(`SELECT c.account_id, c.role_code, r.subledger_only FROM control_accounts c JOIN control_account_roles r ON r.code = c.role_code WHERE c.tenant_id = ?`, [actor.tenantId]),
   ]);
+  const readMeaning = await meaningReader(db);
   const subtypes = new Map((await db.query('SELECT code, statement, default_cash_flow_tag FROM account_subtypes')).map((s) => [s.code, s]));
   const done = new Set(saved.map((m) => m.line_key));
   const fits = (statement: string) => kind.statement === 'TB' || statement === kind.statement;
@@ -62,7 +64,9 @@ export async function autoMap(db: Queryable, actor: Actor, upload: { id: string;
     if (done.has(line.line_key)) continue;
     const { code, name } = splitCode(line.label);
     const plain = norm(name);
-    const isMemoOrRatio = /%|percent|margin\s*\(|\bas\s+a\s+%|\bper\s+share\b|\beps\b|\bshares\b|share\s*count|\bratio\b/i.test(name) || patterns.some((p) => lineKey(name).startsWith(p.pattern));
+    const isMemoOrRatio = /%|percent|margin\s*\(|\bas\s+a\s+%|\bper\s+share\b|\beps\b|\bshares\b|share\s*count|\bratio\b/i.test(name) || patterns.some((p) => lineKey(name).startsWith(p.pattern))
+      // A total or result line (profit before tax, total assets) is checked against, never posted.
+      || Boolean(readMeaning(kindCode, line.line_key)?.is_total);
     if (isMemoOrRatio) { await save(line.line_key, 'IGNORE', null); continue; }
     const same = accounts.find((a) => norm(a.name) === plain && fits(a.statement));
     if (same) { await save(line.line_key, 'ACCOUNT', same.id); continue; }

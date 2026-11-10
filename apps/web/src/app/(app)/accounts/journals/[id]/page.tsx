@@ -8,7 +8,7 @@ import { DeleteButton } from '@/components/delete-button';
 import { api, formatDate, humanize } from '@/lib/api';
 import { useWorkspace } from '@/lib/context';
 
-type Action = 'submit' | 'approve' | 'reject' | 'post' | 'reverse';
+type Action = 'submit' | 'approve' | 'reject' | 'post' | 'reverse' | 'step-approve' | 'step-reject';
 
 export default function JournalPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -18,6 +18,9 @@ export default function JournalPage({ params }: { params: Promise<{ id: string }
   const [reversalDate, setReversalDate] = useState(new Date().toISOString().slice(0, 10));
   const query = useQuery({ queryKey: ['journal', id], queryFn: () => api(`/journals/${id}`) });
   const j = query.data;
+  // The approval workflow, when the organisation has one: its steps, who approved each, and whether this person may act.
+  const workflow = useQuery<any>({ queryKey: ['journal-workflow', id], queryFn: () => api(`/workflows/journals/${id}`), enabled: Boolean(j) });
+  const running = workflow.data?.instances.find((i: any) => i.status === 'RUNNING');
 
   // A shared link can name a journal in another entity; the page must show that entity's context.
   const journalEntity = j?.entity_id;
@@ -27,10 +30,12 @@ export default function JournalPage({ params }: { params: Promise<{ id: string }
 
   const act = useMutation({
     mutationFn: ({ action, reason }: { action: Action; reason: string }) =>
-      api(`/journals/${id}/${action}`, {
-        method: 'POST',
-        body: action === 'reject' ? { reason } : action === 'reverse' ? { reason, journalDate: reversalDate } : {},
-      }),
+      action === 'step-approve' ? api(`/workflows/instances/${running.id}/approve`, { method: 'POST', body: { note: reason || null } })
+        : action === 'step-reject' ? api(`/workflows/instances/${running.id}/reject`, { method: 'POST', body: { reason } })
+        : api(`/journals/${id}/${action}`, {
+          method: 'POST',
+          body: action === 'reject' ? { reason } : action === 'reverse' ? { reason, journalDate: reversalDate } : {},
+        }),
     onSuccess: () => {
       // A posting moves every figure, so nothing cached for this entity can be trusted.
       client.invalidateQueries();
@@ -48,7 +53,10 @@ export default function JournalPage({ params }: { params: Promise<{ id: string }
   const isPreparer = j.created_by === user.id;
   const canEdit = ['DRAFT', 'REJECTED'].includes(j.status) && (isPreparer || can('journal.create'));
   const canDelete = ['DRAFT', 'REJECTED'].includes(j.status) && j.source === 'MANUAL' && (isPreparer || can('journal.create'));
-  const canApprove = j.status === 'PENDING_APPROVAL' && can('journal.approve');
+  // Under a workflow, the journal's own approval is its last step; earlier steps are approved on the workflow.
+  const canApprove = j.status === 'PENDING_APPROVAL' && can('journal.approve') && (!running || (running.is_last_step && workflow.data?.can_act));
+  const canApproveStep = j.status === 'PENDING_APPROVAL' && Boolean(running) && !running.is_last_step && Boolean(workflow.data?.can_act);
+  const currentStep = running?.steps.find((s: any) => s.step_no === running.current_step);
   const canPost = j.status === 'APPROVED' && can('journal.post');
   const canReverse = j.status === 'POSTED' && !j.reversal_of_id && can('journal.reverse');
 
@@ -57,6 +65,12 @@ export default function JournalPage({ params }: { params: Promise<{ id: string }
       {canEdit && <Link className="btn" href={`/accounts/journals/${id}/edit`}>Edit</Link>}
       {canDelete && <DeleteButton className="btn btn-danger" path={`/journals/${id}`} name="this draft journal" invalidate={['journals']} onDeleted={() => window.location.assign('/accounts/journals')} />}
       {j.status === 'DRAFT' && can('journal.submit') && <button className="btn btn-primary" onClick={() => open('submit')}>Submit for approval</button>}
+      {canApproveStep && (
+        <>
+          <button className="btn btn-danger" onClick={() => open('step-reject')}>Reject</button>
+          <button className="btn btn-primary" onClick={() => open('step-approve')}>Approve step {currentStep?.step_no}</button>
+        </>
+      )}
       {canApprove && (
         <>
           <button className="btn btn-danger" onClick={() => open('reject')}>Reject</button>
@@ -127,7 +141,34 @@ export default function JournalPage({ params }: { params: Promise<{ id: string }
             </div>
           </Card>
         </div>
-        <Card title="Audit history" className="self-start">
+        <div className="space-y-4 self-start">
+        {Boolean(workflow.data?.instances.length) && (
+          <Card title="Approval workflow">
+            {workflow.data.instances.slice(0, 1).map((w: any) => (
+              <ol key={w.id} className="p-4 text-[13px]">
+                {w.steps.map((step: any) => {
+                  const done = w.actions.find((a: any) => a.step_no === step.step_no);
+                  const isCurrent = w.status === 'RUNNING' && step.step_no === w.current_step;
+                  return (
+                    <li key={step.step_no} className={`border-s-2 ps-3 pb-3 last:pb-0 ${done?.action === 'APPROVE' ? 'border-positive' : done ? 'border-negative' : isCurrent ? 'border-accent' : 'border-line'}`}>
+                      <p className="font-medium">{step.step_no}. {step.name}</p>
+                      <p className="text-[12px] text-ink-2">
+                        {done ? `${done.action === 'APPROVE' ? 'Approved' : 'Rejected'} by ${done.actor_name} · ${formatDate(done.acted_at, user.locale, user.timeZone)}`
+                          : isCurrent ? `Waiting for a ${step.approver_name}${step.sla_hours ? `, within ${step.sla_hours} hours` : ''}` : `Then a ${step.approver_name}`}
+                      </p>
+                      {done?.note && <p className="text-[12px] text-ink-2">“{done.note}”</p>}
+                      {isCurrent && w.overdue && <p className="text-[12px] font-medium text-negative">Overdue</p>}
+                    </li>
+                  );
+                })}
+              </ol>
+            ))}
+            {running && !workflow.data.can_act && workflow.data.blocked_reason && j.status === 'PENDING_APPROVAL' && (
+              <p className="border-t border-line px-4 py-2 text-[12px] text-ink-2">{workflow.data.blocked_reason}</p>
+            )}
+          </Card>
+        )}
+        <Card title="Audit history">
           <ol className="p-4 text-[13px]">
             {j.history.map((h: any, index: number) => (
               <li key={index} className="border-s-2 border-line ps-3 pb-3 last:pb-0">
@@ -137,6 +178,7 @@ export default function JournalPage({ params }: { params: Promise<{ id: string }
             ))}
           </ol>
         </Card>
+        </div>
       </div>
 
       {dialog === 'submit' && (
@@ -149,6 +191,18 @@ export default function JournalPage({ params }: { params: Promise<{ id: string }
         <ConfirmDialog title="Approve journal" confirmLabel="Approve" pending={act.isPending} error={act.error}
           onCancel={() => setDialog(null)} onConfirm={(reason) => act.mutate({ action: 'approve', reason })}>
           You confirm this journal for {entity.name} is correct. Your name is recorded as approver.
+        </ConfirmDialog>
+      )}
+      {dialog === 'step-approve' && currentStep && (
+        <ConfirmDialog title={`Approve step ${currentStep.step_no}: ${currentStep.name}`} confirmLabel="Approve step" reasonLabel="Note (optional)" reasonOptional pending={act.isPending} error={act.error}
+          onCancel={() => setDialog(null)} onConfirm={(reason) => act.mutate({ action: 'step-approve', reason })}>
+          Your approval is recorded against this step and the journal moves to the next approver. You cannot approve another step of it.
+        </ConfirmDialog>
+      )}
+      {dialog === 'step-reject' && (
+        <ConfirmDialog title="Reject journal" confirmLabel="Reject" danger reasonLabel="Reason for rejection" pending={act.isPending} error={act.error}
+          onCancel={() => setDialog(null)} onConfirm={(reason) => act.mutate({ action: 'step-reject', reason })}>
+          Rejecting at this step returns the journal to its preparer and ends the workflow.
         </ConfirmDialog>
       )}
       {dialog === 'reject' && (

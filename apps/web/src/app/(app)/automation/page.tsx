@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useState } from 'react';
 import { Card, EmptyState, ErrorState, Field, FormError, Money, PageHeader, Skeleton } from '@/components/ui';
+import { WorkflowEditor } from '@/components/workflow-editor';
 import { api, formatDate } from '@/lib/api';
 import { useWorkspace } from '@/lib/context';
 
@@ -90,6 +91,7 @@ function Automation() {
           <FormError error={addRoute.error ?? removeRoute.error} />
         </Card>
       )}
+      {d && view === 'approvals' && <div className="mt-4"><WorkflowEditor /></div>}
       {d && view === 'jobs' && (
         <div className="space-y-4">
           <Card title="Scheduled jobs">

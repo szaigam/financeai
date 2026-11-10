@@ -64,7 +64,9 @@ const placeholders = (values: unknown[]) => values.map(() => '?').join(',');
 
 /** Lets subledgers follow their journal through approval, so there is only one approval flow. */
 export interface JournalHooks {
+  onSubmitted?(tx: Queryable, actor: Actor, journal: any): Promise<void>;
   beforeApprove?(actor: Actor, journal: any): Promise<void>;
+  onApproved?(tx: Queryable, actor: Actor, journal: any): Promise<void>;
   onPosted?(tx: Queryable, actor: Actor, journal: any): Promise<void>;
   onRejected?(tx: Queryable, actor: Actor, journal: any): Promise<void>;
   beforeReverse?(actor: Actor, journal: any): Promise<void>;
@@ -315,6 +317,7 @@ export class JournalsService {
     await this.db.tx(async (tx) => {
       await this.transition(tx, actor, id, 'DRAFT', 'PENDING_APPROVAL', 'submitted_by = ?', [actor.id]);
       await audit(tx, actor, 'journal.submitted', 'journal', id);
+      for (const hook of this.hooks) await hook.onSubmitted?.(tx, actor, journal);
     });
     return this.get(actor, id);
   }
@@ -328,6 +331,7 @@ export class JournalsService {
     await this.db.tx(async (tx) => {
       await this.transition(tx, actor, id, 'PENDING_APPROVAL', 'APPROVED', 'approved_by = ?', [actor.id]);
       await audit(tx, actor, 'journal.approved', 'journal', id);
+      for (const hook of this.hooks) await hook.onApproved?.(tx, actor, journal);
     });
     return this.get(actor, id);
   }

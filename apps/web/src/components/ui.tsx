@@ -256,8 +256,8 @@ export function Drawer({ title, onClose, children }: { title: ReactNode; onClose
 }
 
 /** Spells out the consequence of a sensitive action; an input makes a reason mandatory. */
-export function ConfirmDialog({ title, children, confirmLabel, reasonLabel, danger, pending, error, onConfirm, onCancel, extra }: {
-  title: string; children: ReactNode; confirmLabel: string; reasonLabel?: string; danger?: boolean;
+export function ConfirmDialog({ title, children, confirmLabel, reasonLabel, reasonOptional, danger, pending, error, onConfirm, onCancel, extra }: {
+  title: string; children: ReactNode; confirmLabel: string; reasonLabel?: string; reasonOptional?: boolean; danger?: boolean;
   pending?: boolean; error?: unknown; onConfirm: (reason: string) => void; onCancel: () => void; extra?: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -279,7 +279,7 @@ export function ConfirmDialog({ title, children, confirmLabel, reasonLabel, dang
         <button className="btn" onClick={onCancel} disabled={pending}>Cancel</button>
         <button
           className={danger ? 'btn btn-danger' : 'btn btn-primary'}
-          disabled={pending || (Boolean(reasonLabel) && !reason.trim())}
+          disabled={pending || (Boolean(reasonLabel) && !reasonOptional && !reason.trim())}
           onClick={() => onConfirm(reason.trim())}
         >
           {pending ? 'Working…' : confirmLabel}

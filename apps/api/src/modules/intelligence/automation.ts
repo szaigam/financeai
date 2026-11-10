@@ -251,13 +251,32 @@ export class AutomationService implements JournalHooks, OnModuleInit, OnModuleDe
          ORDER BY r.started_at DESC LIMIT 20`, [actor.tenantId],
       ) : [],
     ]);
+    // A journal under an approval workflow notifies only the people whose step it is, whatever their role, and says when
+    // the step is past its response time; other pending journals notify everyone who may approve them, as before.
+    const steps = await this.db.query(
+      `SELECT i.id, i.subject_id, i.entity_id, i.current_step, i.step_started_at, s.name AS step_name, s.approver_code, s.sla_hours, j.narration,
+         j.created_by, j.submitted_by,
+         EXISTS (SELECT 1 FROM workflow_actions a WHERE a.instance_id = i.id AND a.actor_id = ?) AS acted
+       FROM workflow_instances i JOIN workflow_instance_steps s ON s.instance_id = i.id AND s.step_no = i.current_step JOIN journals j ON j.id = i.subject_id
+       WHERE i.tenant_id = ? AND i.status = 'RUNNING' AND j.status = 'PENDING_APPROVAL'`, [actor.id, actor.tenantId],
+    );
+    const governed = new Set(steps.map((s) => s.subject_id));
+    const myTurn = steps.filter((s) => !Number(s.acted) && s.created_by !== actor.id && s.submitted_by !== actor.id
+      && canAccessEntity(actor, s.entity_id) && rolesIn(actor, s.entity_id).includes(s.approver_code));
     const read = new Set(reads.map((r) => r.item_key));
     // Limits close to or at their allowance, for the people who manage the subscription. The key changes each month and state.
     const limits = actor.permissions.includes('billing.manage') ? await this.usageWarnings(actor.tenantId) : [];
     const items = [
       ...limits,
       // Each item only where the user holds its permission, which a company role may give in some companies only.
-      ...pending.filter((j) => holdsIn(actor, 'journal.approve', j.entity_id)).map((j) => ({ key: `journal:${j.id}:${j.updated_at}`, category: 'APPROVAL', topic: 'Approval needed', title: String(j.narration).slice(0, 160), link: `/accounts/journals/${j.id}`, at: j.updated_at })),
+      ...myTurn.map((s) => {
+        const late = s.sla_hours && Date.parse(`${String(s.step_started_at).replace(' ', 'T')}Z`) + Number(s.sla_hours) * 3_600_000 < Date.now();
+        return {
+          key: `workflow:${s.id}:${s.current_step}${late ? ':late' : ''}`, category: 'APPROVAL', topic: `${late ? 'Approval overdue' : 'Approval needed'}: step ${s.current_step}, ${s.step_name}`,
+          title: String(s.narration).slice(0, 160), link: `/accounts/journals/${s.subject_id}`, at: s.step_started_at,
+        };
+      }),
+      ...pending.filter((j) => !governed.has(j.id) && holdsIn(actor, 'journal.approve', j.entity_id)).map((j) => ({ key: `journal:${j.id}:${j.updated_at}`, category: 'APPROVAL', topic: 'Approval needed', title: String(j.narration).slice(0, 160), link: `/accounts/journals/${j.id}`, at: j.updated_at })),
       ...exceptions.filter((e) => holdsIn(actor, 'automation.read', e.entity_id)).map((e) => ({ key: `exception:${e.id}`, category: 'AUTOMATION', topic: 'Exception', title: e.title, link: e.link ?? '/automation', at: e.last_seen_at })),
       ...tickets.map((t) => ({ key: `support:${t.id}:${t.updated_at}`, category: 'SYSTEM', topic: 'Support replied', title: t.subject, link: '/support', at: t.updated_at })),
       ...tasks.filter((t) => t.created_by !== actor.id).map((t) => ({

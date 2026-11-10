@@ -67,6 +67,21 @@ const addMonths = (date: any, months: number) => {
 };
 const nextDay = (date: any) => new Date(Date.parse(`${toIso(date)}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
 
+/**
+ * The period end one period before each end, by the upload's frequency. A 52/53-week year ends on a weekday, so its
+ * previous end can be up to a week from the same date a period earlier (Apple: 2022-09-24 follows 2021-09-25): an end
+ * in the upload within a week of the expected date is that previous period. Otherwise the expected date is kept, so
+ * opening figures are never compared across a missing period.
+ */
+export function previousEnds(ends: string[], months: number) {
+  const WEEK = 7 * 86_400_000;
+  return Object.fromEntries(ends.map((end) => {
+    const expected = addMonths(end, -months);
+    const actual = ends.find((e) => e < end && Math.abs(Date.parse(`${e}T00:00:00Z`) - Date.parse(`${expected}T00:00:00Z`)) <= WEEK);
+    return [end, actual ?? expected];
+  }));
+}
+
 function inferSubtype(code: string, name: string, rawSubtype?: string): { subtype: string; cashFlowTag: string } {
   const normSub = (rawSubtype ?? '').toUpperCase().replace(/[^A-Z]+/g, '_');
   const validSubtypes: Record<string, string> = {
@@ -909,7 +924,7 @@ export class StatementsService implements JournalHooks {
       accounts: accountsUsed.map((a) => ({ account_id: a, statement: account.get(a)!.statement, normal_side: account.get(a)!.normal_side, is_cash: Boolean(account.get(a)!.is_cash) })),
       cash_checks: cashStated, stated, duplicates,
       // One period back by the upload's frequency, so opening figures are never compared across a missing year.
-      previous_ends: Object.fromEntries(ends.map((e) => [e, addMonths(e, -Number(frequency.months))])),
+      previous_ends: previousEnds(ends, Number(frequency.months)),
     }) : { periods: [], nothing_to_post: true };
     const label = (id: string) => `${account.get(id)?.code} ${account.get(id)?.name}`;
     const definition = new Map(checkDefinitions.map((d) => [d.code, d]));

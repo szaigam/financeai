@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import { toXlsx } from '../../src/modules/platform/files.js';
 import { readAmount, readPeriodEnd } from '../../src/modules/statements/spreadsheet.js';
+import { previousEnds } from '../../src/modules/statements/statements.js';
 import { Session, startWorld, type World } from '../harness.js';
 
 let w: World;
@@ -59,6 +60,13 @@ describe('reading files', () => {
     assert.equal(readAmount('-'), null);
     assert.equal(readAmount('$ 2,000'), '2000');
     assert.equal(readAmount('Revenue'), null);
+  });
+
+  it('finds the previous year of a 52/53-week calendar, and never bridges a missing year', () => {
+    // Apple's fiscal years end on the last Saturday of September.
+    const prev = previousEnds(['2021-09-25', '2022-09-24', '2023-09-30', '2024-09-28'], 12);
+    assert.deepEqual(prev, { '2021-09-25': '2020-09-30', '2022-09-24': '2021-09-25', '2023-09-30': '2022-09-24', '2024-09-28': '2023-09-30' });
+    assert.equal(previousEnds(['2022-12-31', '2024-12-31'], 12)['2024-12-31'], '2023-12-31', 'a gap stays a gap');
   });
 
   it('reads period headings, and leaves ambiguous ones for a person', () => {

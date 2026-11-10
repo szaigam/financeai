@@ -22,6 +22,10 @@ class AccountAmount(BaseModel):
     debit: Amount
     credit: Amount
     subtype: str = ""  # finer than section; only some measures need it, such as inventory for the quick ratio
+    # The part of debit and credit posted by journals that moved no cash (see ledgerBalances in the API). The cash
+    # flow adds such an expense back once, so it is left out of this account's operating, investing or financing flow.
+    non_cash_debit: Amount = Decimal(0)
+    non_cash_credit: Amount = Decimal(0)
 
 
 class LayoutLine(BaseModel):
@@ -165,8 +169,8 @@ class CashFlowRequest(BaseModel):
 
 
 def _cash_effect(row: AccountAmount) -> Decimal:
-    """Credits to a non-cash account are a cash inflow."""
-    return row.credit - row.debit
+    """Credits to a non-cash account are a cash inflow. Amounts from journals that moved no cash are not a flow."""
+    return (row.credit - row.non_cash_credit) - (row.debit - row.non_cash_debit)
 
 
 def _flow_lines(rows: list[AccountAmount]) -> list[dict]:

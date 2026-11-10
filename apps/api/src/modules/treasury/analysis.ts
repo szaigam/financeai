@@ -6,6 +6,7 @@ import { type Actor, CurrentActor, RequirePermission } from '../../auth/auth.js'
 import { CalcClient } from '../../calc.js';
 import { DB, type Db, getSetting, timestamp } from '../../db/db.js';
 import { parse } from '../../http.js';
+import { ledgerBalances } from '../../ledger/balances.js';
 import { audit, canAccessEntity, loadEntity } from '../../ledger/entities.js';
 import { SubledgerService } from '../../subledger/subledger.service.js';
 
@@ -75,16 +76,8 @@ export class AnalysisService {
     return { entity, period };
   }
 
-  /** Posted amounts per account. A REVERSED journal stays in the ledger, offset by its reversal. */
   private balances(actor: Actor, entityId: string, to: string, from?: string) {
-    return this.db.query(
-      `SELECT a.id AS account_id, a.code, a.name, a.cash_flow_tag, a.subtype, s.statement, s.section, s.normal_side, s.is_debt,
-         SUM(l.base_debit) AS debit, SUM(l.base_credit) AS credit
-       FROM journal_lines l JOIN journals j ON j.id = l.journal_id JOIN accounts a ON a.id = l.account_id JOIN account_subtypes s ON s.code = a.subtype
-       WHERE j.tenant_id = ? AND j.entity_id = ? AND j.status IN ('POSTED','REVERSED') AND j.journal_date <= ? ${from ? 'AND j.journal_date >= ?' : ''}
-       GROUP BY a.id, a.code, a.name, a.cash_flow_tag, a.subtype, s.statement, s.section, s.normal_side, s.is_debt ORDER BY a.code`,
-      [actor.tenantId, entityId, to, ...(from ? [from] : [])],
-    );
+    return ledgerBalances(this.db, actor.tenantId, entityId, { from, to });
   }
 
   private async rangeData(actor: Actor, entityId: string, range: Range, label = '') {

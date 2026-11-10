@@ -1551,6 +1551,23 @@ describe('reports', () => {
     assert.equal(d.currency, 'USD');
   });
 
+  it('counts depreciation once when it is credited to an asset carried net and tagged investing', async () => {
+    await addAccount('ppe-net', 'NON_CURRENT_ASSET', 'INVESTING');
+    await addAccount('capex-due', 'OTHER_CURRENT_LIABILITY', 'OPERATING');
+    await addAccount('dep-net', 'DEPRECIATION', 'NON_CASH');
+    const before = (await sessions.auditor.get(`/reports/cash-flow?${scope()}`)).body;
+    const pair = (debit: string, credit: string, amount: string) => [
+      { accountId: acc[debit], currency: 'USD', debit: amount }, { accountId: acc[credit], currency: 'USD', credit: amount },
+    ];
+    await postedJournal({ journalDate: '2026-08-26', lines: pair('ppe-net', 'capex-due', '300.00') });
+    await postedJournal({ journalDate: '2026-08-31', lines: pair('dep-net', 'ppe-net', '40.00') });
+    const cf = (await sessions.auditor.get(`/reports/cash-flow?${scope()}`)).body;
+    assert.equal(cf.reconciled, true, `difference ${cf.difference}`);
+    assert.equal(cf.net_change, before.net_change, 'no cash moved');
+    assert.equal(cf.investing_lines.find((l: any) => l.code === 'ppe-net').amount, '-300.0000', 'the purchase, not the depreciation');
+    assert.equal(cf.non_cash_adjustments.find((l: any) => l.code === 'dep-net').amount, '40.0000');
+  });
+
   it('is exact where binary floats drift', async () => {
     const lines = Array.from({ length: 10 }, () => ({ accountId: acc.cash, currency: 'USD', debit: '0.10' }));
     await postedJournal({

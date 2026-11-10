@@ -97,7 +97,10 @@ The repository has no commits, so there is no history to merge from. Until one a
 | P0-2 AI canned assessments | **Fixed.** Without a model, the AI service returns only the calculation engine's figures and says no analysis was written. The API's own fallback does the same, and keyword tool selection reports zero tokens. | `services/ai/tests`: 8 pass, including a new regression test; copilot API tests: 19 pass |
 | P0-3 adjustment bypass | **Fixed.** Adjustments need `journal.create`, are submitted for approval, and are posted only by a second person. The 7 earlier self-posted adjustments were in the deleted companies. | `apps/api/test/modules/adjustments.test.ts` passes |
 | P2-1 500 on a bad amount | **Fixed.** It now answers 400. | Same test |
-| P1-1, P1-2, P1-3, P3-1, P3-2 | Open | |
+| P1-1 cash flow double count | **Fixed (10 November).** One shared query, `ledgerBalances` (`apps/api/src/ledger/balances.ts`), now feeds every statement, dashboard and analysis call; it replaces two copies. It also reports the part of each account's movement that came from journals moving no cash: a NON_CASH profit-and-loss line, no cash line and no other profit-and-loss line. The engine leaves that part out of the account's operating, investing or financing flow, so a non-cash expense is counted once, as the add-back. This covers depreciation credited to a net asset tagged INVESTING, and provisions credited to an OPERATING liability. Journals that mix cash and non-cash lines are not split, and if they ever cause a difference it is still shown as `reconciled: false`. | Engine test `test_cash_flow_counts_depreciation_on_a_net_asset_once`; e2e test "counts depreciation once…"; engine 311/311, e2e 107/107; reconciliation against a copy of live: 24/24 |
+| P1-2 | **Fixed** (commit 13fb552): the model generator was removed. | `corporate.test.ts` |
+| P1-3 | **Fixed** by the other editor's later change. | `statements.test.ts` |
+| P3-1, P3-2 | Open | |
 
 Git: the repository had no history before this audit. The baseline is commit cb6e82a; the fixes are commit 6864e79. The other agent was stopped at the owner's request.
 

@@ -174,6 +174,24 @@ def test_cash_flow_reconciles_to_cash_movement():
     assert result["reconciled"]
 
 
+def test_cash_flow_counts_depreciation_on_a_net_asset_once():
+    # An uploaded statement carries the fixed asset net of depreciation and tags it INVESTING: depreciation of 100 is
+    # credited to that asset, alongside a purchase of 200 paid in cash.
+    ppe = row("NON_CURRENT_ASSET", dr="200", cr="100", code="ppe-net", tag="INVESTING")
+    movements = [
+        row("REVENUE", cr="1000"), row("OPEX", dr="600"), row("DEPRECIATION", dr="100", tag="NON_CASH"),
+        ppe, row("CURRENT_ASSET", dr="200", tag="CASH"),
+    ]
+    # Without knowing which part came from the depreciation journal, it is added back and counted again as investing.
+    assert not cash_flow(CashFlowRequest(movements=movements))["reconciled"]
+    # With the depreciation journal's 100 marked as non-cash, the asset's flow is the purchase alone.
+    movements[3] = {**ppe, "non_cash_credit": "100"}
+    result = cash_flow(CashFlowRequest(movements=movements))
+    assert (result["operating"], result["investing"]) == ("400.0000", "-200.0000")
+    assert result["investing_lines"][0]["amount"] == "-200.0000"
+    assert result["reconciled"]
+
+
 def test_cash_flow_reports_unreconciled_difference():
     result = cash_flow(CashFlowRequest(movements=[row("CURRENT_ASSET", dr="100", tag="CASH")]))
     assert not result["reconciled"] and result["difference"] == "-100.0000"

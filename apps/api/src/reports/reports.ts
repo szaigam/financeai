@@ -4,6 +4,7 @@ import { type Actor, CurrentActor, RequirePermission } from '../auth/auth.js';
 import { CalcClient } from '../calc.js';
 import { DB, type Db, getSetting } from '../db/db.js';
 import { parse } from '../http.js';
+import { ledgerBalances } from '../ledger/balances.js';
 import { loadEntity } from '../ledger/entities.js';
 
 const Base = z.object({ entityId: z.string().min(1), periodId: z.string().min(1) });
@@ -68,23 +69,8 @@ export class ReportsService {
   }
 
   /** Posted amounts per account. A REVERSED journal stays in the ledger, offset by its reversal. */
-  private async balances(actor: Actor, entityId: string, { from, to }: Range, dimensionId?: string) {
-    const rows = await this.db.query(
-      `SELECT a.id AS account_id, a.code, a.name, a.cash_flow_tag, a.subtype,
-         s.account_type, s.statement, s.section, s.normal_side, s.is_debt,
-         SUM(l.base_debit) AS debit, SUM(l.base_credit) AS credit
-       FROM journal_lines l
-       JOIN journals j ON j.id = l.journal_id
-       JOIN accounts a ON a.id = l.account_id
-       JOIN account_subtypes s ON s.code = a.subtype
-       WHERE j.tenant_id = ? AND j.entity_id = ? AND j.status IN ('POSTED','REVERSED')
-         AND j.journal_date <= ? ${from ? 'AND j.journal_date >= ?' : ''}
-         ${dimensionId ? 'AND EXISTS (SELECT 1 FROM journal_line_dimensions ld WHERE ld.line_id = l.id AND ld.dimension_id = ?)' : ''}
-       GROUP BY a.id, a.code, a.name, a.cash_flow_tag, a.subtype, s.account_type, s.statement, s.section, s.normal_side, s.is_debt
-       ORDER BY a.code`,
-      [actor.tenantId, entityId, to, ...(from ? [from] : []), ...(dimensionId ? [dimensionId] : [])],
-    );
-    return rows.map((r) => ({ ...r, is_debt: Boolean(r.is_debt) }));
+  private balances(actor: Actor, entityId: string, range: Range, dimensionId?: string) {
+    return ledgerBalances(this.db, actor.tenantId, entityId, range, dimensionId);
   }
 
   private meta(entity: any, period: any, extra: object = {}) {

@@ -101,7 +101,7 @@ The repository has no commits, so there is no history to merge from. Until one a
 | P1-2 | **Fixed** (commit 13fb552): the model generator was removed. | `corporate.test.ts` |
 | P1-3 | **Fixed** by the other editor's later change. | `statements.test.ts` |
 | P3-2 erasure that deleted nothing | **Fixed (10 November), by making it truthful.** The action is now "Suspend for erasure" (`POST /platform/compliance/deletion-requests/:id/suspend`). It suspends the organisation, records ERASURE_SUSPENDED with the companies, journals and users still held, and answers `deleted: false`. The request status EXECUTED was removed (migration 065). Live had no such requests. Erasing a whole organisation in one step is not built; companies are erased with the company deletion engine. | `apps/api/test/modules/erasure-requests.test.ts` |
-| P3-1 | Open | |
+| P3-1 missing indexes | **Fixed (10 November).** Migration 066 adds an index to each of the 26 columns; none remain. Rehearsed on a copy, then applied to live. | `information_schema.STATISTICS` check returns 0 |
 
 Git: the repository had no history before this audit. The baseline is commit cb6e82a; the fixes are commit 6864e79. The other agent was stopped at the owner's request.
 

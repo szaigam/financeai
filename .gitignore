@@ -12,3 +12,5 @@ data/
 dist-*/
 backups/
 *.sql
+# Schema migrations are source, not dumps.
+!apps/api/migrations/*.sql

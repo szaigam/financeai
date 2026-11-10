@@ -6,6 +6,8 @@ import { BillingController, BillingService, WebhookController } from './billing.
 import { startSubscription } from './billing-rules.js';
 import { EntitlementsService, OrgEntitlementsController, PlatformEntitlementsController } from './entitlements.js';
 import { PlatformGate } from './gate.js';
+import { OrgSubscriptionHistoryController, PlatformSubscriptionHistoryController } from './subscription-history.js';
+import { OrgUsageController, PlatformUsageController, UsageService } from './usage.js';
 import { PlatformGovernanceController, PlatformGovernanceService } from './governance.js';
 import { ImportsController, ImportsService } from './imports.js';
 import { OperatorLinkController, OperatorLinkService, WorkspaceLinkController, WorkspaceLinkService } from './links.js';
@@ -19,12 +21,13 @@ const plugin: Plugin = {
   controllers: [
     SecurityController, AccountController, OrganisationController, BillingController, WebhookController, ImportsController,
     ReportBuilderController, OperatorAuthController, OperatorController, MastersController, OperatorLinkController, WorkspaceLinkController,
-    PlatformAIController, PlatformGovernanceController, OrgEntitlementsController, PlatformEntitlementsController,
+    PlatformAIController, PlatformGovernanceController, OrgEntitlementsController, PlatformEntitlementsController, OrgUsageController, PlatformUsageController,
+    OrgSubscriptionHistoryController, PlatformSubscriptionHistoryController,
   ],
   providers: [
     PlatformGate, SecurityService, OrganisationService, BillingService, ImportsService, ReportBuilderService,
     OperatorService, OperatorGuard, MastersService, OperatorLinkService, WorkspaceLinkService,
-    PlatformAIService, PlatformGovernanceService, EntitlementsService,
+    PlatformAIService, PlatformGovernanceService, EntitlementsService, UsageService,
   ],
   async provision(db, tenantId) {
     await startSubscription(db, tenantId);

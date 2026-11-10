@@ -9,6 +9,7 @@ import { parse, patchOf } from '../../http.js';
 import { audit, canAccessEntity, loadEntity } from '../../ledger/entities.js';
 import { amount, isoDate } from '../../ledger/journals.service.js';
 import { featureProblem, moduleAccess } from '../platform/billing-rules.js';
+import { recordUsage } from '../platform/metering.js';
 import { AnalysisService } from '../treasury/analysis.js';
 
 /** Amounts stay strings on the way to the engine, so a browser number can never become a float in a model. */
@@ -73,6 +74,7 @@ export class CorporateService {
     const problem = await featureProblem(this.db, actor.tenantId, kind.module_code);
     if (problem) throw new HttpException(problem, 403);
     const result = await this.calc.call('/v1/corporate/model', { engine: kind.engine_code, assumptions });
+    await recordUsage(this.db, actor.tenantId, 'MODEL_CALCULATIONS', 1, { userId: actor.id, subjectType: 'model_kind', subjectId: kindCode });
     if (!result.valid) throw new UnprocessableEntityException(result.message);
     return result;
   }

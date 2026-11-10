@@ -30,7 +30,7 @@ describe('plan limits', () => {
 
   it('shows usage against every limit on Subscription & Billing', async () => {
     const billing = (await w.sessions.admin.get('/org/billing')).body;
-    assert.deepEqual(billing.limits.map((l: any) => l.code), ['users', 'entities', 'journals', 'connections', 'imports', 'ai_tokens']);
+    assert.deepEqual(billing.limits.map((l: any) => l.code), ['users', 'entities', 'journals', 'connections', 'imports', 'ai_tokens', 'exports']);
     for (const r of RESOURCES) assert.equal(typeof billing.usage[r].used, 'number', r);
     assert.equal(billing.usage.connections.limit, null, 'existing plans stay unlimited');
   });

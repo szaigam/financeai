@@ -11,6 +11,7 @@ import { parse, patchOf } from '../../http.js';
 import { audit } from '../../ledger/entities.js';
 import { operatorAudit, subscription, today } from './billing-rules.js';
 import { seal, sha256, unseal } from './crypto.js';
+import { lockSubscription, recordSubscriptionChange } from './subscription-events.js';
 import { type Operator, OperatorArea, OperatorGuard } from './operator.js';
 
 const ImpersonationRequestBody = z.object({
@@ -394,10 +395,13 @@ export class PlatformGovernanceService {
 
     await this.db.tx(async (tx) => {
       // 1. Update subscription plan
+      const before = await lockSubscription(tx, input.tenantId);
+      if (!before) throw new NotFoundException('Subscription not found.');
       await tx.run(
         'UPDATE tenant_subscriptions SET plan_code = ?, updated_at = ? WHERE tenant_id = ?',
         [input.targetPlanCode, nowStr, input.tenantId]
       );
+      await recordSubscriptionChange(tx, input.tenantId, before, 'PLAN_CHANGED', 'OPERATOR', `Platform operator ${operator.name}`, { prorated: true, net_payable: preview.calculation.net_payable });
 
       // 2. If net payable > 0, issue prorated invoice
       if (preview.calculation.net_payable > 0) {

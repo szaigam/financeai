@@ -7,7 +7,8 @@ import { type Actor, CurrentActor, holdsAnywhere, holdsIn, RequirePermission, ro
 /** An approval rule's role name, platform or the organisation's own, for queries over approval_rules r. */
 const APPROVER_JOINS = 'LEFT JOIN roles o ON o.code = r.role_code LEFT JOIN tenant_roles t ON t.code = r.tenant_role_code AND t.tenant_id = r.tenant_id';
 const APPROVER_NAME = 'COALESCE(o.name, t.name)';
-import { DB, type Db, type Queryable, timestamp } from '../../db/db.js';
+import { DB, type Db, getSetting, type Queryable, timestamp } from '../../db/db.js';
+import { effectiveLimits, limitKinds, usageCounts } from '../platform/billing-rules.js';
 import { parse } from '../../http.js';
 import { audit, canAccessEntity } from '../../ledger/entities.js';
 import { amount, type JournalHooks, JournalsService } from '../../ledger/journals.service.js';
@@ -251,7 +252,10 @@ export class AutomationService implements JournalHooks, OnModuleInit, OnModuleDe
       ) : [],
     ]);
     const read = new Set(reads.map((r) => r.item_key));
+    // Limits close to or at their allowance, for the people who manage the subscription. The key changes each month and state.
+    const limits = actor.permissions.includes('billing.manage') ? await this.usageWarnings(actor.tenantId) : [];
     const items = [
+      ...limits,
       // Each item only where the user holds its permission, which a company role may give in some companies only.
       ...pending.filter((j) => holdsIn(actor, 'journal.approve', j.entity_id)).map((j) => ({ key: `journal:${j.id}:${j.updated_at}`, category: 'APPROVAL', topic: 'Approval needed', title: String(j.narration).slice(0, 160), link: `/accounts/journals/${j.id}`, at: j.updated_at })),
       ...exceptions.filter((e) => holdsIn(actor, 'automation.read', e.entity_id)).map((e) => ({ key: `exception:${e.id}`, category: 'AUTOMATION', topic: 'Exception', title: e.title, link: e.link ?? '/automation', at: e.last_seen_at })),
@@ -265,6 +269,23 @@ export class AutomationService implements JournalHooks, OnModuleInit, OnModuleDe
       })),
     ].map((i) => ({ ...i, key: i.key.slice(0, 96), read: read.has(i.key.slice(0, 96)) })).sort((a, b) => String(b.at).localeCompare(String(a.at)));
     return { items, unread: items.filter((i) => !i.read).length };
+  }
+
+  private async usageWarnings(tenantId: string) {
+    const [limits, counts, kinds, warnPercent] = await Promise.all([
+      effectiveLimits(this.db, tenantId), usageCounts(this.db, tenantId), limitKinds(this.db), getSetting(this.db, 'plan_warn_percent'),
+    ]);
+    const month = new Date().toISOString().slice(0, 7);
+    return kinds.flatMap((k: any) => {
+      const limit = (limits as any)[k.code]?.effective;
+      const used = (counts as any)[k.code] ?? 0;
+      if (limit === null || limit === undefined || used * 100 < limit * warnPercent) return [];
+      const at = used >= limit;
+      return [{
+        key: `usage:${k.code}:${month}:${at ? 'at' : 'near'}`, category: 'BILLING', topic: at ? 'Usage limit reached' : 'Usage limit approaching',
+        title: `${k.label}: ${used.toLocaleString('en')} of ${limit.toLocaleString('en')}${at ? '. New ones are refused until the limit rises.' : ''}`, link: '/administration/billing', at: new Date().toISOString().slice(0, 19).replace('T', ' '),
+      }];
+    });
   }
 
   async markRead(actor: Actor, keys: string[]) {

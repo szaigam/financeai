@@ -12,6 +12,7 @@ import {
   addDays, addPeriod, GATEWAY_ACTOR, lapsed, limitKinds, operatorAudit, PLAN_LIMITS, RESOURCES, type Resource, subscription, tenantLifecycle, textSetting, today, usageCounts, effectiveLimits } from './billing-rules.js';
 import { adapters, gatewayEnv, gatewayState, type NormalisedEvent } from './gateways.js';
 import { appUrl } from './security.js';
+import { lockSubscription, recordSubscriptionChange } from './subscription-events.js';
 
 const ChangeBody = z.object({ planCode: z.string().min(1), note: z.string().max(255).optional().nullable() });
 const CheckoutBody = z.object({ planCode: z.string().min(1), gatewayCode: z.string().min(1).optional() });
@@ -136,13 +137,14 @@ export class BillingService {
    */
   async scheduleCancellation(actor: Actor) {
     return this.db.tx(async (tx) => {
-      const [sub] = await tx.query('SELECT status, trial_ends_on, renews_on, cancel_at FROM tenant_subscriptions WHERE tenant_id = ? FOR UPDATE', [actor.tenantId]);
+      const sub = await lockSubscription(tx, actor.tenantId);
       if (!sub || sub.status === 'CANCELLED') throw new ConflictException('The subscription is already cancelled.');
       if (sub.cancel_at) throw new ConflictException(`Cancellation is already scheduled for ${sub.cancel_at}.`);
       const until = sub.status === 'TRIAL' ? sub.trial_ends_on : sub.renews_on;
       const cancelAt = until && until > today() ? until : today();
       await tx.run('UPDATE tenant_subscriptions SET cancel_at = ?, cancel_requested_by = ?, cancel_requested_at = ?, updated_at = ? WHERE tenant_id = ?',
         [cancelAt, actor.id, timestamp(), timestamp(), actor.tenantId]);
+      await recordSubscriptionChange(tx, actor.tenantId, sub, 'CANCELLATION_SCHEDULED', 'CUSTOMER', actor.name ?? 'Customer');
       await audit(tx, actor, 'billing.cancellation_scheduled', 'subscription', actor.tenantId, { cancelAt });
       return { cancelAt };
     });
@@ -150,10 +152,11 @@ export class BillingService {
 
   async withdrawCancellation(actor: Actor) {
     return this.db.tx(async (tx) => {
-      const [sub] = await tx.query('SELECT cancel_at FROM tenant_subscriptions WHERE tenant_id = ? FOR UPDATE', [actor.tenantId]);
+      const sub = await lockSubscription(tx, actor.tenantId);
       if (!sub?.cancel_at) throw new ConflictException('No cancellation is scheduled.');
       if (sub.cancel_at <= today()) throw new ConflictException('The cancellation has already taken effect. Choose a plan to subscribe again.');
       await tx.run('UPDATE tenant_subscriptions SET cancel_at = NULL, cancel_requested_by = NULL, cancel_requested_at = NULL, updated_at = ? WHERE tenant_id = ?', [timestamp(), actor.tenantId]);
+      await recordSubscriptionChange(tx, actor.tenantId, sub, 'CANCELLATION_WITHDRAWN', 'CUSTOMER', actor.name ?? 'Customer');
       await audit(tx, actor, 'billing.cancellation_withdrawn', 'subscription', actor.tenantId, { cancelAt: sub.cancel_at });
       return { ok: true };
     });
@@ -252,8 +255,11 @@ export class BillingService {
   }
 
   /** Moves the paid-through date forward. A grace window past it is what lapses a subscription that was never renewed. */
-  async extend(tx: Queryable, tenantId: string, planCode: string, gateway: { code: string } | null, refs: { subscriptionRef?: string | null; customerRef?: string | null }) {
-    const [sub] = await tx.query('SELECT plan_code, renews_on FROM tenant_subscriptions WHERE tenant_id = ? FOR UPDATE', [tenantId]);
+  async extend(
+    tx: Queryable, tenantId: string, planCode: string, gateway: { code: string } | null, refs: { subscriptionRef?: string | null; customerRef?: string | null },
+    operatorName?: string,
+  ) {
+    const sub = await lockSubscription(tx, tenantId);
     const [plan] = await tx.query('SELECT billing_period FROM plans WHERE code = ?', [planCode]);
     const start = sub.plan_code === planCode && sub.renews_on && sub.renews_on > today() ? sub.renews_on : today();
     const renews = addPeriod(start, plan.billing_period);
@@ -265,6 +271,8 @@ export class BillingService {
        WHERE tenant_id = ?`,
       [planCode, renews, grace, gateway?.code ?? null, refs.subscriptionRef ?? null, refs.customerRef ?? null, timestamp(), tenantId],
     );
+    await recordSubscriptionChange(tx, tenantId, sub, sub.status === 'ACTIVE' || sub.status === 'PAST_DUE' ? 'RENEWED' : 'ACTIVATED',
+      gateway ? 'GATEWAY' : 'OPERATOR', gateway ? `Payment gateway ${gateway.code}` : `Platform operator ${operatorName ?? ''}`.trim());
     return { start, end: addDays(renews, -1) };
   }
 
@@ -357,7 +365,9 @@ export class BillingService {
       // A first checkout that fails leaves the subscription as it was; only a failed charge on a running one is past due.
       if (sub && ['ACTIVE', 'PAST_DUE'].includes(sub.status)) {
         const grace = addDays(today(), await getSetting(tx, 'payment_grace_days'));
+        const before = await lockSubscription(tx, tenantId);
         await tx.run(`UPDATE tenant_subscriptions SET status = 'PAST_DUE', grace_ends_on = IF(status = 'PAST_DUE', grace_ends_on, ?), updated_at = ? WHERE tenant_id = ?`, [grace, timestamp(), tenantId]);
+        await recordSubscriptionChange(tx, tenantId, before, 'PAYMENT_FAILED', 'GATEWAY', `Payment gateway ${gateway.code}`);
         await this.tenantAudit(tx, tenantId, 'billing.past_due', 'tenant', tenantId, { graceEndsOn: grace });
         return { outcome: 'PAST_DUE', tenantId };
       }
@@ -369,7 +379,9 @@ export class BillingService {
       return { outcome: 'CHECKOUT_CANCELLED', tenantId: checkout.tenant_id };
     }
     if (!sub) return { outcome: 'UNMATCHED' };
+    const before = await lockSubscription(tx, sub.tenant_id);
     await tx.run(`UPDATE tenant_subscriptions SET status = 'CANCELLED', updated_at = ? WHERE tenant_id = ?`, [timestamp(), sub.tenant_id]);
+    await recordSubscriptionChange(tx, sub.tenant_id, before, 'CANCELLED', 'GATEWAY', `Payment gateway ${gateway.code}`);
     await this.tenantAudit(tx, sub.tenant_id, 'billing.cancelled', 'tenant', sub.tenant_id, { gateway: gateway.code });
     return { outcome: 'CANCELLED', tenantId: sub.tenant_id };
   }

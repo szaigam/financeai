@@ -5,6 +5,7 @@ import jwt from 'jsonwebtoken';
 import { config } from '../../config.js';
 import { DB, type Db, getSetting, type Queryable, timestamp } from '../../db/db.js';
 import { capabilityProblem, limitProblem, moduleProblem, resourceForPath } from './billing-rules.js';
+import { recordUsage } from './metering.js';
 import { sha256, verifyPassword } from './crypto.js';
 
 export const SESSION_COOKIE = 'fin_session';
@@ -184,6 +185,7 @@ export class PlatformGate {
       deny(res, 403, excluded.message, excluded.code);
       return false;
     }
+    res.once('finish', () => { recordUsage(this.db, row.tenant_id, 'API_REQUESTS', 1).catch(() => { /* metering must not affect the request */ }); });
     const capability = await capabilityProblem(this.db, row.tenant_id, req.method, path);
     if (capability) {
       deny(res, 403, capability.message, capability.code);

@@ -204,6 +204,35 @@ function AddOns({ data }: { data: any }) {
   );
 }
 
+/** This month's metered use across every organisation. Counts only; no organisation's records are read. */
+export function PlatformUsage() {
+  const { data, error, isPending } = useData<any>('usage', '/usage');
+  if (error) return <Problem error={error} />;
+  if (isPending || !data) return <Loading />;
+  return (
+    <>
+      <div className="mb-4">
+        <h1 className="text-[22px] font-bold tracking-tight text-slate-900">Usage metering</h1>
+        <p className="mt-0.5 text-[13px] text-slate-600">Use in {data.month}, by meter, with the organisations using most. Limits and add-ons are on each organisation's page.</p>
+      </div>
+      <div className="grid gap-4 lg:grid-cols-2">
+        {data.meters.map((m: any) => (
+          <Section key={m.code} title={`${m.label}: ${m.total.toLocaleString()} ${m.unit}`}>
+            {!m.tenants.length ? <Nothing title="No use this month" /> : (
+              <table className="fin-table">
+                <thead><tr><th>Organisation</th><th className="num">{m.unit}</th><th className="num">Share</th></tr></thead>
+                <tbody>{m.tenants.map((t: any) => (
+                  <tr key={t.tenant_id}><td>{t.name}</td><td className="num">{t.quantity.toLocaleString()}</td><td className="num">{m.total ? `${((t.quantity / m.total) * 100).toFixed(1)}%` : '—'}</td></tr>
+                ))}</tbody>
+              </table>
+            )}
+          </Section>
+        ))}
+      </div>
+    </>
+  );
+}
+
 /** One organisation's effective access, its add-ons and capability overrides, from the same answer the gate uses. */
 export function TenantEntitlements({ id }: { id: string }) {
   const { data, error } = useData<any>(`entitlements-${id}`, `/tenants/${id}/entitlements`);

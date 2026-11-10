@@ -10,6 +10,7 @@ import { parse } from '../../http.js';
 import { audit, canAccessEntity, controlAccount, loadEntity } from '../../ledger/entities.js';
 import { isoDate, JournalBody, type JournalHooks, JournalsService } from '../../ledger/journals.service.js';
 import { assertWithinLimit } from '../platform/billing-rules.js';
+import { recordUsage } from '../platform/metering.js';
 import { type AutoMapResult, autoMap } from './automap.js';
 import { lineKey, readAmount, readPeriodEnd, readSheets } from './spreadsheet.js';
 import { syncWorkbookSubledgers } from './subledger-sync.js';
@@ -155,6 +156,7 @@ export class StatementsService implements JournalHooks {
         [id, actor.tenantId, input.entityId, input.title, input.frequencyCode, input.expensesNegative, retained, actor.id, timestamp(), timestamp()],
       );
       await audit(tx, actor, 'statements.upload_created', 'statement_import', id, { title: input.title });
+      await recordUsage(tx, actor.tenantId, 'STATEMENT_IMPORTS', 1, { userId: actor.id, subjectType: 'statement_import', subjectId: id });
     });
     return { id };
   }

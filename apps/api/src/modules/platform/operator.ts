@@ -14,6 +14,7 @@ import { parse, patchOf } from '../../http.js';
 import { audit } from '../../ledger/entities.js';
 import { amount, isoDate } from '../../ledger/journals.service.js';
 import { BillingService, publicGateway } from './billing.js';
+import { lockSubscription, recordSubscriptionChange } from './subscription-events.js';
 import {
   addDays, addPeriod, lifecycle, limitKinds, operatorAudit, PLAN_LIMITS, RESOURCES, subscription, tenantLifecycle, today, usageCounts,
 } from './billing-rules.js';
@@ -265,12 +266,14 @@ export class OperatorService {
     await this.tenantOr404(id);
     const [plan] = await this.db.query('SELECT code FROM plans WHERE code = ?', [input.planCode]);
     if (!plan) throw new UnprocessableEntityException('Unknown plan.');
-    const sub = await subscription(this.db, id);
     await this.db.tx(async (tx) => {
+      const sub = await lockSubscription(tx, id);
+      if (!sub) throw new NotFoundException('Subscription not found.');
       await tx.run(
         'UPDATE tenant_subscriptions SET plan_code = ?, status = ?, trial_ends_on = ?, renews_on = ?, grace_ends_on = IF(? = status, grace_ends_on, NULL), updated_at = ? WHERE tenant_id = ?',
         [plan.code, input.status ?? sub.status, input.trialEndsOn === undefined ? sub.trial_ends_on : input.trialEndsOn, input.renewsOn === undefined ? sub.renews_on : input.renewsOn, input.status ?? sub.status, timestamp(), id],
       );
+      await recordSubscriptionChange(tx, id, sub, 'ASSIGNED_BY_OPERATOR', 'OPERATOR', `Platform operator ${operator.name}`);
       await operatorAudit(tx, operator, 'tenant.plan_assigned', 'tenant', id, input);
     });
     return { ok: true };
@@ -517,7 +520,7 @@ export class OperatorService {
       const id = await this.billing.recordPayment(tx, {
         tenantId: invoice.tenant_id, invoiceId, method: 'MANUAL', amount: invoice.amount, currency: invoice.currency, status: 'SUCCEEDED', reference, recordedBy: operator.id,
       });
-      await this.billing.extend(tx, invoice.tenant_id, invoice.plan_code, null, {});
+      await this.billing.extend(tx, invoice.tenant_id, invoice.plan_code, null, {}, operator.name);
       await operatorAudit(tx, operator, 'payment.recorded_manually', 'invoice', invoiceId, { reference, amount: invoice.amount, currency: invoice.currency });
       await audit(tx, { id: operator.id, tenantId: invoice.tenant_id, name: `Platform operator ${operator.name}` }, 'billing.payment_recorded_manually', 'invoice', invoiceId, { reference });
       return { id };
@@ -538,7 +541,11 @@ export class OperatorService {
         `UPDATE plan_change_requests SET status = ?, decided_by = ?, decided_at = ?, decision_note = ? WHERE id = ? AND status = 'PENDING'`,
         [input.approve ? 'APPROVED' : 'REJECTED', operator.id, timestamp(), input.note ?? null, id],
       );
-      if (input.approve) await tx.run('UPDATE tenant_subscriptions SET plan_code = ?, updated_at = ? WHERE tenant_id = ?', [request.to_plan, timestamp(), request.tenant_id]);
+      if (input.approve) {
+        const before = await lockSubscription(tx, request.tenant_id);
+        await tx.run('UPDATE tenant_subscriptions SET plan_code = ?, updated_at = ? WHERE tenant_id = ?', [request.to_plan, timestamp(), request.tenant_id]);
+        await recordSubscriptionChange(tx, request.tenant_id, before, 'PLAN_CHANGED', 'OPERATOR', `Platform operator ${operator.name}`, { request_id: id });
+      }
       await operatorAudit(tx, operator, input.approve ? 'plan_change.approved' : 'plan_change.rejected', 'plan_change_request', id, { tenantId: request.tenant_id, to: request.to_plan });
     });
     return { ok: true };

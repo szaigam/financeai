@@ -9,6 +9,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Fragment, Suspense, useMemo, useState } from 'react';
 import { Panel } from '@/components/finance';
+import { type SubscriptionEvent, SubscriptionTimeline } from '@/components/subscription-history';
 import { Card, ErrorState, FormError, PageHeader, Skeleton } from '@/components/ui';
 import { api, formatDate, formatMoney } from '@/lib/api';
 import { useWorkspace } from '@/lib/context';
@@ -97,6 +98,42 @@ function SubscriptionIncludes() {
           </ul>
         </div>
       </div>
+    </Panel>
+  );
+}
+
+/** Metered use by month, from the platform's usage counters. Counts only; nothing here reads the records themselves. */
+function UsageHistory() {
+  const { user } = useWorkspace();
+  const q = useQuery<any>({ queryKey: ['org-usage'], queryFn: () => api('/org/usage?months=6') });
+  if (q.error) return <Card className="mb-4"><ErrorState error={q.error} onRetry={() => q.refetch()} /></Card>;
+  if (!q.data) return null;
+  const label = (m: string) => new Intl.DateTimeFormat(user.locale, { month: 'short', year: '2-digit', timeZone: 'UTC' }).format(new Date(`${m}-01T00:00:00Z`));
+  return (
+    <Panel title="Usage history" icon={Gauge} info="Counted by the platform as things happen: API requests, AI tokens, report exports, model calculations and statement uploads.">
+      <div className="overflow-x-auto">
+        <table className="fin-table">
+          <thead><tr><th>Meter</th>{q.data.months.map((m: string) => <th key={m} className="num">{label(m)}</th>)}</tr></thead>
+          <tbody>{q.data.meters.map((m: any) => (
+            <tr key={m.code} title={m.description}>
+              <td>{m.label}<span className="block text-[11px] text-ink-2">{m.unit}</span></td>
+              {m.by_month.map((n: number, i: number) => <td key={i} className="num">{n ? n.toLocaleString(user.locale) : '—'}</td>)}
+            </tr>
+          ))}</tbody>
+        </table>
+      </div>
+    </Panel>
+  );
+}
+
+function SubscriptionHistory() {
+  const { user } = useWorkspace();
+  const q = useQuery<SubscriptionEvent[]>({ queryKey: ['org-subscription-history'], queryFn: () => api('/org/billing/history') });
+  if (q.error) return <Card className="mb-4"><ErrorState error={q.error} onRetry={() => q.refetch()} /></Card>;
+  if (!q.data) return null;
+  return (
+    <Panel title="Subscription history" icon={CalendarDays} info="Every change to this subscription, who made it and from where. The history cannot be edited.">
+      <SubscriptionTimeline events={q.data} locale={user.locale} />
     </Panel>
   );
 }
@@ -232,6 +269,9 @@ function Billing() {
           </Panel>
 
           <SubscriptionIncludes />
+
+          <UsageHistory />
+          <SubscriptionHistory />
 
           <section id="plans" className="scroll-mt-4 rounded-[14px] border border-line bg-surface p-4">
             <h2 className="flex items-center gap-2 text-[17px] font-semibold"><Layers size={18} className="text-ink-2" aria-hidden />Choose the right plan for your team</h2>

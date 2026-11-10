@@ -8,7 +8,9 @@ import { parse } from '../../http.js';
 import { audit, loadEntity } from '../../ledger/entities.js';
 import { isoDate } from '../../ledger/journals.service.js';
 import { ReportsService } from '../../reports/reports.js';
+import { assertWithinLimit } from './billing-rules.js';
 import { type Sheet, toCsv, toXlsx } from './files.js';
+import { recordUsage } from './metering.js';
 
 const DefinitionBody = z.object({
   name: z.string().min(1).max(120), sourceCode: z.string().min(1), columns: z.array(z.string().min(1)).min(1).max(30),
@@ -129,8 +131,10 @@ export class ReportBuilderService {
   }
 
   async export(actor: Actor, id: string, q: z.infer<typeof ExportQuery>, res: any) {
+    await assertWithinLimit(this.db, actor.tenantId, 'exports');
     const report = await this.run(actor, id, q);
     await audit(this.db, actor, 'report.exported', 'report_definition', id, { format: q.format });
+    await recordUsage(this.db, actor.tenantId, 'REPORT_EXPORTS', 1, { userId: actor.id, subjectType: 'report_definition', subjectId: id });
     this.send(res, report.name, [{ name: report.name, rows: this.asTable(report.columns, report.rows) }], q.format);
   }
 
@@ -213,8 +217,10 @@ export class ReportBuilderService {
   }
 
   async exportPack(actor: Actor, id: string, format: 'csv' | 'xlsx', res: any) {
+    await assertWithinLimit(this.db, actor.tenantId, 'exports');
     const pack = await this.pack(actor, id);
     await audit(this.db, actor, 'report_pack.exported', 'report_pack', id, { format });
+    await recordUsage(this.db, actor.tenantId, 'REPORT_EXPORTS', 1, { userId: actor.id, subjectType: 'report_pack', subjectId: id });
     this.send(res, pack.title, pack.sections.map((s: any) => ({
       name: s.label,
       rows: [...(s.commentary ? [[s.commentary], []] : []), ...this.asTable(s.columns, s.rows)],

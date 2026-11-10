@@ -1,6 +1,7 @@
 import {
   Body, ConflictException, Controller, ForbiddenException, Get, HttpException, Inject, Injectable, NotFoundException, Param, Post, ServiceUnavailableException, UnprocessableEntityException,
 } from '@nestjs/common';
+import { recordUsage } from '../platform/metering.js';
 import { z } from 'zod';
 import { type Actor, CurrentActor, RequirePermission } from '../../auth/auth.js';
 import { DB, type Db, getSetting, timestamp } from '../../db/db.js';
@@ -239,6 +240,7 @@ export class CopilotService {
       }
       await tx.run('UPDATE ai_conversations SET updated_at = ? WHERE id = ?', [timestamp(), conversationId]);
       await audit(tx, actor, 'copilot.answered', 'ai_conversation', conversationId, { tools: calls.map((c) => c.tool), provider: provider.code });
+      await recordUsage(tx, actor.tenantId, 'AI_TOKENS', Number(usage.input ?? 0) + Number(usage.output ?? 0), { userId: actor.id, subjectType: 'ai_message', subjectId: messageId });
     });
     return { conversation_id: conversationId, answer, label: 'AI commentary', sources, unmatched_figures: unmatched, cards: extractedCards, provider: provider.label, model: provider.model };
   }

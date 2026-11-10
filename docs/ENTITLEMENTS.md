@@ -102,9 +102,43 @@ Every operator change is written to `platform_audit_log`.
 - dependency closure, with circular dependencies refused;
 - the operator views.
 
+## Usage metering (migration 063)
+
+`recordUsage()` in `platform/metering.ts` adds to a per-day counter (`usage_daily`) and, for meters with `keeps_events`, writes one row per use to `usage_events`. Meters are rows in `usage_meters`:
+
+| Meter | Recorded where |
+|---|---|
+| API_REQUESTS | the platform gate, when each tenant API response finishes |
+| AI_TOKENS | Copilot, in the same transaction as the token usage log |
+| REPORT_EXPORTS | report and report-pack exports |
+| MODEL_CALCULATIONS | each corporate-finance model run |
+| STATEMENT_IMPORTS | each statement upload |
+
+Report exports are also a plan limit (`plans.max_monthly_exports`, NULL = unlimited, raised by add-ons like any other limit). People with `billing.manage` get a BILLING notification when a limit reaches `plan_warn_percent` or is used up.
+
+- `GET /api/org/usage?months=6`: each meter by month, and every limit with its plan amount, add-on amount, effective amount, use and state.
+- `GET /api/platform/usage`: this month's use per meter across organisations, counts only.
+- `GET /api/platform/tenants/:id/usage`: one organisation, as the organisation sees it.
+
+Tests: `apps/api/test/modules/usage.test.ts`.
+
+## Subscription history (migration 064)
+
+The stored subscription status (TRIAL, ACTIVE, PAST_DUE, CANCELLED) may only change along a row of `subscription_transitions`, and only by a source that row names (OPERATOR, GATEWAY, CUSTOMER, SYSTEM). Finer states (grace period, expired, cancellation scheduled) are still derived by `lifecycle()`.
+
+Every write to `tenant_subscriptions` locks the row first, makes its change, then calls `recordSubscriptionChange()` (`platform/subscription-events.ts`) in the same transaction. That checks the transition and adds a row to `subscription_events` with the status, plan and date changes, the source and who acted. A refused transition rolls the whole change back. The write sites are: sign-up, scheduling and withdrawing a cancellation, payment (gateway or manual), a failed charge, a gateway cancellation, an approved plan change, a prorated plan change, and an operator assignment.
+
+`subscription_events` cannot be updated or deleted (triggers). Event wording is `subscription_event_types`. Existing subscriptions got one HISTORY_STARTED event when the migration ran; nothing earlier is reconstructed.
+
+- `GET /api/org/billing/history` (`billing.manage`), shown on Subscription & Billing.
+- `GET /api/platform/tenants/:id/subscription-history`, shown on the operator's organisation page.
+- `GET /api/platform/subscription-transitions`.
+
+Tests: `apps/api/test/modules/subscription-events.test.ts`.
+
 ## Not yet built
 
-- Usage events, monthly aggregation and overage charges.
+- Overage charges for use beyond a limit (limits refuse; nothing is billed for excess).
 - Self-service purchase of add-ons (needs the payment gateway, which has no sandbox keys).
 - Capabilities that cannot be told apart by API path, such as model kinds sent in a request body.
 - A per-company (rather than per-organisation) module switch.

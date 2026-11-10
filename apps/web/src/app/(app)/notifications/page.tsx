@@ -1,7 +1,7 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, CheckSquare, Cog, LifeBuoy, Plug, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, CheckSquare, Cog, Gauge, LifeBuoy, Plug, ShieldCheck } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
 import { Card, EmptyState, ErrorState, PageHeader, Skeleton } from '@/components/ui';
@@ -14,6 +14,7 @@ const CATEGORIES = [
   { id: 'TASK', label: 'Tasks', icon: CheckSquare },
   { id: 'INTEGRATION', label: 'Integrations', icon: Plug },
   { id: 'AUTOMATION', label: 'Automation', icon: Cog },
+  { id: 'BILLING', label: 'Usage and billing', icon: Gauge },
   { id: 'SYSTEM', label: 'Support and system', icon: LifeBuoy },
 ];
 

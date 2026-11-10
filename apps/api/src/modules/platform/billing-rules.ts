@@ -1,5 +1,6 @@
 import { ForbiddenException } from '@nestjs/common';
 import { getSetting, type Queryable, timestamp } from '../../db/db.js';
+import { lockSubscription, recordSubscriptionChange } from './subscription-events.js';
 
 /**
  * Every plan limit: the plans column holding it (NULL = unlimited), the API input naming it, the create routes it
@@ -23,6 +24,9 @@ export const PLAN_LIMITS = {
   ai_tokens: { column: 'max_monthly_ai_tokens', input: 'maxMonthlyAiTokens', paths: ['/api/copilot/ask'],
     count: ((t, m) => [`SELECT COALESCE(SUM(m.input_tokens + m.output_tokens), 0) AS n FROM ai_messages m
       JOIN ai_conversations c ON c.id = m.conversation_id WHERE c.tenant_id = ? AND m.created_at >= ?`, [t, m]]) as Count },
+  // Exports are GET requests, so the export service checks this itself before writing the file.
+  exports: { column: 'max_monthly_exports', input: 'maxMonthlyExports', paths: [],
+    count: ((t, m) => [`SELECT COALESCE(SUM(quantity), 0) AS n FROM usage_daily WHERE tenant_id = ? AND meter_code = 'REPORT_EXPORTS' AND usage_day >= ?`, [t, m.slice(0, 10)]]) as Count },
 };
 
 export type Resource = keyof typeof PLAN_LIMITS;
@@ -326,10 +330,11 @@ export async function startSubscription(db: Queryable, tenantId: string) {
   const [plan] = await db.query('SELECT code, trial_days FROM plans WHERE is_default = 1 AND is_active = 1 ORDER BY sort_order LIMIT 1');
   if (!plan) throw new Error('No default plan is set.');
   const start = today();
-  await db.run(
+  const inserted = await db.run(
     `INSERT IGNORE INTO tenant_subscriptions (tenant_id, plan_code, status, trial_ends_on, updated_at) VALUES (?, ?, ?, ?, ?)`,
     [tenantId, plan.code, plan.trial_days > 0 ? 'TRIAL' : 'ACTIVE', plan.trial_days > 0 ? addDays(start, plan.trial_days) : null, timestamp()],
   );
+  if (inserted) await recordSubscriptionChange(db, tenantId, null, 'STARTED', 'SYSTEM', 'Sign-up', { plan: plan.code, trial_days: plan.trial_days });
 }
 
 export async function operatorAudit(db: Queryable, operator: { id: string | null; name: string }, action: string, subjectType: string, subjectId: string, detail?: unknown) {

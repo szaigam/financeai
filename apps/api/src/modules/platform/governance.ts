@@ -9,9 +9,8 @@ import { config } from '../../config.js';
 import { DB, type Db, getSetting, timestamp } from '../../db/db.js';
 import { parse, patchOf } from '../../http.js';
 import { audit } from '../../ledger/entities.js';
-import { operatorAudit, subscription, today } from './billing-rules.js';
+import { operatorAudit } from './billing-rules.js';
 import { seal, sha256, unseal } from './crypto.js';
-import { lockSubscription, recordSubscriptionChange } from './subscription-events.js';
 import { type Operator, OperatorArea, OperatorGuard } from './operator.js';
 
 const ImpersonationRequestBody = z.object({
@@ -45,11 +44,6 @@ const SendTestEmailBody = z.object({
   recipientEmail: z.string().email(),
   templateCode: z.string().min(1).max(64).default('INVITATION'),
   providerCode: z.string().min(1).max(32).default('default-email-service'),
-});
-
-const ProrationPreviewBody = z.object({
-  tenantId: z.string().uuid(),
-  targetPlanCode: z.string().min(1).max(32),
 });
 
 const CreateDeletionRequestBody = z.object({
@@ -325,110 +319,6 @@ export class PlatformGovernanceService {
   // ==========================================
   // 3. SUBSCRIPTION PRORATION ENGINE
   // ==========================================
-
-  async prorationPreview(input: z.infer<typeof ProrationPreviewBody>) {
-    const [tenant] = await this.db.query('SELECT id, name FROM tenants WHERE id = ?', [input.tenantId]);
-    if (!tenant) throw new NotFoundException('Tenant not found.');
-
-    const sub = await subscription(this.db, input.tenantId);
-    const currentPlanCode = sub?.plan_code ?? 'TRIAL';
-    const [currentPlan] = (await this.db.query('SELECT * FROM plans WHERE code = ?', [currentPlanCode])) || [];
-    const [targetPlan] = await this.db.query('SELECT * FROM plans WHERE code = ?', [input.targetPlanCode]);
-    if (!targetPlan) throw new NotFoundException(`Target plan '${input.targetPlanCode}' not found.`);
-
-    const now = new Date();
-    const renewsOn = sub?.renews_on ? new Date(sub.renews_on) : new Date(now.getTime() + 30 * 86_400_000);
-    const msRemaining = Math.max(0, renewsOn.getTime() - now.getTime());
-    const daysRemaining = Math.max(0, Math.ceil(msRemaining / 86_400_000));
-
-    const totalCycleDays = (currentPlan?.billing_period ?? 'MONTHLY') === 'ANNUAL' ? 365 : 30;
-    const cycleDaysNormalized = Math.max(daysRemaining, totalCycleDays);
-    const ratioRemaining = Math.min(1.0, daysRemaining / cycleDaysNormalized);
-
-    const currentPrice = Number(currentPlan?.price ?? 0);
-    const targetPrice = Number(targetPlan.price);
-
-    const currentDailyRate = currentPrice / cycleDaysNormalized;
-    const targetDailyRate = targetPrice / cycleDaysNormalized;
-
-    const unusedCurrentCredit = Math.round(currentDailyRate * daysRemaining * 100) / 100;
-    const newPlanProratedCost = Math.round(targetDailyRate * daysRemaining * 100) / 100;
-
-    const netDifference = Math.round((newPlanProratedCost - unusedCurrentCredit) * 100) / 100;
-    const netPayable = Math.max(0, netDifference);
-    const creditNoteAmount = Math.max(0, -netDifference);
-
-    return {
-      tenant_id: input.tenantId,
-      tenant_name: tenant.name,
-      current_plan: {
-        code: currentPlan?.code ?? sub?.plan_code ?? 'TRIAL',
-        name: currentPlan?.name ?? sub?.plan_name ?? 'Free Trial',
-        price: currentPrice,
-        currency: currentPlan?.currency ?? 'USD',
-        billing_period: currentPlan?.billing_period ?? 'MONTHLY',
-      },
-      target_plan: {
-        code: targetPlan.code,
-        name: targetPlan.name,
-        price: targetPrice,
-        currency: targetPlan.currency,
-        billing_period: targetPlan.billing_period,
-      },
-      calculation: {
-        total_cycle_days: cycleDaysNormalized,
-        days_remaining: daysRemaining,
-        period_renews_on: sub?.renews_on ?? null,
-        unused_current_credit: unusedCurrentCredit,
-        new_plan_prorated_cost: newPlanProratedCost,
-        net_payable: netPayable,
-        credit_note_amount: creditNoteAmount,
-        currency: targetPlan.currency,
-      }
-    };
-  }
-
-  async applyProration(operator: Operator, input: z.infer<typeof ProrationPreviewBody>) {
-    const preview = await this.prorationPreview(input);
-    const nowStr = timestamp();
-    const invoiceId = randomUUID();
-
-    await this.db.tx(async (tx) => {
-      // 1. Update subscription plan
-      const before = await lockSubscription(tx, input.tenantId);
-      if (!before) throw new NotFoundException('Subscription not found.');
-      await tx.run(
-        'UPDATE tenant_subscriptions SET plan_code = ?, updated_at = ? WHERE tenant_id = ?',
-        [input.targetPlanCode, nowStr, input.tenantId]
-      );
-      await recordSubscriptionChange(tx, input.tenantId, before, 'PLAN_CHANGED', 'OPERATOR', `Platform operator ${operator.name}`, { prorated: true, net_payable: preview.calculation.net_payable });
-
-      // 2. If net payable > 0, issue prorated invoice
-      if (preview.calculation.net_payable > 0) {
-        const [seqRow] = await tx.query(`SELECT COUNT(*) AS n FROM subscription_invoices WHERE tenant_id = ?`, [input.tenantId]);
-        const invoiceNum = `INV-PRORATED-${new Date().getFullYear()}-${String(Number(seqRow[0]?.n ?? 0) + 1).padStart(4, '0')}`;
-        await tx.run(
-          `INSERT INTO subscription_invoices (id, number, tenant_id, plan_code, period_start, period_end, subtotal, tax_label, tax_amount, amount, currency, status, issued_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 'NONE', 0.00, ?, ?, 'ISSUED', ?)`,
-          [
-            invoiceId, invoiceNum, input.tenantId, input.targetPlanCode, today(),
-            preview.calculation.period_renews_on ?? today(), preview.calculation.net_payable,
-            preview.calculation.net_payable, preview.target_plan.currency, nowStr
-          ]
-        );
-      }
-
-      await operatorAudit(tx, operator, 'billing.proration_applied', 'tenant_subscription', input.tenantId, {
-        fromPlan: preview.current_plan.code,
-        toPlan: preview.target_plan.code,
-        netPayable: preview.calculation.net_payable,
-        creditNoteAmount: preview.calculation.credit_note_amount,
-        daysRemaining: preview.calculation.days_remaining
-      });
-    });
-
-    return { ok: true, target_plan: input.targetPlanCode, net_payable: preview.calculation.net_payable };
-  }
 
   // ==========================================
   // 4. ENTERPRISE OBSERVABILITY & HEALTH
@@ -725,10 +615,6 @@ export class PlatformGovernanceController {
   @OperatorArea('configuration') @Post('email/send-test') @HttpCode(200) sendTestEmail(@Req() r: any, @Body() b: unknown) { return this.gov.sendTestEmail(r.operator, parse(SendTestEmailBody, b)); }
   @OperatorArea('configuration') @Get('email/logs') emailLogs() { return this.gov.emailDeliveryLogs(); }
   @OperatorArea('configuration') @Get('email/invitations') invitations() { return this.gov.invitations(); }
-
-  // Proration & Billing (Protected by OperatorArea: 'billing')
-  @OperatorArea('billing') @Post('billing/proration/preview') @HttpCode(200) prorationPreview(@Body() b: unknown) { return this.gov.prorationPreview(parse(ProrationPreviewBody, b)); }
-  @OperatorArea('billing') @Post('billing/proration/apply') @HttpCode(200) applyProration(@Req() r: any, @Body() b: unknown) { return this.gov.applyProration(r.operator, parse(ProrationPreviewBody, b)); }
 
   // Deep Monitoring (Protected by OperatorArea: 'overview')
   @OperatorArea('overview') @Get('monitoring/health') deepHealth() { return this.gov.deepHealth(); }

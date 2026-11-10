@@ -8,14 +8,21 @@ import {
 import { api, formatDate, humanize } from '@/lib/api';
 import { useWorkspace } from '@/lib/context';
 
-type Tab = 'returns' | 'codes' | 'packs' | 'registrations';
-const TABS: [Tab, string][] = [['returns', 'Returns'], ['codes', 'Tax codes'], ['packs', 'Country packs'], ['registrations', 'Registrations']];
+type Tab = 'returns' | 'forms' | 'codes' | 'packs' | 'registrations';
+const TABS: [Tab, string][] = [['returns', 'Returns'], ['forms', 'Statutory forms'], ['codes', 'Tax codes'], ['packs', 'Country packs'], ['registrations', 'Registrations']];
 const percent = (value: string) => `${Number(value)}%`;
 
 function Returns() {
   const { entity, period, taxTypes, user, can } = useWorkspace();
   const client = useQueryClient();
-  const [form, setForm] = useState({ taxType: taxTypes[0]?.code ?? '', periodFrom: period?.start_date ?? '', periodTo: period?.end_date ?? '', reference: '' });
+  const [form, setForm] = useState({ taxType: taxTypes[0]?.code ?? '', periodFrom: period?.start_date ?? '', periodTo: period?.end_date ?? '', reference: '', formCode: '' });
+  const statutory = useQuery<any>({ queryKey: ['tax-forms', entity.id, form.periodTo], queryFn: () => api(`/tax/forms?entityId=${entity.id}&on=${form.periodTo}`), enabled: Boolean(form.periodTo) });
+  const formsForTax = (statutory.data?.forms ?? []).filter((f: any) => f.tax_type === form.taxType);
+  const filled = useQuery<any>({
+    queryKey: ['tax-form-preview', entity.id, form.formCode, form.periodTo],
+    queryFn: () => api(`/tax/forms/${form.formCode}/preview?entityId=${entity.id}&to=${form.periodTo}`),
+    enabled: Boolean(form.formCode && form.periodTo) && can('reports.read'),
+  });
   const [confirm, setConfirm] = useState(false);
   const preview = useQuery<any>({
     queryKey: ['tax-preview', entity.id, form.taxType, form.periodTo],
@@ -29,7 +36,7 @@ function Returns() {
     queryFn: () => api(`/tax/reconciliation?entityId=${entity.id}&asOf=${form.periodTo}`), enabled: Boolean(form.periodTo) && can('reports.read'),
   });
   const file = useMutation({
-    mutationFn: () => api('/tax/returns', { method: 'POST', body: { ...form, entityId: entity.id, reference: form.reference || null } }),
+    mutationFn: () => api('/tax/returns', { method: 'POST', body: { ...form, entityId: entity.id, reference: form.reference || null, formCode: form.formCode || undefined } }),
     onSuccess: () => {
       client.invalidateQueries();
       setConfirm(false);
@@ -69,6 +76,14 @@ function Returns() {
           </Field>
           <Field label="From"><input type="date" className="field" value={form.periodFrom} onChange={(e) => setForm({ ...form, periodFrom: e.target.value })} /></Field>
           <Field label="To"><input type="date" className="field" value={form.periodTo} onChange={(e) => setForm({ ...form, periodTo: e.target.value })} /></Field>
+          {formsForTax.length > 0 && (
+            <Field label="Statutory form">
+              <select className="field" value={form.formCode} onChange={(e) => setForm({ ...form, formCode: e.target.value })}>
+                <option value="">None</option>
+                {formsForTax.map((f: any) => <option key={f.code} value={f.code}>{f.name} (version {f.version})</option>)}
+              </select>
+            </Field>
+          )}
           <Field label="Authority reference"><input className="field" value={form.reference} onChange={(e) => setForm({ ...form, reference: e.target.value })} /></Field>
           {check.data && <CheckBadge ok={reconciled} good="Agrees to the tax accounts" bad="Differs from the tax accounts" />}
         </div>
@@ -93,6 +108,19 @@ function Returns() {
                 </tbody>
               </table>
             </div>
+            {form.formCode && filled.error && <ErrorState error={filled.error} />}
+            {form.formCode && filled.data && (
+              <div className="overflow-auto border-t border-line">
+                {filled.data.unmapped_tax_codes.length > 0 && (
+                  <p className="p-3 text-[13px] text-negative">Map these tax codes to a box under Statutory forms before filing: {filled.data.unmapped_tax_codes.join(', ')}.</p>
+                )}
+                <table className="fin-table">
+                  <thead><tr><th>Box</th><th>{filled.data.form.name}, version {filled.data.form.version}</th><th className="num">Value</th></tr></thead>
+                  <tbody>{filled.data.boxes.map((b: any) => <tr key={b.box_code}><td className="tabular">{b.box_code}</td><td>{b.label}</td><td className="num"><Money value={b.value} /></td></tr>)}</tbody>
+                </table>
+                <p className="px-3 pb-3 text-[11px] text-ink-2">Layout source: {filled.data.form.source_note}</p>
+              </div>
+            )}
             {can('tax.manage') && <div className="p-4"><button className="btn btn-primary" onClick={() => { file.reset(); setConfirm(true); }}>Submit return for approval</button></div>}
           </>
         )}
@@ -124,6 +152,80 @@ function Returns() {
           This sends a journal for approval. Once posted the return is filed and cannot be changed; corrections go in the next return. This does not submit anything to the tax authority.
         </ConfirmDialog>
       )}
+    </div>
+  );
+}
+
+/** Each statutory form in force for this company, and which of the organisation's tax codes go into each box. */
+function StatutoryForms() {
+  const { entity, can } = useWorkspace();
+  const client = useQueryClient();
+  const q = useQuery<any>({ queryKey: ['tax-forms', entity.id, 'today'], queryFn: () => api(`/tax/forms?entityId=${entity.id}`) });
+  const [editing, setEditing] = useState<Record<string, Record<string, string[]>>>({});
+  const save = useMutation({
+    mutationFn: (code: string) => api(`/tax/forms/${code}/mapping`, {
+      method: 'PUT', body: { boxes: Object.entries(editing[code] ?? {}).map(([boxCode, taxCodeIds]) => ({ boxCode, taxCodeIds })) },
+    }),
+    onSuccess: (_d, code) => {
+      setEditing((e) => Object.fromEntries(Object.entries(e).filter(([k]) => k !== code)));
+      client.invalidateQueries({ queryKey: ['tax-forms'] });
+    },
+  });
+  if (q.error) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
+  if (!q.data) return <Skeleton rows={3} />;
+  if (!q.data.forms.length) {
+    return <EmptyState title="No statutory form for this company">A form appears here when the platform has published one for this company's jurisdiction and a tax it is registered for.</EmptyState>;
+  }
+  return (
+    <div className="space-y-4">
+      {q.data.forms.map((f: any) => {
+        const saved = Object.fromEntries(f.boxes.filter((b: any) => b.kind === 'SUM')
+          .map((b: any) => [b.box_code, f.mapping.filter((m: any) => m.box_code === b.box_code).map((m: any) => m.tax_code_id)]));
+        const current: Record<string, string[]> = editing[f.code] ?? saved;
+        const codes = q.data.tax_codes.filter((c: any) => c.tax_type === f.tax_type);
+        return (
+          <Card key={f.id} title={`${f.name}, version ${f.version}`}>
+            <p className="border-b border-line px-4 py-2 text-[12px] text-ink-2">
+              {f.authority}. In force from {f.effective_from}{f.effective_to ? ` to ${f.effective_to}` : ''}. Layout source: {f.source_note}
+            </p>
+            <div className="overflow-auto">
+              <table className="fin-table">
+                <thead><tr><th>Box</th><th>Label</th><th>Takes</th></tr></thead>
+                <tbody>
+                  {f.boxes.map((b: any) => (
+                    <tr key={b.box_code}>
+                      <td className="tabular">{b.box_code}</td>
+                      <td>{b.label}</td>
+                      <td>
+                        {b.kind === 'FORMULA' ? (
+                          <span className="text-ink-2">{b.terms.map((t: any) => `${t.sign > 0 ? '+' : '−'} box ${t.box_code}`).join(' ')}</span>
+                        ) : (
+                          <>
+                            <select multiple disabled={!can('tax.manage')} className="field min-w-[12rem]" aria-label={`Tax codes for box ${b.box_code}`}
+                              value={current[b.box_code] ?? []}
+                              onChange={(e) => setEditing({ ...editing, [f.code]: { ...current, [b.box_code]: Array.from(e.target.selectedOptions, (o) => o.value) } })}>
+                              {codes.map((c: any) => <option key={c.id} value={c.id}>{c.code}: {c.name}</option>)}
+                            </select>
+                            <span className="block text-[11px] text-ink-2">
+                              {b.measure === 'TAX' ? 'Tax' : 'Amount before tax'}{b.ledger ? (b.ledger === 'AR' ? ' on sales' : ' on purchases') : ''}
+                            </span>
+                          </>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {can('tax.manage') && editing[f.code] && (
+              <div className="flex items-center gap-2 p-4">
+                <button className="btn btn-primary" disabled={save.isPending} onClick={() => save.mutate(f.code)}>Save mapping</button>
+                <FormError error={save.error} />
+              </div>
+            )}
+          </Card>
+        );
+      })}
     </div>
   );
 }
@@ -362,6 +464,7 @@ export default function TaxPage() {
         ))}
       </div>
       {tab === 'returns' && <Returns />}
+      {tab === 'forms' && <StatutoryForms />}
       {tab === 'codes' && <Codes />}
       {tab === 'packs' && <Packs />}
       {tab === 'registrations' && <Registrations />}

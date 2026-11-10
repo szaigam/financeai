@@ -4,8 +4,11 @@ import { OrganisationController, OrganisationService } from './admin.js';
 import { PlatformAIController, PlatformAIService } from './ai-admin.js';
 import { BillingController, BillingService, WebhookController } from './billing.js';
 import { startSubscription } from './billing-rules.js';
+import { CreditNoteService, OrgCreditNotesController, PlatformCreditNotesController } from './credit-notes.js';
 import { EntitlementsService, OrgEntitlementsController, PlatformEntitlementsController } from './entitlements.js';
 import { PlatformGate } from './gate.js';
+import { ProrationController, ProrationService } from './proration.js';
+import { PlatformTaxFormsController, TaxFormAdminService } from './tax-forms.js';
 import { OrgSubscriptionHistoryController, PlatformSubscriptionHistoryController } from './subscription-history.js';
 import { OrgUsageController, PlatformUsageController, UsageService } from './usage.js';
 import { PlatformGovernanceController, PlatformGovernanceService } from './governance.js';
@@ -22,12 +25,12 @@ const plugin: Plugin = {
     SecurityController, AccountController, OrganisationController, BillingController, WebhookController, ImportsController,
     ReportBuilderController, OperatorAuthController, OperatorController, MastersController, OperatorLinkController, WorkspaceLinkController,
     PlatformAIController, PlatformGovernanceController, OrgEntitlementsController, PlatformEntitlementsController, OrgUsageController, PlatformUsageController,
-    OrgSubscriptionHistoryController, PlatformSubscriptionHistoryController,
+    OrgSubscriptionHistoryController, PlatformSubscriptionHistoryController, OrgCreditNotesController, PlatformCreditNotesController, ProrationController, PlatformTaxFormsController,
   ],
   providers: [
     PlatformGate, SecurityService, OrganisationService, BillingService, ImportsService, ReportBuilderService,
     OperatorService, OperatorGuard, MastersService, OperatorLinkService, WorkspaceLinkService,
-    PlatformAIService, PlatformGovernanceService, EntitlementsService, UsageService,
+    PlatformAIService, PlatformGovernanceService, EntitlementsService, UsageService, CreditNoteService, ProrationService, TaxFormAdminService,
   ],
   async provision(db, tenantId) {
     await startSubscription(db, tenantId);

@@ -22,13 +22,14 @@ import { ReportsController, ReportsService } from './reports/reports.js';
 import { BankingController, BankingService } from './subledger/banking.js';
 import { SubledgerController } from './subledger/subledger.controller.js';
 import { SubledgerService } from './subledger/subledger.service.js';
+import { TaxFormsController, TaxFormsService } from './tax/forms.js';
 import { TaxController, TaxService } from './tax/tax.js';
 
 @Module({
   controllers: [
     HealthController, OpenApiController, AuthController, RolesController, OnboardingController, ContextController, EntitiesController, UsersController, DimensionsController,
     ExchangeRatesController, AccountsController, PeriodsController, JournalsController, LedgerController, AuditController,
-    ReportsController, SubledgerController, BankingController, TaxController, AssetsController, InventoryController, ExpensesController,
+    ReportsController, SubledgerController, BankingController, TaxController, TaxFormsController, AssetsController, InventoryController, ExpensesController,
   ],
   providers: [
     { provide: DB, useFactory: () => openDb() },
@@ -39,7 +40,7 @@ import { TaxController, TaxService } from './tax/tax.js';
     ReportsService,
     SubledgerService,
     BankingService,
-    TaxService,
+    TaxService, TaxFormsService,
     AssetsService,
     InventoryService,
     ExpensesService,

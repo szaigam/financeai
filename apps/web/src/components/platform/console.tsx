@@ -11,6 +11,8 @@ import { SupportImpersonation } from './impersonation';
 import { EmailAndDelivery } from './email-delivery';
 import { EnterpriseObservability } from './observability';
 import { ComplianceGovernance } from './compliance';
+import { TenantCreditNotes } from './credit-notes';
+import { TaxForms } from './tax-forms';
 import { EntitlementRegistry, PlatformUsage, TenantEntitlements } from './entitlements';
 import { Input, op, Problem, Section, useAct, useData } from './shared';
 import { type SubscriptionEvent, SubscriptionTimeline } from '../subscription-history';
@@ -171,6 +173,7 @@ function TenantDetail({ id, plans, onClose }: { id: string; plans: any[]; onClos
       </table>
     </Section>
     <TenantEntitlements id={id} />
+    <TenantCreditNotes id={id} />
     <TenantSubscriptionHistory id={id} />
     <TenantWorkspace id={id} />
     </>
@@ -506,7 +509,7 @@ const NAV: { group: string; items: [string, string][] }[] = [
   { group: 'Subscriptions & Billing', items: [['plans', 'Plans'], ['entitlements', 'Modules & add-ons'], ['usage', 'Usage metering'], ['tokens_billing', 'AI Tokens & Proration'], ['payments', 'Payments & invoices'], ['gateways', 'Payment gateways']] },
   { group: 'AI Infrastructure (PIP)', items: [['ai_pip', 'FinAI-PIP Intelligence']] },
   { group: 'Communications', items: [['email_delivery', 'Email & Invitations']] },
-  { group: 'Global configuration', items: [['masters', 'Masters'], ['roles', 'Roles & permissions'], ['settings', 'Platform settings']] },
+  { group: 'Global configuration', items: [['masters', 'Masters'], ['tax_forms', 'Statutory tax forms'], ['roles', 'Roles & permissions'], ['settings', 'Platform settings']] },
   { group: 'Governance & Compliance', items: [['compliance', 'Compliance & GDPR'], ['security', 'Security & operators'], ['audit', 'Audit log']] },
 ];
 
@@ -515,7 +518,7 @@ const SCREEN_AREA: Record<string, string> = {
   dashboard: 'overview', monitoring: 'overview', observability: 'overview',
   tenants: 'tenants', impersonation: 'support', support: 'support', announcements: 'support',
   plans: 'plans', entitlements: 'plans', usage: 'plans', tokens_billing: 'billing', payments: 'billing', gateways: 'billing',
-  masters: 'configuration', roles: 'configuration', settings: 'configuration', email_delivery: 'configuration',
+  masters: 'configuration', tax_forms: 'configuration', roles: 'configuration', settings: 'configuration', email_delivery: 'configuration',
   ai_pip: 'ai_infrastructure', compliance: 'compliance', security: 'security', audit: 'security',
 };
 
@@ -549,6 +552,7 @@ export function OperatorConsole() {
     payments: <Payments />,
     gateways: <Gateways />,
     masters: <Masters />,
+    tax_forms: <TaxForms />,
     roles: <RoleMatrix />,
     settings: <Settings />,
     ai_pip: <AIInfrastructure />,

@@ -71,13 +71,14 @@ export function TokensAndBilling() {
 
   const applyProration = useAct(async () => {
     if (!prorationTenantId || !prorationTargetPlan) return;
-    await op('/billing/proration/apply', 'POST', {
+    const result: any = await op('/billing/proration/apply', 'POST', {
       tenantId: prorationTenantId,
       targetPlanCode: prorationTargetPlan,
     });
     setPreviewResult(null);
-    alert('Subscription plan successfully changed and prorated invoice generated!');
+    alert(result.issued ? `Plan changed. ${result.issued.kind === 'INVOICE' ? 'Invoice' : 'Credit note'} ${result.issued.number} issued.` : 'Plan changed. Nothing was owed either way.');
   });
+  const money = (value: string) => `${value} ${previewResult?.calculation.currency ?? ''}`.trim();
 
   return (
     <Section title="AI Token Credits, Packages & Subscription Proration Engine">
@@ -284,7 +285,7 @@ export function TokensAndBilling() {
                 >
                   <option value="">Choose Tenant…</option>
                   {tenants.data?.map((t) => (
-                    <option key={t.id} value={t.id}>{t.name} (Current: {t.plan_name || 'Trial'})</option>
+                    <option key={t.id} value={t.id}>{t.name} {t.plan_name ? `(current: ${t.plan_name})` : ''}</option>
                   ))}
                 </select>
               </div>
@@ -297,7 +298,7 @@ export function TokensAndBilling() {
                 >
                   <option value="">Choose Plan…</option>
                   {plans.data?.map((p) => (
-                    <option key={p.code} value={p.code}>{p.name} - ${p.price} / {p.billing_period}</option>
+                    <option key={p.code} value={p.code}>{p.name}: {p.price} {p.currency} / {p.billing_period}</option>
                   ))}
                 </select>
               </div>
@@ -313,37 +314,44 @@ export function TokensAndBilling() {
 
             {previewResult && (
               <div className="rounded-card border border-accent bg-surface p-4 space-y-3">
-                <h3 className="text-sm font-semibold text-ink">Deterministic Proration Statement</h3>
+                <h3 className="text-sm font-semibold text-ink">Proration statement</h3>
+                <p className="text-xs text-ink-2">
+                  Based on paid invoice {previewResult.paid_invoice.number} ({previewResult.paid_invoice.period_start} to {previewResult.paid_invoice.period_end}),
+                  {' '}{money(previewResult.paid_invoice.subtotal)} before tax.
+                </p>
                 <div className="grid grid-cols-2 gap-2 text-xs">
                   <div>
-                    <span className="text-ink-3">Current Plan:</span>
-                    <p className="font-semibold text-ink">{previewResult.current_plan.name} (${previewResult.current_plan.price})</p>
+                    <span className="text-ink-3">Current plan</span>
+                    <p className="font-semibold text-ink">{previewResult.current_plan.name} ({previewResult.current_plan.price} {previewResult.current_plan.currency})</p>
                   </div>
                   <div>
-                    <span className="text-ink-3">Target Plan:</span>
-                    <p className="font-semibold text-accent">{previewResult.target_plan.name} (${previewResult.target_plan.price})</p>
+                    <span className="text-ink-3">Target plan</span>
+                    <p className="font-semibold text-accent">{previewResult.target_plan.name} ({previewResult.target_plan.price} {previewResult.target_plan.currency})</p>
                   </div>
                   <div>
-                    <span className="text-ink-3">Cycle Days Remaining:</span>
-                    <p className="font-semibold text-ink">{previewResult.calculation.days_remaining} of {previewResult.calculation.total_cycle_days} days</p>
+                    <span className="text-ink-3">Days remaining</span>
+                    <p className="font-semibold text-ink">{previewResult.calculation.days_remaining} of {previewResult.calculation.days_in_period}</p>
                   </div>
                   <div>
-                    <span className="text-ink-3">Unused Current Credit:</span>
-                    <p className="font-semibold text-success">${previewResult.calculation.unused_current_credit.toFixed(2)}</p>
+                    <span className="text-ink-3">Unused on the current plan</span>
+                    <p className="font-semibold text-ink tabular">{money(previewResult.calculation.unused_credit)}</p>
                   </div>
                   <div>
-                    <span className="text-ink-3">Prorated Cost (New Plan):</span>
-                    <p className="font-semibold text-ink">${previewResult.calculation.new_plan_prorated_cost.toFixed(2)}</p>
+                    <span className="text-ink-3">Target plan for those days</span>
+                    <p className="font-semibold text-ink tabular">{money(previewResult.calculation.new_plan_cost)}</p>
                   </div>
                   <div>
-                    <span className="text-ink-3">Net Due Now:</span>
-                    <p className="text-base font-bold text-negative tabular">${previewResult.calculation.net_payable.toFixed(2)}</p>
+                    <span className="text-ink-3">{previewResult.document.kind === 'CREDIT_NOTE' ? 'Credit note, with tax' : 'Invoice, with tax'}</span>
+                    <p className="text-base font-bold text-ink tabular">{previewResult.document.kind === 'NONE' ? 'Nothing to issue' : money(previewResult.document.total)}</p>
                   </div>
                 </div>
                 <div className="pt-2 border-t border-line">
                   <button onClick={() => applyProration.mutate(undefined)} className="btn btn-primary btn-sm w-full justify-center">
-                    Confirm & Issue Prorated Invoice (${previewResult.calculation.net_payable.toFixed(2)})
+                    {previewResult.document.kind === 'INVOICE' ? `Change plan and issue invoice for ${money(previewResult.document.total)}`
+                      : previewResult.document.kind === 'CREDIT_NOTE' ? `Change plan and issue credit note for ${money(previewResult.document.total)}`
+                      : 'Change plan'}
                   </button>
+                  <Problem error={applyProration.error} />
                 </div>
               </div>
             )}

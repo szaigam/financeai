@@ -467,7 +467,7 @@ export class OperatorService {
   }
 
   async reference() {
-    const [modules, currencies, jurisdictions, standards, roles, permissions, integrations, kinds] = await Promise.all([
+    const [modules, currencies, jurisdictions, standards, roles, permissions, integrations, kinds, taxTypes] = await Promise.all([
       this.db.query('SELECT code, parent_code, label, route, permission_code, always_included FROM modules ORDER BY sort_order'),
       this.db.query('SELECT code, name, minor_units FROM currencies WHERE is_active = 1 ORDER BY code'),
       this.db.query('SELECT code, name FROM jurisdictions WHERE is_active = 1 ORDER BY name'),
@@ -476,11 +476,12 @@ export class OperatorService {
       this.db.query('SELECT code, description FROM permissions ORDER BY code'),
       this.db.query('SELECT code, label, category, description FROM integration_catalog ORDER BY sort_order'),
       limitKinds(this.db),
+      this.db.query('SELECT code, label FROM tax_types ORDER BY sort_order'),
     ]);
     // Each limit with the plan column holding it and the field that sets it, so forms list every limit without naming any.
     const limits = kinds.map((k) => ({ ...k, ...PLAN_LIMITS[k.code as keyof typeof PLAN_LIMITS] })).filter((k) => k.column)
       .map(({ count: _count, paths: _paths, ...k }) => k);
-    return { modules, currencies, jurisdictions, standards, roles, permissions, integrations, limits };
+    return { modules, currencies, jurisdictions, standards, roles, permissions, integrations, limits, tax_types: taxTypes };
   }
 
   payments() {
@@ -516,12 +517,14 @@ export class OperatorService {
       const [invoice] = await tx.query('SELECT * FROM subscription_invoices WHERE id = ? FOR UPDATE', [invoiceId]);
       if (!invoice) throw new NotFoundException('Invoice not found.');
       if (invoice.status !== 'ISSUED') throw new ConflictException(`An invoice that is ${invoice.status} cannot take a payment.`);
+      // Credit notes reduce what the invoice asks for; the payment is for what is still due.
+      const [{ due }] = await tx.query('SELECT CAST(? AS DECIMAL(19,4)) - COALESCE(SUM(amount), 0) AS due FROM subscription_credit_notes WHERE invoice_id = ?', [invoice.amount, invoiceId]);
       await tx.run(`UPDATE subscription_invoices SET status = 'PAID' WHERE id = ?`, [invoiceId]);
       const id = await this.billing.recordPayment(tx, {
-        tenantId: invoice.tenant_id, invoiceId, method: 'MANUAL', amount: invoice.amount, currency: invoice.currency, status: 'SUCCEEDED', reference, recordedBy: operator.id,
+        tenantId: invoice.tenant_id, invoiceId, method: 'MANUAL', amount: due, currency: invoice.currency, status: 'SUCCEEDED', reference, recordedBy: operator.id,
       });
       await this.billing.extend(tx, invoice.tenant_id, invoice.plan_code, null, {}, operator.name);
-      await operatorAudit(tx, operator, 'payment.recorded_manually', 'invoice', invoiceId, { reference, amount: invoice.amount, currency: invoice.currency });
+      await operatorAudit(tx, operator, 'payment.recorded_manually', 'invoice', invoiceId, { reference, amount: due, currency: invoice.currency });
       await audit(tx, { id: operator.id, tenantId: invoice.tenant_id, name: `Platform operator ${operator.name}` }, 'billing.payment_recorded_manually', 'invoice', invoiceId, { reference });
       return { id };
     });

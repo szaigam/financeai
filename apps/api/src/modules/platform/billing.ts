@@ -59,7 +59,13 @@ export class BillingService {
     return entity?.jurisdiction_code ?? null;
   }
 
-  async quote(db: Queryable, tenantId: string, plan: any): Promise<Quote> {
+  quote(db: Queryable, tenantId: string, plan: any): Promise<Quote> {
+    return this.quoteSubtotal(db, tenantId, String(plan.price), plan.currency);
+  }
+
+  /** Tax and total for a subtotal, by the organisation's invoice tax rule. */
+  async quoteSubtotal(db: Queryable, tenantId: string, subtotal: string, currencyCode: string): Promise<Quote> {
+    const plan = { price: subtotal, currency: currencyCode };
     const country = await this.country(db, tenantId);
     const [rule] = await db.query(
       `SELECT label, rate_percent FROM invoice_tax_rules WHERE is_active = 1 AND (country_code = ? OR country_code IS NULL)

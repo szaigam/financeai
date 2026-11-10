@@ -9,6 +9,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Fragment, Suspense, useMemo, useState } from 'react';
 import { Panel } from '@/components/finance';
+import { CreditNoteTables } from '@/components/platform/credit-notes';
 import { type SubscriptionEvent, SubscriptionTimeline } from '@/components/subscription-history';
 import { Card, ErrorState, FormError, PageHeader, Skeleton } from '@/components/ui';
 import { api, formatDate, formatMoney } from '@/lib/api';
@@ -134,6 +135,17 @@ function SubscriptionHistory() {
   return (
     <Panel title="Subscription history" icon={CalendarDays} info="Every change to this subscription, who made it and from where. The history cannot be edited.">
       <SubscriptionTimeline events={q.data} locale={user.locale} />
+    </Panel>
+  );
+}
+
+function CreditNotes() {
+  const q = useQuery<any>({ queryKey: ['org-credit-notes'], queryFn: () => api('/org/billing/credit-notes') });
+  if (q.error) return <Card className="mb-4"><ErrorState error={q.error} onRetry={() => q.refetch()} /></Card>;
+  if (!q.data || (!q.data.credit_notes.length && !q.data.refunds.length)) return null;
+  return (
+    <Panel title="Credit notes and refunds" icon={Receipt} info="Credit notes reduce what an invoice asks for; refunds return money already paid.">
+      <CreditNoteTables creditNotes={q.data.credit_notes} refunds={q.data.refunds} />
     </Panel>
   );
 }
@@ -271,6 +283,7 @@ function Billing() {
           <SubscriptionIncludes />
 
           <UsageHistory />
+          <CreditNotes />
           <SubscriptionHistory />
 
           <section id="plans" className="scroll-mt-4 rounded-[14px] border border-line bg-surface p-4">

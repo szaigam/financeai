@@ -136,6 +136,26 @@ Every write to `tenant_subscriptions` locks the row first, makes its change, the
 
 Tests: `apps/api/test/modules/subscription-events.test.ts`.
 
+## Credit notes, refunds and proration (migration 067)
+
+**Credit notes** (`subscription_credit_notes`) reduce what a subscription invoice asks for. The operator gives a reason from `credit_note_reasons` and either a subtotal or "everything still open". Tax follows at the invoice's own rate, through the engine's `/v1/platform/invoice-total`, so it rounds as invoices do. The total credited can never exceed the invoice. When nothing is left open the invoice becomes CREDITED. A manual payment on a part-credited invoice records only what is due.
+
+**Refunds** (`subscription_refunds`) record money returned against a successful payment. Every refund must point at a credit note on the invoice that payment paid. It can never exceed what is left of the payment or of the credit note. Refunds are made in the gateway's dashboard or by bank transfer and recorded with their reference; calling a gateway's refund API is not built, because no gateway has sandbox keys. Credit notes and refunds cannot be edited or deleted (triggers); a correction is a further document.
+
+**Proration** (`platform/proration.ts`) replaces the earlier version, which did money arithmetic in floating point and assumed a 30-day cycle and USD when data was missing. It also gave invoices numbers that collide between organisations, charged no tax, and never issued its credit.
+- The period and what was paid for it now come from the paid invoice that covers today. Without one the change is refused.
+- The engine's `/v1/platform/proration` does the day-based arithmetic in Decimal.
+- A positive net is a normally numbered invoice with tax; a negative net is a DOWNGRADE credit note on the paid invoice, which can then be refunded.
+- The plan change and the document are one transaction and appear in the subscription history.
+
+All comparisons of amounts are done in SQL with `CAST(? AS DECIMAL(19,4))`; a bound string compared without the cast is compared as text or as a double.
+
+- `POST /api/platform/invoices/:id/credit-notes`, `POST /api/platform/payments/:id/refunds`, `GET /api/platform/tenants/:id/credit-notes`
+- `POST /api/platform/billing/proration/preview`, `POST /api/platform/billing/proration/apply`
+- `GET /api/org/billing/credit-notes` (`billing.manage`)
+
+Tests: `apps/api/test/modules/billing-documents.test.ts`, `services/calc/tests/test_platform.py`.
+
 ## Not yet built
 
 - Overage charges for use beyond a limit (limits refuse; nothing is billed for excess).

@@ -1016,8 +1016,27 @@ describe('tax and fixed assets', () => {
     assert.equal(preview.input_tax, '10.0000');
     assert.equal(preview.net_payable, '30.0000');
 
-    const filed = await sessions.maker.post('/tax/returns', { entityId, taxType: 'VAT', periodFrom: '2026-11-01', periodTo: '2026-11-30' });
+    // A statutory form for the company's jurisdiction, published as the operator would, and the organisation's mapping.
+    const [{ jurisdiction_code: country }] = await db.query('SELECT jurisdiction_code FROM legal_entities WHERE id = ?', [entityId]);
+    const formId = 'form-e2e-v1';
+    await db.run(`INSERT INTO tax_forms (id, code, version, jurisdiction_code, tax_type, name, authority, source_note, effective_from, status, created_by, created_at)
+      VALUES (?, 'E2E-VAT', 1, ?, 'VAT', 'Test return', 'Test authority', 'Test layout, not a real form', '2026-01-01', 'DRAFT', 'test', NOW(3))`, [formId, country]);
+    for (const [code, kind, measure, ledger, order] of [['1', 'SUM', 'TAX', 'AR', 1], ['2', 'SUM', 'TAX', 'AP', 2], ['3', 'FORMULA', null, null, 3]]) {
+      await db.run('INSERT INTO tax_form_boxes (form_id, box_code, label, kind, measure, ledger, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?)', [formId, code, `Box ${code}`, kind, measure, ledger, order]);
+    }
+    await db.run(`INSERT INTO tax_form_box_terms (form_id, box_code, term_box_code, sign) VALUES (?, '3', '1', 1), (?, '3', '2', -1)`, [formId, formId]);
+    await db.run(`UPDATE tax_forms SET status = 'PUBLISHED' WHERE id = ?`, [formId]);
+    const unmapped = await sessions.maker.post('/tax/returns', { entityId, taxType: 'VAT', periodFrom: '2026-11-01', periodTo: '2026-11-30', formCode: 'E2E-VAT' });
+    assert.equal(unmapped.status, 422, 'a tax code no box takes stops the return');
+    assert.match(unmapped.body.message, /T20/);
+    assert.equal((await sessions.maker.put('/tax/forms/E2E-VAT/mapping', { boxes: [{ boxCode: '3', taxCodeIds: [std] }] })).status, 422, 'formula boxes take no codes');
+    assert.equal((await sessions.maker.put('/tax/forms/E2E-VAT/mapping', { boxes: [{ boxCode: '1', taxCodeIds: [std] }, { boxCode: '2', taxCodeIds: [std] }] })).status, 200);
+    const form = (await sessions.auditor.get(`/tax/forms/E2E-VAT/preview?entityId=${entityId}&to=2026-11-30`)).body;
+    assert.deepEqual(form.boxes.map((b: any) => b.value), [preview.output_tax, preview.input_tax, preview.net_payable]);
+
+    const filed = await sessions.maker.post('/tax/returns', { entityId, taxType: 'VAT', periodFrom: '2026-11-01', periodTo: '2026-11-30', formCode: 'E2E-VAT' });
     assert.equal(filed.status, 201, JSON.stringify(filed.body));
+    assert.deepEqual(filed.body.form.boxes.map((b: any) => b.value), ['40.0000', '10.0000', '30.0000']);
     const again = await sessions.maker.post('/tax/returns', { entityId, taxType: 'VAT', periodFrom: '2026-11-15', periodTo: '2026-12-31' });
     assert.equal(again.status, 409);
     await approveAndPost(filed.body.journal_id);
@@ -1025,6 +1044,7 @@ describe('tax and fixed assets', () => {
     const returns = (await sessions.auditor.get(`/tax/returns?entityId=${entityId}`)).body;
     assert.equal(returns[0].status, 'FILED');
     assert.equal(returns[0].net_payable, '30.0000');
+    assert.deepEqual([returns[0].form.code, returns[0].form.version], ['E2E-VAT', 1]);
     assert.equal(await glNet(acc.output), '0.0000');
     assert.equal(await glNet(acc.input), '0.0000');
     assert.equal(await glNet(acc.payable), '-30.0000');

@@ -9,6 +9,7 @@ import { DB, type Db, getSetting, type Queryable, timestamp } from '../db/db.js'
 import { parse } from '../http.js';
 import { audit, controlAccount, loadEntity } from '../ledger/entities.js';
 import { isoDate, JournalBody, type JournalHooks, JournalsService } from '../ledger/journals.service.js';
+import { fillForm } from './form-engine.js';
 
 const percent = z.string().regex(/^\d{1,3}(\.\d{1,4})?$/, 'Use a percentage with up to 4 decimals');
 const CodeBody = z.object({
@@ -32,6 +33,8 @@ const PreviewQuery = z.object({ entityId: z.string().min(1), taxType: z.string()
 const ReturnBody = z.object({
   entityId: z.string().min(1), taxType: z.string().min(1), periodFrom: isoDate, periodTo: isoDate,
   filingDate: isoDate.optional(), reference: z.string().max(64).optional().nullable(),
+  // The statutory form to fill, when one is published for the entity's jurisdiction and this tax type.
+  formCode: z.string().min(1).max(32).optional(),
 });
 const AsOf = z.object({ entityId: z.string().min(1), asOf: isoDate });
 
@@ -265,7 +268,13 @@ export class TaxService implements JournalHooks {
       args,
     );
     const lines = await this.db.query(`SELECT dl.id ${sql}`, args);
-    return { result: await this.calc.call('/v1/tax/return', { rows }), lineIds: lines.map((l) => l.id as string) };
+    return { result: await this.calc.call('/v1/tax/return', { rows }), lineIds: lines.map((l) => l.id as string), rows };
+  }
+
+  /** The period's tax lines not yet on a return, grouped by tax code and side, for a statutory form. */
+  async formLines(actor: Actor, entityId: string, to: string, taxType: string) {
+    await loadEntity(this.db, actor, entityId);
+    return (await this.computeReturn(entityId, to, taxType)).rows;
   }
 
   async preview(actor: Actor, q: z.infer<typeof PreviewQuery>) {
@@ -300,7 +309,10 @@ export class TaxService implements JournalHooks {
        FROM tax_returns WHERE entity_id = ? ORDER BY period_from DESC`,
       [entityId],
     );
-    return rows.map((r) => ({ ...r, boxes: JSON.parse(r.detail).boxes, detail: undefined }));
+    return rows.map((r) => {
+      const detail = JSON.parse(r.detail);
+      return { ...r, boxes: detail.boxes, form: detail.form ?? null, detail: undefined };
+    });
   }
 
   async fileReturn(actor: Actor, input: z.infer<typeof ReturnBody>) {
@@ -312,8 +324,14 @@ export class TaxService implements JournalHooks {
     );
     if (overlap) throw new ConflictException('A return already covers part of this period.');
 
-    const { result, lineIds } = await this.computeReturn(input.entityId, input.periodTo, input.taxType);
+    const { result, lineIds, rows } = await this.computeReturn(input.entityId, input.periodTo, input.taxType);
     if (!lineIds.length) throw new UnprocessableEntityException('There is nothing to report for this period.');
+    const form = input.formCode
+      ? await fillForm(this.db, this.calc, actor.tenantId, entity, input.formCode, input.taxType, input.periodTo, rows)
+      : null;
+    if (form?.unmapped_tax_codes.length) {
+      throw new UnprocessableEntityException(`Map these tax codes to a box of ${form.form.code} first: ${form.unmapped_tax_codes.join(', ')}.`);
+    }
 
     const accounts: Record<string, string> = {};
     for (const role of ['OUTPUT_TAX', 'INPUT_TAX', 'TAX_PAYABLE']) accounts[role] = await controlAccount(this.db, actor.tenantId, role);
@@ -327,15 +345,16 @@ export class TaxService implements JournalHooks {
     await this.db.tx(async (tx) => {
       await tx.run(
         `INSERT INTO tax_returns (id, tenant_id, entity_id, tax_type, period_from, period_to, reference, output_tax, input_tax, net_payable, detail, status,
-           journal_id, prepared_by, filed_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           journal_id, prepared_by, filed_at, created_at, form_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [id, actor.tenantId, input.entityId, input.taxType, input.periodFrom, input.periodTo, input.reference ?? null, result.output_tax, result.input_tax,
-          result.net_payable, JSON.stringify({ boxes: result.boxes }), journal ? 'SUBMITTED' : 'FILED', journal?.id ?? null, actor.id, journal ? null : timestamp(), timestamp()],
+          result.net_payable, JSON.stringify({ boxes: result.boxes, ...(form ? { form: { code: form.form.code, version: form.form.version, name: form.form.name, boxes: form.boxes } } : {}) }),
+          journal ? 'SUBMITTED' : 'FILED', journal?.id ?? null, actor.id, journal ? null : timestamp(), timestamp(), form?.form.id ?? null],
       );
       for (const lineId of lineIds) await tx.run('INSERT INTO tax_return_lines (document_line_id, return_id) VALUES (?, ?)', [lineId, id]);
       await audit(tx, actor, 'tax.return_prepared', 'tax_return', id, { net: result.net_payable });
     });
     if (journal) await this.journals.submit(actor, journal.id);
-    return { id, journal_id: journal?.id ?? null, ...result };
+    return { id, journal_id: journal?.id ?? null, ...result, form: form ? { code: form.form.code, version: form.form.version, boxes: form.boxes } : null };
   }
 
   async onPosted(tx: Queryable, actor: Actor, journal: any) {

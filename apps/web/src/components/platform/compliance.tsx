@@ -49,13 +49,14 @@ export function ComplianceGovernance() {
     setDelForm({ tenantId: '', reason: '', legalHold: false, retentionNotes: '' });
   });
 
-  const executeDeletion = useAct(async (requestId: string) => {
-    if (!window.confirm('Are you sure you want to execute GDPR deletion for this tenant?')) return;
+  const suspendForErasure = useAct(async (requestId: string) => {
+    if (!window.confirm('Suspend this organisation pending erasure? No data is deleted by this step.')) return;
     try {
-      await op(`/compliance/deletion-requests/${requestId}/execute`, 'POST', {});
-      alert('GDPR deletion executed and tenant marked as permanently suspended.');
+      const r: any = await op(`/compliance/deletion-requests/${requestId}/suspend`, 'POST', {});
+      const h = r.still_held;
+      alert(`Organisation suspended. Nothing was deleted: ${h.companies} companies, ${h.journals} journals and ${h.users} users are still held. Erase each company with company deletion.`);
     } catch (err: any) {
-      alert(`Cannot execute deletion: ${err.message}`);
+      alert(`Cannot suspend: ${err.message}`);
     }
   });
 
@@ -213,7 +214,7 @@ export function ComplianceGovernance() {
                   </td>
                   <td>
                     <span className={`inline-block rounded px-2 py-0.5 text-[11px] font-semibold ${
-                      d.status === 'EXECUTED' ? 'bg-success-soft text-success' :
+                      d.status === 'SUSPENDED' ? 'bg-negative-soft text-negative' :
                       d.status === 'APPROVED' ? 'bg-accent-soft text-accent' : 'bg-warning-soft text-warning'
                     }`}>
                       {d.status}
@@ -221,14 +222,14 @@ export function ComplianceGovernance() {
                   </td>
                   <td className="tabular text-xs text-ink-3">{d.created_at?.slice(0, 19)}</td>
                   <td>
-                    {d.status !== 'EXECUTED' && (
+                    {d.status === 'APPROVED' && (
                       <button
-                        onClick={() => executeDeletion.mutate(d.id)}
+                        onClick={() => suspendForErasure.mutate(d.id)}
                         disabled={Boolean(d.legal_hold)}
                         className={`text-xs ${d.legal_hold ? 'text-ink-3 cursor-not-allowed' : 'text-negative hover:underline'}`}
-                        title={d.legal_hold ? 'Deletion blocked by active Legal Retention Hold' : 'Execute deletion'}
+                        title={d.legal_hold ? 'Blocked by an active legal hold' : 'Suspends the organisation; companies are erased with company deletion'}
                       >
-                        {d.legal_hold ? 'Blocked by Hold' : 'Execute Deletion'}
+                        {d.legal_hold ? 'Blocked by Hold' : 'Suspend for erasure'}
                       </button>
                     )}
                   </td>

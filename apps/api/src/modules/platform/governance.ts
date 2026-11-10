@@ -657,36 +657,37 @@ export class PlatformGovernanceService {
     return { ok: true, id: reqId };
   }
 
-  async executeDeletion(operator: Operator, requestId: string) {
+  /**
+   * Suspends the organisation named in an approved erasure request. Nothing is deleted here: the response and the
+   * compliance log say how many companies and records are still held. Each company is erased with the company
+   * deletion engine, which checks retention periods, legal holds and verifies what it removed.
+   */
+  async suspendForErasure(operator: Operator, requestId: string) {
     const [delReq] = await this.db.query('SELECT * FROM tenant_deletion_requests WHERE id = ?', [requestId]);
-    if (!delReq) throw new NotFoundException('Deletion request not found.');
-    if (delReq.legal_hold) {
-      throw new ForbiddenException('Cannot execute deletion: Tenant is protected by an active Legal Retention Hold.');
-    }
-
+    if (!delReq) throw new NotFoundException('Erasure request not found.');
+    if (delReq.legal_hold) throw new ForbiddenException('This organisation is under a legal hold, so it cannot be suspended for erasure.');
+    if (delReq.status !== 'APPROVED') throw new ConflictException(`The request is ${String(delReq.status).toLowerCase()}, not approved.`);
+    const [held] = await this.db.query(
+      `SELECT (SELECT COUNT(*) FROM legal_entities WHERE tenant_id = ?) AS companies, (SELECT COUNT(*) FROM journals WHERE tenant_id = ?) AS journals,
+         (SELECT COUNT(*) FROM users WHERE tenant_id = ?) AS users`,
+      [delReq.tenant_id, delReq.tenant_id, delReq.tenant_id],
+    );
+    const stillHeld = { companies: Number(held.companies), journals: Number(held.journals), users: Number(held.users) };
     const now = timestamp();
     await this.db.tx(async (tx) => {
+      await tx.run(`UPDATE tenant_deletion_requests SET status = 'SUSPENDED', approved_by = ?, approved_at = ? WHERE id = ? AND status = 'APPROVED'`, [operator.email, now, requestId]);
       await tx.run(
-        'UPDATE tenant_deletion_requests SET status = ?, approved_by = ?, approved_at = ? WHERE id = ?',
-        ['EXECUTED', operator.email, now, requestId]
-      );
-
-      await tx.run(
-        `INSERT INTO tenant_status (tenant_id, status, reason, changed_by, changed_at) VALUES (?, 'SUSPENDED', 'GDPR Right to Be Forgotten deletion executed', ?, ?)
+        `INSERT INTO tenant_status (tenant_id, status, reason, changed_by, changed_at) VALUES (?, 'SUSPENDED', 'Suspended pending an erasure request', ?, ?)
          ON DUPLICATE KEY UPDATE status = VALUES(status), reason = VALUES(reason), changed_by = VALUES(changed_by), changed_at = VALUES(changed_at)`,
-        [delReq.tenant_id, operator.id, now]
+        [delReq.tenant_id, operator.id, now],
       );
-
       await tx.run(
-        `INSERT INTO compliance_audit_log (id, tenant_id, operator_id, action, details_json, created_at)
-         VALUES (?, ?, ?, 'GDPR_DELETION_EXECUTED', ?, ?)`,
-        [randomUUID(), delReq.tenant_id, operator.id, JSON.stringify({ requestId, reason: delReq.reason }), now]
+        `INSERT INTO compliance_audit_log (id, tenant_id, operator_id, action, details_json, created_at) VALUES (?, ?, ?, 'ERASURE_SUSPENDED', ?, ?)`,
+        [randomUUID(), delReq.tenant_id, operator.id, JSON.stringify({ requestId, reason: delReq.reason, stillHeld }), now],
       );
-
-      await operatorAudit(tx, operator, 'compliance.deletion_executed', 'tenant', delReq.tenant_id, { requestId });
+      await operatorAudit(tx, operator, 'compliance.erasure_suspended', 'tenant', delReq.tenant_id, { requestId, stillHeld });
     });
-
-    return { ok: true, tenant_id: delReq.tenant_id, status: 'EXECUTED' };
+    return { ok: true, tenant_id: delReq.tenant_id, status: 'SUSPENDED', deleted: false, still_held: stillHeld };
   }
 
   async complianceAuditLogs(tenantId?: string) {
@@ -739,6 +740,6 @@ export class PlatformGovernanceController {
   @OperatorArea('compliance') @Get('compliance/exports/:id/manifest') getExportManifest(@Param('id') id: string) { return this.gov.getExportManifest(id); }
   @OperatorArea('compliance') @Get('compliance/deletion-requests') deletionRequests() { return this.gov.deletionRequests(); }
   @OperatorArea('compliance') @Post('compliance/deletion-requests') createDeletionRequest(@Req() r: any, @Body() b: unknown) { return this.gov.createDeletionRequest(r.operator, parse(CreateDeletionRequestBody, b)); }
-  @OperatorArea('compliance') @Post('compliance/deletion-requests/:id/execute') @HttpCode(200) executeDeletion(@Req() r: any, @Param('id') id: string) { return this.gov.executeDeletion(r.operator, id); }
+  @OperatorArea('compliance') @Post('compliance/deletion-requests/:id/suspend') @HttpCode(200) suspendForErasure(@Req() r: any, @Param('id') id: string) { return this.gov.suspendForErasure(r.operator, id); }
   @OperatorArea('compliance') @Get('compliance/audit-log') complianceAuditLogs(@Query('tenantId') t?: string) { return this.gov.complianceAuditLogs(t); }
 }

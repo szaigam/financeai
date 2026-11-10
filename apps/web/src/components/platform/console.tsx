@@ -14,7 +14,7 @@ import { ComplianceGovernance } from './compliance';
 import { TenantCreditNotes } from './credit-notes';
 import { TaxForms } from './tax-forms';
 import { EntitlementRegistry, PlatformUsage, TenantEntitlements } from './entitlements';
-import { Input, op, Problem, Section, StatusPill, useAct, useData } from './shared';
+import { Input, op, Problem, Section, StatusPill, TableState, useAct, useData } from './shared';
 import { type SubscriptionEvent, SubscriptionTimeline } from '../subscription-history';
 
 function SignIn({ onDone }: { onDone: () => void }) {
@@ -375,10 +375,10 @@ function Payments() {
       <Section title="Plan change requests">
         <Problem error={requests.error ?? decide.error} />
         <table className="fin-table">
-          <thead><tr><th>Tenant</th><th>From</th><th>To</th><th>Status</th><th><span className="sr-only">Actions</span></th></tr></thead>
+          <thead><tr><th>Organisation</th><th>From</th><th>To</th><th>Status</th><th><span className="sr-only">Actions</span></th></tr></thead>
           <tbody>
             {requests.data?.map((r) => (
-              <tr key={r.id}><td>{r.tenant_name}</td><td>{r.from_plan}</td><td>{r.to_plan}</td><td>{r.status}</td>
+              <tr key={r.id}><td>{r.tenant_name}</td><td>{r.from_plan}</td><td>{r.to_plan}</td><td><StatusPill code={r.status} /></td>
                 <td className="space-x-2 text-end">{r.status === 'PENDING' && <>
                   <button className="text-accent hover:underline" onClick={() => decide.mutate({ id: r.id, approve: true })}>Approve</button>
                   <button className="text-accent hover:underline" onClick={() => decide.mutate({ id: r.id, approve: false })}>Reject</button>
@@ -386,6 +386,7 @@ function Payments() {
             ))}
           </tbody>
         </table>
+        <TableState query={requests} empty="No plan change requests." />
       </Section>
       <Section title="Payments">
         <Problem error={payments.error} />
@@ -399,6 +400,7 @@ function Payments() {
             ))}
           </tbody>
         </table>
+        <TableState query={payments} empty="No payments recorded yet." />
       </Section>
       <Section title="Invoices">
         <p className="px-4 pt-3 text-[13px] text-ink-2">Record a manual payment from the tenant&apos;s page. These are the platform&apos;s own invoices and never touch a tenant&apos;s ledger.</p>
@@ -406,6 +408,7 @@ function Payments() {
           <thead><tr><th>Number</th><th>Tenant</th><th>Plan</th><th>Tax</th><th className="text-end">Total</th><th>Status</th></tr></thead>
           <tbody>{invoices.data?.map((i) => <tr key={i.id}><td className="tabular">{i.number}</td><td>{i.tenant_name}</td><td>{i.plan_code}</td><td>{i.tax_label ?? ''} {i.tax_amount}</td><td className="tabular text-end">{i.amount} {i.currency}</td><td>{i.status}</td></tr>)}</tbody>
         </table>
+        <TableState query={invoices} empty="No invoices issued yet." />
       </Section>
     </>
   );

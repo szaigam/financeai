@@ -95,14 +95,14 @@ export default function ClientsPage() {
 
   const all = clients.data ?? [];
   const term = f.q.trim().toLowerCase();
-  const people = useMemo(() => [...new Map(all.flatMap((c) => c.team).map((u: any) => [u.id, u])).values()].sort((a: any, b: any) => a.name.localeCompare(b.name)), [all]);
+  const people = useMemo(() => [...new Map(all.flatMap((c) => c.team ?? []).map((u: any) => [u.id, u])).values()].sort((a: any, b: any) => a.name.localeCompare(b.name)), [all]);
   const rows = useMemo(() => {
     const matched = all.filter((c) =>
       (!term || [c.name, c.legal_name, c.registration_number, c.jurisdiction, c.jurisdiction_code, c.functional_currency, c.standard, c.industry].some((v) => v && String(v).toLowerCase().includes(term)))
       && (f.status === 'ALL' || (f.status === 'DEFAULT' ? c.is_default_listed : c.status_code === f.status))
       && (!f.source || c.source === f.source)
       && (!f.data || (f.data === 'WITH' ? c.source !== 'NONE' : f.data === 'WITHOUT' ? c.source === 'NONE' : f.data === 'APPROVAL' ? c.awaiting_approval > 0 : c.open_tasks > 0))
-      && (!f.team || c.team.some((u: any) => u.id === f.team))
+      && (!f.team || (c.team ?? []).some((u: any) => u.id === f.team))
       && (!f.fy || String(c.fiscal_year_start_month) === f.fy));
     const by: Record<string, (a: any, b: any) => number> = {
       name: (a, b) => a.name.localeCompare(b.name),
@@ -271,7 +271,7 @@ export default function ClientsPage() {
                     <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-ink-2">
                       <span>{SOURCE[c.source]}</span>
                       <span>Period {c.latest_period_with_data ?? c.earliest_open_period ?? '—'}</span>
-                      <span className="inline-flex items-center gap-1" title={c.team.map((u: any) => u.name).join(', ')}><Users size={12} aria-hidden /> {c.team_size} {c.team_size === 1 ? 'person' : 'people'}</span>
+                      <span className="inline-flex items-center gap-1" title={(c.team ?? []).map((u: any) => u.name).join(', ')}><Users size={12} aria-hidden /> {c.team_size} {c.team_size === 1 ? 'person' : 'people'}</span>
                     </p>
                     <div className="mt-3 border-t border-line pt-3">{quick(c)}</div>
                   </article>

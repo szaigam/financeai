@@ -25,6 +25,11 @@ export const StatusPill = ({ code, label }: { code: string | null | undefined; l
   <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${TONES[code] ?? 'bg-slate-50 text-slate-600 ring-slate-500/20'}`}>{label ?? words(code)}</span>
 ) : <span className="text-slate-400">—</span>);
 
+/** Below a table: a loading placeholder while it loads, and a plain sentence when it has no rows. */
+export const TableState = ({ query, empty }: { query: { isPending: boolean; data?: unknown[] | undefined }; empty: string }) => (
+  query.isPending ? <Loading rows={3} /> : !query.data?.length ? <p className="px-5 py-4 text-[13px] text-slate-500">{empty}</p> : null
+);
+
 /** Not lib/api: that one sends a 401 to the tenant sign-in, and an operator has none. */
 export async function op<T = any>(path: string, method = 'GET', body?: unknown): Promise<T> {
   const res = await fetch(`/api/platform${path}`, {

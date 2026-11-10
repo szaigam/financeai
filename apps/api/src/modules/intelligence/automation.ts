@@ -328,7 +328,11 @@ export class AutomationService implements JournalHooks, OnModuleInit, OnModuleDe
     const [rows, types, people] = await Promise.all([
       this.db.query(`SELECT seq, id, actor_id, actor_name, action, subject_type, subject_id, detail, created_at FROM audit_log WHERE ${where.join(' AND ')} ORDER BY seq DESC LIMIT ?`, [...args, q.limit]),
       q.facets ? this.db.query(`SELECT DISTINCT subject_type FROM audit_log WHERE tenant_id = ? ${all ? '' : 'AND actor_id = ?'} ORDER BY subject_type`, [actor.tenantId, ...(all ? [] : [actor.id])]) : [],
-      q.facets && all ? this.db.query('SELECT DISTINCT actor_id, actor_name FROM audit_log WHERE tenant_id = ? ORDER BY actor_name', [actor.tenantId]) : [],
+      // One entry per person: an action recorded under a different name (a job acting for them) is still theirs.
+      q.facets && all ? this.db.query(
+        `SELECT a.actor_id, COALESCE(MAX(u.name), MAX(a.actor_name)) AS actor_name FROM audit_log a LEFT JOIN users u ON u.id = a.actor_id
+         WHERE a.tenant_id = ? GROUP BY a.actor_id ORDER BY actor_name`, [actor.tenantId],
+      ) : [],
     ]);
     if (!q.facets) return rows;
     return { rows, types: types.map((t) => t.subject_type), people, scope: all ? 'organisation' : 'mine' };

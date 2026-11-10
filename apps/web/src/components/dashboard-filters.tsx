@@ -3,8 +3,6 @@
 import { useQuery } from '@tanstack/react-query';
 import {
   ArrowLeftRight,
-  Building2,
-  Calendar,
   ChevronDown,
   Coins,
   Filter,
@@ -15,7 +13,7 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '@/lib/api';
-import { type Entity, type Period, useWorkspace } from '@/lib/context';
+import { useWorkspace } from '@/lib/context';
 
 export type RangeGrain = 'MTD' | 'QTD' | 'YTD';
 export type ReportingBasis = 'actual' | 'budget' | 'forecast';
@@ -60,7 +58,7 @@ interface Props {
 }
 
 export function DashboardFilters({ filters, onChange, conversionInfo, className = '' }: Props) {
-  const { tenant, entity, entities, period, periods, currencies, setEntityId, setPeriodId } = useWorkspace();
+  const { entity, currencies } = useWorkspace();
   const [showAdvanced, setShowAdvanced] = useState(false);
 
   // Fetch dimensions for Department / Cost Centre filtering
@@ -105,29 +103,7 @@ export function DashboardFilters({ filters, onChange, conversionInfo, className 
       {/* Top Primary Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
-          {/* Organization badge */}
-          <span className="flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#F7F9FC] px-2.5 py-1 text-[12px] font-semibold text-[#172B4D]">
-            <Building2 size={13} className="text-[#2563EB]" />
-            <span className="text-[#64748B]">Org:</span> {tenant.name}
-          </span>
-
-          {/* Company / Entity Selector */}
-          <label className="flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1 text-[12px] font-semibold text-[#172B4D] hover:border-slate-300 transition cursor-pointer">
-            <span className="text-[#64748B]">Entity:</span>
-            <select
-              aria-label="Select Entity"
-              className="bg-transparent text-[13px] font-semibold text-[#172B4D] outline-none cursor-pointer"
-              value={entity.id}
-              onChange={(e) => setEntityId(e.target.value)}
-            >
-              {entities.map((ent) => (
-                <option key={ent.id} value={ent.id}>
-                  {ent.name} ({ent.functional_currency})
-                </option>
-              ))}
-            </select>
-          </label>
-
+          {/* Organisation, company and period are chosen once, in the header. */}
           {/* Consolidated vs Standalone toggle if groups exist */}
           {groups.length > 0 && (
             <button
@@ -144,33 +120,6 @@ export function DashboardFilters({ filters, onChange, conversionInfo, className 
               {filters.isConsolidated ? 'Consolidated Group' : 'Standalone'}
             </button>
           )}
-
-          {/* Period Selector */}
-          <label
-            className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[12px] font-semibold transition cursor-pointer ${
-              period?.has_postings
-                ? 'border-emerald-300 bg-emerald-50/40 text-emerald-900'
-                : 'border-[#E2E8F0] bg-white text-[#172B4D] hover:border-slate-300'
-            }`}
-          >
-            <Calendar size={13} className={period?.has_postings ? 'text-emerald-600' : 'text-[#64748B]'} />
-            <span className={period?.has_postings ? 'text-emerald-700' : 'text-[#64748B]'}>Period:</span>
-            <select
-              aria-label="Select Accounting Period"
-              className="bg-transparent text-[13px] font-semibold outline-none cursor-pointer"
-              value={period?.id ?? ''}
-              onChange={(e) => setPeriodId(e.target.value)}
-              disabled={!periods.length}
-            >
-              {periods.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                  {p.has_postings ? ' ★ (Active Data)' : ''}
-                  {p.status === 'CLOSED' ? ' [Closed]' : ''}
-                </option>
-              ))}
-            </select>
-          </label>
 
           {/* Range grain MTD / QTD / YTD */}
           <div role="tablist" aria-label="Reporting Range" className="inline-flex rounded-lg border border-[#E2E8F0] bg-[#F7F9FC] p-0.5">
@@ -197,7 +146,7 @@ export function DashboardFilters({ filters, onChange, conversionInfo, className 
           {/* Currency Selector */}
           <label className="flex min-w-0 max-w-full items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1 text-[12px] font-semibold text-[#172B4D] hover:border-slate-300 transition cursor-pointer">
             <Coins size={13} className="text-[#64748B]" />
-            <span className="text-[#64748B]">Currency:</span>
+            <span className="text-[#64748B]">Show in:</span>
             <select
               aria-label="Select Currency"
               className="min-w-0 max-w-[11rem] bg-transparent text-[13px] font-semibold text-[#172B4D] outline-none cursor-pointer"
@@ -224,12 +173,12 @@ export function DashboardFilters({ filters, onChange, conversionInfo, className 
           </label>
 
           {/* Accounting Standard Badge */}
-          <span
+          {entity.standard_code && <span
             className="rounded-lg border border-[#E2E8F0] bg-[#F7F9FC] px-2.5 py-1 text-[11px] font-semibold text-[#64748B]"
             title={`Accounting Standard: ${entity.accounting_standard}`}
           >
-            {entity.standard_code || 'IFRS'}
-          </span>
+            {entity.standard_code}
+          </span>}
 
           {/* Advanced Filters Button */}
           <button

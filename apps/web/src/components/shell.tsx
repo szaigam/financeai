@@ -312,11 +312,6 @@ export function Shell({ children }: { children: ReactNode }) {
             </Link>
           </div>
         )}
-        <Link href="/account" onClick={() => setMobileOpen(false)} title="My account"
-          className={`m-3 mt-1 flex items-center gap-2.5 rounded-[12px] border border-white/10 bg-white/[0.04] p-2 transition hover:bg-white/10 ${collapsed ? 'justify-center' : ''}`}>
-          <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-[#2563eb] text-[12px] font-bold text-white">{initials}</span>
-          {!collapsed && <span className="min-w-0 leading-tight"><span className="block truncate text-[13px] font-semibold text-white">{user.name}</span><span className="block truncate text-[11px] text-slate-400">{user.roles.map((r) => r.replaceAll('_', ' ').toLowerCase()).join(', ') || user.email}</span></span>}
-        </Link>
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
@@ -326,7 +321,7 @@ export function Shell({ children }: { children: ReactNode }) {
             <span className="flex items-center gap-1.5 rounded-lg border border-line bg-subtle/70 px-2.5 py-1 text-[13px] font-semibold text-ink max-xl:hidden" title="Organisation"><Building2 size={14} className="text-[#2563eb]" />{tenant.name}</span>
             <label className="flex items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1 hover:border-slate-300 transition cursor-pointer">
               <Building2 size={14} className="text-ink-2" aria-hidden />
-              <span className="text-[11px] font-medium text-ink-2">Entity:</span>
+              <span className="text-[11px] font-medium text-ink-2">Company:</span>
               <select className="bg-transparent text-[13px] font-semibold outline-none cursor-pointer" value={entity.id} onChange={(e) => setEntityId(e.target.value)}>
                 {entities.map((e) => <option key={e.id} value={e.id}>{e.name}{e.status_code === 'ARCHIVED' ? ' (archived)' : ''}</option>)}
               </select>
@@ -337,9 +332,9 @@ export function Shell({ children }: { children: ReactNode }) {
               <CalendarDays size={14} className={period?.has_postings ? 'text-emerald-600' : 'text-ink-2'} aria-hidden />
               <span className={`text-[11px] font-medium ${period?.has_postings ? 'text-emerald-700' : 'text-ink-2'}`}>Period:</span>
               <select className="bg-transparent text-[13px] font-semibold outline-none cursor-pointer" value={period?.id ?? ''} onChange={(e) => setPeriodId(e.target.value)} disabled={!plainPeriods.length}>
-                {plainPeriods.map((p) => <option key={p.id} value={p.id}>{p.name}{p.has_postings ? ' ★ (Active Financial Data)' : ''}{p.status === 'CLOSED' ? ' (closed)' : ''}</option>)}
+                {plainPeriods.map((p) => <option key={p.id} value={p.id}>{p.name}{p.has_postings ? ' · posted' : ''}{p.status === 'CLOSED' ? ' · closed' : ''}</option>)}
               </select>
-              {period?.has_postings && <span className="size-1.5 rounded-full bg-emerald-500" title="Active financial data posted" />}
+              {period?.has_postings && <span className="size-1.5 rounded-full bg-emerald-500" title="This period has posted journals" />}
             </label>
             <span className="flex items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1" title="Functional Currency">
               <Coins size={14} className="text-ink-2" aria-hidden />
@@ -364,7 +359,7 @@ export function Shell({ children }: { children: ReactNode }) {
               </Link>
               <Link href="/account" className="flex items-center gap-2 rounded-full py-0.5 pe-2.5 ps-1 hover:bg-subtle transition" title="My account">
                 <span className="flex size-8 items-center justify-center rounded-full bg-[#2563eb] text-[12px] font-bold text-white shadow-2xs">{initials}</span>
-                <span className="max-md:hidden leading-tight"><span className="block text-[13px] font-semibold text-ink">{user.name}</span><span className="block text-[10px] text-ink-2">{status?.plan?.name ?? 'Trial'}</span></span>
+                <span className="max-md:hidden leading-tight"><span className="block text-[13px] font-semibold text-ink">{user.name}</span><span className="block text-[10px] text-ink-2">{user.roles.map((r) => r.replaceAll('_', ' ').toLowerCase()).join(', ') || user.email}</span></span>
               </Link>
               <button className="flex size-8 items-center justify-center rounded-full border border-line bg-surface text-ink-2 hover:bg-subtle hover:text-negative transition" onClick={signOut} aria-label="Sign out" title="Sign out"><LogOut size={15} aria-hidden /></button>
             </div>

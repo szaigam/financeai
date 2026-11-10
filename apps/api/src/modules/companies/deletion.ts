@@ -1,5 +1,5 @@
 import {
-  Body, ConflictException, Controller, ForbiddenException, Get, HttpCode, Inject, Injectable, NotFoundException, type OnModuleInit, Param, Post,
+  Body, ConflictException, Controller, ForbiddenException, Get, HttpCode, Inject, Injectable, NotFoundException, type OnModuleDestroy, type OnModuleInit, Param, Post,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { z } from 'zod';
@@ -272,17 +272,24 @@ const StartBody = z.object({
 const RetryBody = z.object({ password: z.string().min(1).max(200) });
 
 @Injectable()
-export class CompanyDeletionService implements OnModuleInit {
+export class CompanyDeletionService implements OnModuleInit, OnModuleDestroy {
+  private resume: NodeJS.Timeout | null = null;
+
   constructor(@Inject(DB) private db: Db) {}
 
   /** A job left queued or running when the API stopped is picked up again; its transaction never committed. */
   onModuleInit() {
     if (process.env.SCHEDULER_DISABLED) return;
-    setTimeout(() => {
+    // Jobs a restart interrupted resume shortly after start-up; cancelled if the app stops first.
+    this.resume = setTimeout(() => {
       this.db.query(`SELECT id FROM company_deletion_jobs WHERE status_code IN ('QUEUED','RUNNING')`)
         .then((jobs) => { for (const j of jobs) void this.run(j.id); })
         .catch((e) => console.error('Company deletion resume', e));
     }, 2000).unref();
+  }
+
+  onModuleDestroy() {
+    if (this.resume) clearTimeout(this.resume);
   }
 
   private async assertDeleter(actor: Actor, entityId: string) {

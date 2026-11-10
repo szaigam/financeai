@@ -14,7 +14,7 @@ import { ComplianceGovernance } from './compliance';
 import { TenantCreditNotes } from './credit-notes';
 import { TaxForms } from './tax-forms';
 import { EntitlementRegistry, PlatformUsage, TenantEntitlements } from './entitlements';
-import { Input, op, Problem, Section, useAct, useData } from './shared';
+import { Input, op, Problem, Section, StatusPill, useAct, useData } from './shared';
 import { type SubscriptionEvent, SubscriptionTimeline } from '../subscription-history';
 
 function SignIn({ onDone }: { onDone: () => void }) {
@@ -67,12 +67,12 @@ function Dashboard({ go }: { go: (tab: string) => void }) {
   const waiting = support.data?.filter((t) => t.status === 'OPEN').length ?? 0;
   const failing = health.data && !(health.data.engine.ok && health.data.database.ok);
   return (
-    <Section title="Platform Operations Overview">
+    <Section title="Overview">
       {(data.pendingPlanChanges > 0 || waiting > 0 || failing) && (
         <ul className="border-b border-amber-200 bg-amber-50/80 px-5 py-2.5 text-[13px] text-amber-900 space-y-1">
-          {failing && <li><button className="font-semibold text-amber-800 hover:underline" onClick={() => go('monitoring')}>⚠ A backend service is failing. Open system monitoring.</button></li>}
-          {data.pendingPlanChanges > 0 && <li><button className="font-semibold text-amber-800 hover:underline" onClick={() => go('payments')}>• {data.pendingPlanChanges} plan change requests are awaiting approval.</button></li>}
-          {waiting > 0 && <li><button className="font-semibold text-amber-800 hover:underline" onClick={() => go('support')}>• {waiting} customer support requests are waiting.</button></li>}
+          {failing && <li><button className="font-semibold text-amber-800 hover:underline" onClick={() => go('monitoring')}>A backend service is failing. Open system monitoring.</button></li>}
+          {data.pendingPlanChanges > 0 && <li><button className="font-semibold text-amber-800 hover:underline" onClick={() => go('payments')}>{data.pendingPlanChanges === 1 ? '1 plan change request is' : `${data.pendingPlanChanges} plan change requests are`} awaiting approval.</button></li>}
+          {waiting > 0 && <li><button className="font-semibold text-amber-800 hover:underline" onClick={() => go('support')}>{waiting === 1 ? '1 support request is' : `${waiting} support requests are`} waiting for a reply.</button></li>}
         </ul>
       )}
       <div className="grid grid-cols-1 gap-3.5 p-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
@@ -91,7 +91,7 @@ function Dashboard({ go }: { go: (tab: string) => void }) {
         ))}
       </div>
       <div className="border-t border-slate-100 p-5">
-        <h3 className="mb-3 text-[13px] font-bold text-slate-900 uppercase tracking-wide">Tenant Distribution by Subscription Plan</h3>
+        <h3 className="mb-3 text-[13px] font-semibold text-slate-900">Organisations by plan</h3>
         <div className="overflow-x-auto rounded-xl border border-slate-200">
           <table className="fin-table">
             <thead>
@@ -133,7 +133,7 @@ function TenantDetail({ id, plans, onClose }: { id: string; plans: any[]; onClos
   if (!data) return null;
   return (
     <>
-    <Section title={`${data.name}: ${data.status}`}>
+    <Section title={<span className="flex items-center gap-2">{data.name} <StatusPill code={data.status} /></span>}>
       <div className="grid gap-3 p-4 text-[13px]">
         <button className="text-start text-accent hover:underline" onClick={onClose}>Back to tenants</button>
         <p>Plan {data.subscription?.plan_name} ({lifecycleLabel ?? data.subscription?.status}).{' '}
@@ -206,10 +206,10 @@ function Tenants() {
       <Section title="Tenants">
         <Problem error={error} />
         <table className="fin-table">
-          <thead><tr><th>Name</th><th>Status</th><th>Plan</th><th>Subscription</th><th>Users</th><th>Entities</th><th><span className="sr-only">Open</span></th></tr></thead>
+          <thead><tr><th>Organisation</th><th>Status</th><th>Plan</th><th>Subscription</th><th className="num">Users</th><th className="num">Companies</th><th><span className="sr-only">Open</span></th></tr></thead>
           <tbody>
             {data?.map((t, idx) => (
-              <tr key={t.id ? `${t.id}-${idx}` : `tenant-${idx}`}><td>{t.name}</td><td>{t.status}</td><td>{t.plan_name}</td><td>{t.lifecycle_label ?? t.subscription_status}</td><td className="tabular">{t.users}</td><td className="tabular">{t.entities}</td>
+              <tr key={t.id ? `${t.id}-${idx}` : `tenant-${idx}`}><td className="font-medium text-slate-900">{t.name}</td><td><StatusPill code={t.status} /></td><td>{t.plan_name ?? <span className="text-slate-400">No subscription</span>}</td><td>{t.subscription_status ? <StatusPill code={t.subscription_status} label={t.lifecycle_label} /> : <span className="text-slate-400">—</span>}</td><td className="num tabular">{t.users}</td><td className="num tabular">{t.entities}</td>
                 <td className="text-end"><button className="text-accent hover:underline" onClick={() => setOpenId(t.id)}>Open</button></td></tr>
             ))}
           </tbody>
@@ -241,7 +241,7 @@ interface LimitKind { code: string; label: string; description: string; column: 
 
 function PlanRow({ plan, modules, limits }: { plan: any; modules: any[]; limits: LimitKind[] }) {
   const [form, setForm] = useState<{ price: string; trialDays: string; limits: Record<string, string> }>({
-    price: String(plan.price), trialDays: String(plan.trial_days), limits: Object.fromEntries(limits.map((l) => [l.input, plan[l.column] == null ? '' : String(plan[l.column])])),
+    price: String(plan.price).replace(/(\.\d\d)0+$/, '$1'), trialDays: String(plan.trial_days), limits: Object.fromEntries(limits.map((l) => [l.input, plan[l.column] == null ? '' : String(plan[l.column])])),
   });
   const num = (v: string | undefined) => (v === undefined || v === '' ? null : Number(v));
   const save = useAct(() => op(`/plans/${plan.code}`, 'PATCH', {
@@ -252,12 +252,12 @@ function PlanRow({ plan, modules, limits }: { plan: any; modules: any[]; limits:
   const included = plan.modules.map((m: any) => m.code);
   return (
     <div className="border-t border-line p-4 text-[13px]">
-      <p className="font-medium">{plan.name} ({plan.code}){plan.is_default && ', default'}{!plan.is_active && ', inactive'}{plan.is_sample_price && ', sample price'}</p>
+      <p className="flex flex-wrap items-center gap-2 font-medium">{plan.name} <span className="font-mono text-[11px] text-slate-500">{plan.code}</span>{plan.is_default && <StatusPill code="ACTIVE" label="Default" />}{!plan.is_active && <StatusPill code="RETIRED" label="Inactive" />}{plan.is_sample_price && <StatusPill code="PENDING" label="Sample price" />}</p>
       <div className="mt-2 flex flex-wrap items-end gap-2">
-        <Input label={`Price (${plan.currency}, ${plan.billing_period})`} value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} />
+        <Input label={`Price (${plan.currency} ${({ MONTHLY: "a month", QUARTERLY: "a quarter", ANNUAL: "a year" } as Record<string, string>)[plan.billing_period] ?? plan.billing_period.toLowerCase()})`} value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} />
         <Input label="Trial days" value={form.trialDays} onChange={(e) => setForm({ ...form, trialDays: e.target.value })} />
         {limits.map((l) => (
-          <Input key={l.code} label={`Max ${l.label.toLowerCase()}`} title={l.description} placeholder="unlimited" inputMode="numeric" value={form.limits[l.input] ?? ''}
+          <Input key={l.code} label={`Max ${/^[A-Z]{2}/.test(l.label) ? l.label : l.label.charAt(0).toLowerCase() + l.label.slice(1)}`} title={l.description} placeholder="unlimited" inputMode="numeric" value={form.limits[l.input] ?? ''}
             onChange={(e) => setForm({ ...form, limits: { ...form.limits, [l.input]: e.target.value } })} />
         ))}
         <button className="btn btn-primary" onClick={() => save.mutate(undefined)}>Save</button>

@@ -84,7 +84,11 @@ export function useMoney() {
   const { user, entity } = useWorkspace();
   const compact = useMemo(() => new Intl.NumberFormat(user.locale, { notation: 'compact', maximumFractionDigits: 1 }), [user.locale]);
   const full = useCallback((v: string | null) => formatMoney(v, { locale: user.locale, minorUnits: entity.minor_units }), [user.locale, entity.minor_units]);
-  return { compact: (v: number) => compact.format(v), full };
+  // A headline figure: exact below a million, compact above (391.04B), so large companies stay readable; the exact
+  // amount goes in the tooltip.
+  const headline = useMemo(() => new Intl.NumberFormat(user.locale, { notation: 'compact', maximumFractionDigits: 2 }), [user.locale]);
+  const kpi = useCallback((v: string | null) => (v === null ? 'Not available' : Math.abs(Number(v)) >= 1_000_000 ? headline.format(Number(v)) : full(v)), [headline, full]);
+  return { compact: (v: number) => compact.format(v), full, kpi };
 }
 
 /** A KPI card for any figure already formatted by the caller: a count, a multiple, a rate or a compact amount, with an optional chip and change. */

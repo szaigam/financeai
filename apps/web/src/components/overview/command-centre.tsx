@@ -81,14 +81,14 @@ function Kpi({ label, icon: Icon, tint, value, pct, goodWhenUp, trend, trendColo
 }) {
   const money = useMoney();
   const { entity } = useWorkspace();
-  const text = value === null || value === undefined ? 'Not available' : money.full(value);
+  const text = money.kpi(value ?? null);
   const body = (
     <>
       <div className="flex items-center gap-2">
         <span className={`flex size-8 shrink-0 items-center justify-center rounded-[9px] ${tint}`}><Icon size={16} aria-hidden /></span>
         <p className="truncate text-[12.5px] font-semibold text-ink">{label}</p>
       </div>
-      <p className={`mt-2 whitespace-nowrap font-bold tracking-tight tabular text-ink ${amountSize(text)}`}>{text}</p>
+      <p className={`mt-2 whitespace-nowrap font-bold tracking-tight tabular text-ink ${amountSize(text)}`} title={value == null ? undefined : `${money.full(value)} ${entity.functional_currency}`}>{text}</p>
       <div className="mt-1"><Delta pct={pct} goodWhenUp={goodWhenUp} label={previousLabel} /></div>
       <div className="mt-2 h-[30px]"><Sparkline values={trend} color={trendColor} /></div>
     </>

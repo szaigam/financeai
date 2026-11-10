@@ -9,6 +9,22 @@ export class OperatorError extends Error {
   }
 }
 
+/** A stored code read as words: ACTIVE -> Active, PAST_DUE -> Past due. */
+export const words = (code: string | null | undefined) => (code ? code.charAt(0) + code.slice(1).toLowerCase().replaceAll('_', ' ') : '');
+
+const TONES: Record<string, string> = {
+  ACTIVE: 'bg-emerald-50 text-emerald-700 ring-emerald-600/20', PUBLISHED: 'bg-emerald-50 text-emerald-700 ring-emerald-600/20', COMPLETED: 'bg-emerald-50 text-emerald-700 ring-emerald-600/20', PAID: 'bg-emerald-50 text-emerald-700 ring-emerald-600/20',
+  TRIAL: 'bg-blue-50 text-blue-700 ring-blue-600/20', DRAFT: 'bg-slate-50 text-slate-600 ring-slate-500/20', ISSUED: 'bg-blue-50 text-blue-700 ring-blue-600/20', OPEN: 'bg-blue-50 text-blue-700 ring-blue-600/20',
+  PAST_DUE: 'bg-amber-50 text-amber-800 ring-amber-600/20', PENDING: 'bg-amber-50 text-amber-800 ring-amber-600/20', APPROVED: 'bg-blue-50 text-blue-700 ring-blue-600/20',
+  SUSPENDED: 'bg-red-50 text-red-700 ring-red-600/20', CANCELLED: 'bg-red-50 text-red-700 ring-red-600/20', FAILED: 'bg-red-50 text-red-700 ring-red-600/20', REJECTED: 'bg-red-50 text-red-700 ring-red-600/20',
+  RETIRED: 'bg-slate-50 text-slate-500 ring-slate-500/20', CREDITED: 'bg-slate-50 text-slate-600 ring-slate-500/20',
+};
+
+/** A status as a small pill, in the same colours on every screen. The label defaults to the code in words. */
+export const StatusPill = ({ code, label }: { code: string | null | undefined; label?: string | null }) => (code ? (
+  <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${TONES[code] ?? 'bg-slate-50 text-slate-600 ring-slate-500/20'}`}>{label ?? words(code)}</span>
+) : <span className="text-slate-400">—</span>);
+
 /** Not lib/api: that one sends a 401 to the tenant sign-in, and an operator has none. */
 export async function op<T = any>(path: string, method = 'GET', body?: unknown): Promise<T> {
   const res = await fetch(`/api/platform${path}`, {

@@ -61,11 +61,11 @@ export function ComplianceGovernance() {
   });
 
   return (
-    <Section title="GDPR, Compliance & Enterprise Tenant Data Governance">
+    <Section title="Compliance and data requests">
       <div className="flex flex-wrap gap-2 border-b border-line p-3 bg-surface">
         {([
-          ['exports', 'Tenant Data Export Archives (GDPR Article 20)'],
-          ['deletions', 'Right-to-Be-Forgotten & Legal Holds'],
+          ['exports', 'Data exports'],
+          ['deletions', 'Erasure requests and legal holds'],
           ['audit', 'Compliance Audit Trail'],
         ] as const).map(([t, label]) => (
           <button
@@ -85,9 +85,9 @@ export function ComplianceGovernance() {
         <div className="p-4 space-y-4">
           <div className="flex justify-between items-center">
             <div>
-              <p className="font-semibold text-ink">Deterministic Tenant Data Export Engine</p>
+              <p className="font-semibold text-ink">Organisation data exports</p>
               <p className="text-xs text-ink-2">
-                Generates complete multi-entity data archives with cryptographic SHA-256 integrity checksums for audit and compliance fulfillment.
+                An archive of one organisation's data, with a SHA-256 checksum, for a data access request (GDPR Article 20).
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -106,7 +106,7 @@ export function ComplianceGovernance() {
                 disabled={!exportTenantId}
                 className="btn btn-primary btn-sm whitespace-nowrap"
               >
-                + Generate Export Archive
+                Create export
               </button>
             </div>
           </div>

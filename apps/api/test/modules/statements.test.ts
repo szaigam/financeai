@@ -123,7 +123,7 @@ describe('statement upload', () => {
     const status = (p: any, code: string) => p.checks.find((c: any) => c.code === code).status;
     assert.deepEqual(['V3', 'V5', 'V9', 'V16'].map((c) => status(y25, c)), ['PASS', 'PASS', 'PASS', 'PASS']);
     assert.equal(status(y25, 'V2'), 'NOT_RUN', 'the balance sheet states no total assets line');
-    assert.equal(preview.checks.length, 17);
+    assert.equal(preview.checks.length, 18);
     // Retained earnings 900 + profit 250 = 1150; the cash flow shows no dividends paid, so none are assumed.
     const v8 = y25.checks.find((c: any) => c.code === 'V8');
     assert.deepEqual([v8.status, v8.expected, v8.actual], ['PASS', '1150.0000', '1150.0000']);
@@ -235,21 +235,50 @@ describe('statement upload', () => {
     assert.equal((await w.sessions.auditor.post('/statement-imports', { entityId: w.entityId, title: 'x' })).status, 403);
   });
 
+  it('refuses to post a balance sheet whose total would differ from the statement because an old balance stays', async () => {
+    const other = ok(await admin.post('/accounts', { code: '1592', name: 'Other investments (reported)', subtype: 'NON_CURRENT_ASSET', cashFlowTag: 'INVESTING' }), 201).id;
+    const upload = async (secondYear: string) => {
+      const id = ok(await admin.post('/statement-imports', { entityId: w.entityId, title: `Merged line ${secondYear || 'blank'}` }), 201).id;
+      ok(await admin.post(`/statement-imports/${id}/files`, { kindCode: 'BALANCE', fileName: 'bs.csv',
+        content: `Line,30/06/2027,30/06/2028\nCash,500,600\nOther investments,100,${secondYear}\nShare capital,600,600\nTotal assets,600,600\nTotal equity and liabilities,600,600\n` }), 201);
+      const u = ok(await admin.get(`/statement-imports/${id}`));
+      const account: Record<string, string> = { cash: w.account['1000'], 'other investments': other, 'share capital': w.account['3000'] };
+      ok(await admin.patch(`/statement-imports/${id}`, { lines: u.lines.map((l: any) => ({
+        kindCode: l.kind_code, lineKey: l.line_key, treatment: account[l.line_key] ? 'ACCOUNT' : 'IGNORE', accountId: account[l.line_key] ?? null,
+      })) }));
+      return ok(await admin.get(`/statement-imports/${id}/preview`));
+    };
+    // 2027 is fine; in 2028 the statement no longer shows "Other investments", so the ledger would keep 100 too many.
+    const blank = await upload('');
+    const v18 = blank.periods.find((p: any) => p.period_end === '2028-06-30').checks.find((c: any) => c.code === 'V18');
+    assert.deepEqual([v18.status, v18.expected, v18.actual], ['FAIL', '600.0000', '700.0000']);
+    assert.match(v18.note, /1592 Other investments \(reported\)/);
+    assert.ok(blank.problems.some((p: string) => p.startsWith('V18')));
+    const zero = await upload('0');
+    assert.equal(zero.periods.find((p: any) => p.period_end === '2028-06-30').checks.find((c: any) => c.code === 'V18').status, 'PASS');
+  });
+
   it('auto-maps US 10-K wording: a subtotal is never posted, and non-current is not current', async () => {
     const next = ok(await admin.post('/statement-imports', { entityId: w.entityId, title: '10-K wording' }), 201).id;
     ok(await admin.post(`/statement-imports/${next}/files`, { kindCode: 'INCOME', fileName: 'pl.csv',
-      content: 'Line,2025\nNet sales,500\nIncome before provision for income taxes,120\nProvision for income taxes,(20)\nNet income,100\n' }), 201);
+      content: 'Line,2025\nNet sales,500\nGross margin,300\nIncome before provision for income taxes,120\nProvision for income taxes,(20)\nConsolidated net income,100\n' }), 201);
     ok(await admin.post(`/statement-imports/${next}/files`, { kindCode: 'BALANCE', fileName: 'bs.csv',
-      content: 'Line,31/12/2025\nOther non-current liabilities,40\nOther current liabilities,30\n' }), 201);
+      content: 'Line,31/12/2025\nOther non-current liabilities,40\nOther current liabilities,30\nLoans and notes payable,10\nCurrent maturities of long-term debt,5\nShort-term borrowings,7\nOther noncurrent liabilities,9\n' }), 201);
     ok(await admin.post(`/statement-imports/${next}/auto-map`));
     const upload = ok(await admin.get(`/statement-imports/${next}`));
     const line = (key: string) => upload.lines.find((l: any) => l.line_key === key);
     assert.equal(line('income before provision for income taxes').treatment, 'IGNORE');
-    assert.equal(line('net income').treatment, 'IGNORE');
+    assert.equal(line('consolidated net income').treatment, 'IGNORE');
+    assert.equal(line('gross margin').treatment, 'IGNORE');
     assert.equal(line('provision for income taxes').treatment, 'ACCOUNT');
     const subtype = async (key: string) => (await w.db.query('SELECT subtype FROM accounts WHERE id = ?', [line(key).account_id]))[0].subtype;
     assert.equal(await subtype('other non-current liabilities'), 'OTHER_NON_CURRENT_LIABILITY');
     assert.equal(await subtype('other current liabilities'), 'OTHER_CURRENT_LIABILITY');
+    for (const debt of ['loans and notes payable', 'current maturities of long-term debt', 'short-term borrowings']) assert.equal(await subtype(debt), 'SHORT_TERM_DEBT', debt);
+    assert.equal(await subtype('other noncurrent liabilities'), 'OTHER_NON_CURRENT_LIABILITY');
+    // A new account is numbered in its kind's range, never with a placeholder code.
+    const [code] = await w.db.query('SELECT code FROM accounts WHERE id = ?', [line('short-term borrowings').account_id]);
+    assert.match(code.code, /^\d+$/);
   });
 
   it('accepts a file larger than the old 100 kB request limit', async () => {

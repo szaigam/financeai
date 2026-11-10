@@ -177,6 +177,18 @@ def import_plan(req: ImportPlanRequest) -> dict:
                 revenue_like -= target  # profit is credits less debits
             if delta != ZERO:
                 lines[account_id] = lines.get(account_id, ZERO) + delta
+        # What the balance sheet will hold once posted: every asset account's ledger balance plus what this plan moves it by,
+        # including accounts with no figure this period, whose earlier balance stays. A line that a later statement no
+        # longer shows (merged into another) keeps its old balance unless the file states 0 for it.
+        posted_assets = ZERO
+        carried: list[str] = []
+        for account_id, account in accounts.items():
+            if account.statement != "BS" or account.normal_side != "DEBIT":
+                continue
+            closing = ledger.get((account_id, end), ZERO) + planned_bs.get(account_id, ZERO)
+            posted_assets += closing
+            if (account_id, end) not in stated and (account_id, end) not in stated_debit and closing != ZERO:
+                carried.append(account_id)
         balance = sum(lines.values(), ZERO)
         if balance != ZERO:
             lines[req.retained_account_id] = lines.get(req.retained_account_id, ZERO) - balance
@@ -206,6 +218,10 @@ def import_plan(req: ImportPlanRequest) -> dict:
             _retained_roll_forward(figure, prior, end in cash_flow_periods, req.minor_units),
             _check("V9", not duplicated, note="; ".join(f"{d.statement} states this period in columns {', '.join(d.columns)}" for d in duplicated) or None),
             _check("V16", not jumps, note=f"{len(jumps)} line(s) change more than {SCALE_JUMP}-fold from the previous period; check the units." if jumps else None),
+            _check("V18", None if assets is None else abs(posted_assets - assets) <= _tolerance([assets], req.minor_units), assets, posted_assets if assets is not None else None,
+                   ("The balance sheet states no total assets line." if assets is None
+                    else f"{len(carried)} line(s) have no figure for this date and keep an earlier balance: {', '.join(carried)}. State 0 for a line the statement no longer shows."
+                    if carried and abs(posted_assets - assets) > _tolerance([assets], req.minor_units) else None)),
         ]
         periods.append({
             "checks": validation,

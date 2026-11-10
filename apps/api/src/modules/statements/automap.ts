@@ -12,10 +12,11 @@ export function splitCode(label: string) {
 
 const norm = (s: string) => s.toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim();
 
-function nextCodeFor(subtype: string, accounts: any[], taken: Set<string>) {
+/** The next free code after the highest numbered account of the kind, or from the start of the kind's range. */
+function nextCodeFor(subtype: string, accounts: any[], taken: Set<string>, start: number | null) {
   const numbers = accounts.filter((a) => a.subtype === subtype && /^\d+$/.test(a.code)).map((a) => Number(a.code));
-  if (!numbers.length) return `UP${String(taken.size + 1).padStart(4, '0')}`;
-  let next = Math.max(...numbers) + 1;
+  if (!numbers.length && start === null) return `UP${String(taken.size + 1).padStart(4, '0')}`;
+  let next = numbers.length ? Math.max(...numbers) + 1 : start!;
   while (taken.has(String(next))) next++;
   return String(next);
 }
@@ -41,7 +42,7 @@ export async function autoMap(db: Queryable, actor: Actor, upload: { id: string;
     db.query(`SELECT c.account_id, c.role_code, r.subledger_only FROM control_accounts c JOIN control_account_roles r ON r.code = c.role_code WHERE c.tenant_id = ?`, [actor.tenantId]),
   ]);
   const readMeaning = await meaningReader(db);
-  const subtypes = new Map((await db.query('SELECT code, statement, default_cash_flow_tag FROM account_subtypes')).map((s) => [s.code, s]));
+  const subtypes = new Map((await db.query('SELECT code, statement, default_cash_flow_tag, code_start FROM account_subtypes')).map((s) => [s.code, s]));
   const done = new Set(saved.map((m) => m.line_key));
   const fits = (statement: string) => kind.statement === 'TB' || statement === kind.statement;
   // A control account belongs to its process (projects, payroll, consolidation), so an uploaded line never lands on one by code.
@@ -85,7 +86,7 @@ export async function autoMap(db: Queryable, actor: Actor, upload: { id: string;
     if (!canCreate) { result.unmatched.push(line.label); continue; }
     // The file's own code where it is free, else the same code with a suffix. A line without a code takes the next number
     // after the highest code of its kind, so a new revenue account sits beside the other revenue accounts.
-    let newCode = code ?? nextCodeFor(rule.subtype_code, accounts, codes);
+    let newCode = code ?? nextCodeFor(rule.subtype_code, accounts, codes, subtype.code_start ?? null);
     for (let n = 1; codes.has(newCode); n++) newCode = `${code ?? newCode.replace(/-\d+$/, '')}-${n}`;
     const id = crypto.randomUUID();
     await db.run('INSERT INTO accounts (id, tenant_id, code, name, subtype, cash_flow_tag, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)', [

@@ -922,6 +922,9 @@ export class StatementsService implements JournalHooks {
     }) : { periods: [], nothing_to_post: true };
     const label = (id: string) => `${account.get(id)?.code} ${account.get(id)?.name}`;
     const definition = new Map(checkDefinitions.map((d) => [d.code, d]));
+    // The engine names accounts by id in its notes; people read them by code and name.
+    const named = (note: string | null) => note && accountsUsed.reduce((text: string, id: string) => text.split(id).join(label(id)), note);
+    for (const p of plan.periods) for (const c of p.checks) c.note = named(c.note);
     // A critical check that fails stops the upload from posting, with the figures that failed.
     for (const p of plan.periods) {
       for (const c of p.checks.filter((c: any) => c.status === 'FAIL' && definition.get(c.code)?.severity === 'CRITICAL')) {

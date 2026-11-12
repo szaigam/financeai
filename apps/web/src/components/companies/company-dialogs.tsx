@@ -361,6 +361,7 @@ export function DeleteCompanyDialog({ company, onClose, onDeleted }: { company: 
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => ref.current?.showModal(), []);
   const forget = useForgetCompany();
+  const { user } = useWorkspace();
   const impact = useQuery<any>({ queryKey: ['deletion-impact', company.id], queryFn: () => api(`/companies/${company.id}/deletion-impact`), retry: false, gcTime: 0 });
   const [step, setStep] = useState<'review' | 'confirm' | 'progress'>('review');
   const [typed, setTyped] = useState('');
@@ -368,7 +369,7 @@ export function DeleteCompanyDialog({ company, onClose, onDeleted }: { company: 
   const [password, setPassword] = useState('');
   const [jobId, setJobId] = useState<string | null>(null);
   const start = useMutation({
-    mutationFn: () => api<any>(`/companies/${company.id}/deletion-jobs`, { method: 'POST', body: { confirmName: typed, acknowledged: true, password } }),
+    mutationFn: () => api<any>(`/companies/${company.id}/deletion-jobs`, { method: 'POST', body: { confirmName: typed.trim(), acknowledged: true, password } }),
     onSuccess: (job) => { setJobId(job.id); setStep('progress'); },
   });
   const job = useQuery<any>({
@@ -385,7 +386,9 @@ export function DeleteCompanyDialog({ company, onClose, onDeleted }: { company: 
     window.location.replace('/workspace/clients');
   };
   const blockers: any[] = (start.error instanceof ApiError && start.error.body?.blockers) || impact.data?.blockers || [];
-  const ready = typed === company.name && ack && password.length > 0;
+  // Spaces around the name are ignored; the name itself must match exactly.
+  const nameMatches = typed.trim() === company.name;
+  const ready = nameMatches && ack && password.length > 0;
 
   let body: ReactNode;
   if (impact.error) body = <p role="alert" className="text-[13px] text-negative">{(impact.error as Error).message}</p>;
@@ -424,12 +427,20 @@ export function DeleteCompanyDialog({ company, onClose, onDeleted }: { company: 
     body = (
       <div className="space-y-3 text-[13px]">
         <Field label={`Type ${company.name} to confirm`}>
-          <input autoFocus className="field w-full" value={typed} onChange={(e) => setTyped(e.target.value)} aria-invalid={typed.length > 0 && typed !== company.name} autoComplete="off" />
+          {/* Not a username: the name and data attributes keep browsers and password managers from filling it. */}
+          <input
+            autoFocus className="field w-full" name="confirm-company-name" value={typed} onChange={(e) => setTyped(e.target.value)}
+            aria-invalid={typed.length > 0 && !nameMatches} autoComplete="off" data-1p-ignore data-lpignore="true" data-form-type="other" spellCheck={false}
+          />
+          {typed.length > 0 && !nameMatches && <p className="mt-1 text-[12px] text-negative">This must read {company.name} exactly.</p>}
         </Field>
         <label className="flex items-start gap-2">
           <input type="checkbox" className="mt-0.5" checked={ack} onChange={(e) => setAck(e.target.checked)} />
           <span>I understand that {impact.data.total.toLocaleString()} records of {company.name} will be permanently deleted and cannot be recovered.</span>
         </label>
+        {/* The password belongs to this account. Saying so in a username field (browsers read it even when hidden) stops
+            the browser putting the saved email into the confirmation box above. */}
+        <input type="text" name="username" autoComplete="username" value={user.email} readOnly hidden aria-hidden="true" />
         <Field label="Your password" hint="Deleting a company needs you to sign in again.">
           <input type="password" className="field w-full" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
         </Field>

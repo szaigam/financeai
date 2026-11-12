@@ -61,7 +61,7 @@ function TwoStep({ mfa, refresh }: { mfa: { enabled: boolean; recoveryCodesLeft:
             <p>On. {mfa.recoveryCodesLeft} recovery codes left.</p>
             <div className="mt-3 flex flex-wrap items-end gap-2">
               <Field label="Password"><input className="field w-56" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
-              <Field label="Current code"><input className="field w-32" value={code} onChange={(e) => setCode(e.target.value)} /></Field>
+              <Field label="Current code"><input className="field w-32" inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value)} /></Field>
               <button className="btn" disabled={!password} onClick={() => regenerate.mutate()}>New recovery codes</button>
               <button className="btn" disabled={!password || !code} onClick={() => disable.mutate()}>Turn off</button>
             </div>

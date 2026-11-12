@@ -154,14 +154,23 @@ export class ReportsService {
   async cashFlow(actor: Actor, q: z.infer<typeof Statement>) {
     const { entity, period } = await this.scope(actor, q.entityId, q.periodId);
     const { current } = this.ranges(entity, period, q.view, q.compare);
-    const [movements, opening, layout] = await Promise.all([
+    const [movements, opening, layout, [uploaded]] = await Promise.all([
       this.balances(actor, q.entityId, current),
       this.balances(actor, q.entityId, { to: dayBefore(current.from) }),
       this.layout('CF'),
+      this.db.query(
+        `SELECT COUNT(*) AS n FROM journals WHERE tenant_id = ? AND entity_id = ? AND source = 'STATEMENT_IMPORT' AND status = 'POSTED' AND journal_date BETWEEN ? AND ?`,
+        [actor.tenantId, q.entityId, current.from, current.to],
+      ),
     ]);
     const result = await this.calc.call('/v1/statements/cash-flow', { movements, opening });
     const labels = Object.fromEntries(layout.map((l) => [l.line_key, l.label]));
-    return { ...this.meta(entity, period, { range: current, labels }), ...result };
+    // The same rule as the ratio report: the first uploaded balance sheet states balances, so its "movements" are the
+    // whole position. The statement still reconciles, but it is not that year's cash flow, and the reader is told so.
+    const notice = opening.length === 0 && Number(uploaded.n)
+      ? 'This range holds the first uploaded balance sheet and nothing is recorded before it, so the figures below build the whole position from zero rather than showing the year\'s cash flow. Upload the previous year\'s balance sheet to see it.'
+      : null;
+    return { ...this.meta(entity, period, { range: current, labels }), ...result, notice };
   }
 
   /** Opening equity, the period's result and every journal that moved an equity account, closing to the balance sheet. */

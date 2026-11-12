@@ -424,6 +424,9 @@ export default function StatementsPage() {
         {data && tab === 'cash-flow' && (
           <>
             <div className="border-b border-line px-4 py-2"><CheckBadge ok={data.reconciled} good="Reconciles to cash accounts" bad="Does not reconcile to cash accounts" /></div>
+            {data.notice && (
+              <div role="note" className="border-b border-line bg-amber-50 px-4 py-2 text-[13px] text-amber-800">{data.notice}</div>
+            )}
             <CashFlow data={data} />
           </>
         )}

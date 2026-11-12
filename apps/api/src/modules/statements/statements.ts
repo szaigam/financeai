@@ -900,6 +900,22 @@ export class StatementsService implements JournalHooks {
     }
     const ends = [...new Set(values.map((v) => v.period_end))].sort();
     const [frequency] = await this.db.query('SELECT months FROM statement_frequencies WHERE code = ?', [upload.frequency_code]);
+    // Annual statements must end where the company's financial year ends (within a week, for 52/53-week years).
+    // Otherwise year-to-date figures and day-based ratios (DSO, DIO, DPO) would cover the wrong months, silently.
+    if (Number(frequency?.months) === 12) {
+      const startMonth = Number(entity.fiscal_year_start_month);
+      // A financial year ends on the last day of the month before it starts: Date.UTC(Y, startMonth - 1, 0).
+      const misaligned = ends.filter((end) => {
+        const y = Number(end.slice(0, 4));
+        const at = Date.parse(`${end}T00:00:00Z`);
+        return ![y, y + 1].some((Y) => Math.abs(at - Date.UTC(Y, startMonth - 1, 0)) <= 7 * 86_400_000);
+      });
+      if (misaligned.length) {
+        const month = new Intl.DateTimeFormat('en-GB', { month: 'long', timeZone: 'UTC' }).format(new Date(Date.UTC(2000, (startMonth + 10) % 12, 1)));
+        problems.push(`These are annual statements for years ending ${misaligned.join(', ')}, but ${entity.name}'s financial year ends in ${month}. `
+          + 'Year-to-date figures and day-based ratios would cover the wrong months. Change the company\'s financial year in its settings, or upload statements for its financial year.');
+      }
+    }
     const accountsUsed = [...new Set(values.map((v) => v.account_id))];
     const ledger: { account_id: string; period_end: string; debit_balance: string }[] = [];
     for (const end of ends) {

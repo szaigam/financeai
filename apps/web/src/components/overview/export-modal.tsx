@@ -63,35 +63,27 @@ export function ExportModal({ isOpen, onClose, overviewData, range }: ExportModa
         rows.push(['--- 2. BALANCE SHEET CLASSIFICATIONS ---']);
         rows.push(['Category', 'Classification', 'Amount']);
         
-        // Assets
-        rows.push(['Assets', 'Cash and Bank', bs.assets?.cash]);
+        // Exactly the classifications the engine returns (overview balance_sheet_classifications); nothing else.
+        rows.push(['Assets', 'Cash and Bank', bs.assets?.cash_and_bank]);
+        rows.push(['Assets', 'Short-Term Investments', bs.assets?.short_term_investments]);
         rows.push(['Assets', 'Trade Receivables', bs.assets?.accounts_receivable]);
         rows.push(['Assets', 'Inventory', bs.assets?.inventory]);
         rows.push(['Assets', 'Other Current Assets', bs.assets?.other_current_assets]);
         rows.push(['Assets', 'Total Current Assets', bs.assets?.total_current_assets]);
-        rows.push(['Assets', 'Property, Plant & Equipment', bs.assets?.property_plant_equipment]);
-        rows.push(['Assets', 'Intangible Assets', bs.assets?.intangible_assets]);
-        rows.push(['Assets', 'Investments', bs.assets?.investments]);
-        rows.push(['Assets', 'Other Non-Current Assets', bs.assets?.other_non_current_assets]);
         rows.push(['Assets', 'Total Non-Current Assets', bs.assets?.total_non_current_assets]);
         rows.push(['Assets', 'TOTAL ASSETS', bs.assets?.total_assets]);
 
-        // Liabilities
         rows.push(['Liabilities', 'Trade Payables', bs.liabilities?.trade_payables]);
-        rows.push(['Liabilities', 'Short-Term Borrowings', bs.liabilities?.short_term_borrowings]);
-        rows.push(['Liabilities', 'Accrued Expenses', bs.liabilities?.accrued_expenses]);
-        rows.push(['Liabilities', 'Tax Liabilities', bs.liabilities?.tax_liabilities]);
+        rows.push(['Liabilities', 'Short-Term Debt', bs.liabilities?.short_term_debt]);
+        rows.push(['Liabilities', 'Other Current Liabilities', bs.liabilities?.other_current_liabilities]);
         rows.push(['Liabilities', 'Total Current Liabilities', bs.liabilities?.total_current_liabilities]);
-        rows.push(['Liabilities', 'Long-Term Borrowings', bs.liabilities?.long_term_borrowings]);
-        rows.push(['Liabilities', 'Lease Liabilities', bs.liabilities?.lease_liabilities]);
+        rows.push(['Liabilities', 'Long-Term Debt', bs.liabilities?.long_term_debt]);
+        rows.push(['Liabilities', 'Other Non-Current Liabilities', bs.liabilities?.other_non_current_liabilities]);
         rows.push(['Liabilities', 'Total Non-Current Liabilities', bs.liabilities?.total_non_current_liabilities]);
         rows.push(['Liabilities', 'TOTAL LIABILITIES', bs.liabilities?.total_liabilities]);
 
-        // Equity
-        rows.push(['Equity', 'Share Capital', bs.equity?.share_capital]);
-        rows.push(['Equity', 'Reserves', bs.equity?.reserves]);
-        rows.push(['Equity', 'Retained Earnings', bs.equity?.retained_earnings]);
-        rows.push(['Equity', 'Current Year Earnings', bs.equity?.current_year_earnings]);
+        rows.push(['Equity', 'Share Capital and Reserves', bs.equity?.share_capital_reserves]);
+        rows.push(['Equity', 'Current Period Earnings', bs.equity?.current_period_earnings]);
         rows.push(['Equity', 'TOTAL EQUITY', bs.equity?.total_equity]);
 
         // Reconciliation

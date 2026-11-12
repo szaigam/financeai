@@ -44,6 +44,8 @@ import { DupontAnalysisView } from './dupont-analysis-view';
 import { RatioAiAnalyst } from './ratio-ai-analyst';
 import { RatioDetailDrawer } from './ratio-detail-drawer';
 import { RatioExportModal } from './ratio-export-modal';
+import { RatioGrowthTable } from './ratio-growth-table';
+import { RatioInsightsPanel } from './ratio-insights-panel';
 import { RatioKpiGrid } from './ratio-kpi-grid';
 import { RatioRegisterTable } from './ratio-register-table';
 import { RatioTrendCharts } from './ratio-trend-charts';
@@ -174,77 +176,74 @@ export function FinancialRatiosDashboard({
   const healthScore = health?.score ? Number(health.score) : null;
 
   // Radar chart data for DuPont / Returns
-  const radarIndicators = [
-    { name: 'Operating Margin', max: 50 },
-    { name: 'Asset Turnover', max: 3 },
-    { name: 'Equity Multiplier', max: 5 },
-    { name: 'Current Ratio', max: 4 },
-    { name: 'Cash Conversion', max: 2 },
-  ];
-  const radarValues = [
-    Math.max(0, Math.min(50, Number(ratioByKey('ebit_margin')?.value ?? 0))),
-    Math.max(0, Math.min(3, Number(ratioByKey('asset_turnover')?.value ?? 0))),
-    Math.max(0, Math.min(5, Number(measures.total_equity ? Number(measures.total_assets) / Number(measures.total_equity) : 1))),
-    Math.max(0, Math.min(4, Number(ratioByKey('current_ratio')?.value ?? 0))),
-    Math.max(0, Math.min(2, Number(ratioByKey('cash_conversion')?.value ?? 1))),
-  ];
+  // A ratio counts only when the engine calculated it; a missing input is never replaced by a stand-in value.
+  const available = (key: string): number | null => {
+    const r = ratioByKey(key);
+    return r && r.status !== 'NOT_AVAILABLE' && r.value !== null && r.value !== undefined ? Number(r.value) : null;
+  };
+  const radarAxes = [
+    { key: 'ebit_margin', name: 'Operating Margin', max: 50 },
+    { key: 'asset_turnover', name: 'Asset Turnover', max: 3 },
+    { key: 'equity_multiplier', name: 'Equity Multiplier', max: 5 },
+    { key: 'current_ratio', name: 'Current Ratio', max: 4 },
+    { key: 'cash_conversion', name: 'Cash Conversion', max: 2 },
+  ].filter((a) => available(a.key) !== null);
+  const radarIndicators = radarAxes.map(({ name, max }) => ({ name, max }));
+  const radarValues = radarAxes.map((a) => Math.max(0, Math.min(a.max, available(a.key)!)));
 
-  // Deterministic Financial Risk Heatmap derived from MariaDB & Python Calc Engine
-  const cr = Number(ratioByKey('current_ratio')?.value ?? 0);
-  const de = Number(ratioByKey('debt_to_equity')?.value ?? 0);
-  const ic = Number(ratioByKey('interest_cover')?.value ?? 0);
-  const cc = Number(ratioByKey('cash_conversion')?.value ?? 1);
-
+  // Risk bands from the calculated ratios. A ratio the engine could not calculate is left out, not scored as zero.
+  type Level = 'LOW' | 'MEDIUM' | 'HIGH';
+  const band = (low: boolean, medium: boolean): Level => (low ? 'LOW' : medium ? 'MEDIUM' : 'HIGH');
+  const cr = available('current_ratio');
+  const de = available('debt_to_equity');
+  const ic = available('interest_cover');
+  const cc = available('cash_conversion');
   const riskItems: RiskItem[] = [
-    {
+    cr !== null && {
       category: 'Liquidity Exposure',
       name: 'Short-Term Liquidity Buffer',
       score: cr >= 1.5 ? 92 : cr >= 1.0 ? 68 : 35,
-      level: (cr >= 1.5 ? 'LOW' : cr >= 1.0 ? 'MEDIUM' : 'HIGH') as 'LOW' | 'MEDIUM' | 'HIGH',
-      valueDisplay: `${cr > 0 ? cr.toFixed(2) : '—'}x CR`,
+      level: band(cr >= 1.5, cr >= 1.0),
+      valueDisplay: `${cr.toFixed(2)}x CR`,
       thresholdDisplay: '> 1.50x',
-      rationale:
-        cr >= 1.5
-          ? 'Adequate current assets buffer to meet maturing short-term obligations.'
-          : 'Liquidity buffer under pressure; monitor receivables collection pacing.',
+      rationale: cr >= 1.5
+        ? 'Current assets cover current liabilities at least 1.5 times.'
+        : 'Current assets cover current liabilities less than 1.5 times.',
     },
-    {
+    de !== null && {
       category: 'Solvency & Leverage',
       name: 'Capital Leverage Risk',
       score: de <= 1.5 ? 88 : de <= 2.5 ? 55 : 28,
-      level: (de <= 1.5 ? 'LOW' : de <= 2.5 ? 'MEDIUM' : 'HIGH') as 'LOW' | 'MEDIUM' | 'HIGH',
-      valueDisplay: `${de > 0 ? de.toFixed(2) : '—'}x D/E`,
+      level: band(de <= 1.5, de <= 2.5),
+      valueDisplay: `${de.toFixed(2)}x D/E`,
       thresholdDisplay: '< 1.50x',
-      rationale:
-        de <= 1.5
-          ? 'Conservative debt-to-equity leverage protecting balance sheet resilience.'
-          : 'Elevated debt relative to equity base; review long-term borrowing terms.',
+      rationale: de <= 1.5
+        ? 'Debt is no more than 1.5 times equity.'
+        : 'Debt is more than 1.5 times equity.',
     },
-    {
+    ic !== null && {
       category: 'Debt Service',
       name: 'Operating Interest Coverage',
       score: ic >= 3.0 ? 95 : ic >= 1.5 ? 70 : 30,
-      level: (ic >= 3.0 ? 'LOW' : ic >= 1.5 ? 'MEDIUM' : 'HIGH') as 'LOW' | 'MEDIUM' | 'HIGH',
-      valueDisplay: `${ic > 0 ? ic.toFixed(1) : '—'}x EBIT/Int`,
+      level: band(ic >= 3.0, ic >= 1.5),
+      valueDisplay: `${ic.toFixed(1)}x EBIT/Int`,
       thresholdDisplay: '> 3.0x',
-      rationale:
-        ic >= 3.0
-          ? 'Operating earnings comfortably cover debt servicing obligations.'
-          : 'Earnings margin provides thin cushion against recurring finance charges.',
+      rationale: ic >= 3.0
+        ? 'Operating profit covers interest at least three times.'
+        : 'Operating profit covers interest less than three times.',
     },
-    {
+    cc !== null && {
       category: 'Cash Quality',
       name: 'Operating Cash Conversion',
       score: cc >= 0.9 ? 90 : cc >= 0.6 ? 65 : 40,
-      level: (cc >= 0.9 ? 'LOW' : cc >= 0.6 ? 'MEDIUM' : 'HIGH') as 'LOW' | 'MEDIUM' | 'HIGH',
-      valueDisplay: `${cc > 0 ? cc.toFixed(2) : '—'}x Cash/NI`,
+      level: band(cc >= 0.9, cc >= 0.6),
+      valueDisplay: `${cc.toFixed(2)}x Cash/NI`,
       thresholdDisplay: '> 0.85x',
-      rationale:
-        cc >= 0.9
-          ? 'Operating cash generation aligns closely with reported accounting net income.'
-          : 'Working capital absorption creates a drag between net income and cash realization.',
+      rationale: cc >= 0.9
+        ? 'Operating cash flow is at least 90% of net income.'
+        : 'Operating cash flow is below 90% of net income.',
     },
-  ];
+  ].filter((x): x is RiskItem => Boolean(x));
 
   return (
     <div className="space-y-6 pb-12">
@@ -372,25 +371,33 @@ export function FinancialRatiosDashboard({
                 info="Weighted multi-factor score synthesized across Liquidity, Solvency, Profitability, and Efficiency."
               >
                 <div className="flex flex-wrap items-center gap-6 py-2">
-                  <div className="size-36 shrink-0">
-                    <GaugeChart
-                      value={healthScore ?? 0}
-                      title="Health Index"
-                      height={140}
-                    />
-                  </div>
+                  {healthScore !== null && (
+                    <div className="size-36 shrink-0">
+                      <GaugeChart value={healthScore} title="Health Index" height={140} />
+                    </div>
+                  )}
                   <div className="flex-1 min-w-[200px] space-y-2">
                     <div className="flex items-center gap-2">
                       <span className="text-[18px] font-bold text-slate-900">
-                        {health?.band || 'Scored Index'}
+                        {health?.band || 'Not scored'}
                       </span>
                       <span className="rounded-full bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-[11px] font-bold text-indigo-700">
-                        {healthScore !== null ? `${healthScore}/100 Points` : 'Pending'}
+                        {healthScore !== null ? `${healthScore}/100 Points` : 'Too little measured'}
                       </span>
                     </div>
-                    <p className="text-[12px] text-slate-600 leading-relaxed">
-                      Evaluated deterministically from posted double-entry journal records. Demonstrates baseline balance sheet solvency and operating margin retention.
-                    </p>
+                    {health?.reason && <p className="text-[12px] text-slate-600 leading-relaxed">{health.reason}</p>}
+                    {Array.isArray(health?.components) && (
+                      <ul className="space-y-1 text-[12px]">
+                        {health.components.map((c: any) => (
+                          <li key={c.key} className="flex justify-between gap-3">
+                            <span className="text-slate-600">{c.label}</span>
+                            <span className="tabular text-slate-800">
+                              {c.score === null ? <span className="text-ink-2">Not measured</span> : `${c.score} of ${c.weight}`}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                   </div>
                 </div>
               </Panel>
@@ -401,6 +408,9 @@ export function FinancialRatiosDashboard({
                 icon={TrendingUp}
                 info="Visualizes relative strength across margins, turnover, leverage, and liquidity."
               >
+                {radarIndicators.length < 3 ? (
+                  <p className="py-8 text-center text-[13px] text-ink-2">Fewer than three of these ratios can be calculated from the figures posted.</p>
+                ) : (
                 <div className="h-[220px] w-full">
                   <RadarChart
                     indicators={radarIndicators}
@@ -413,11 +423,22 @@ export function FinancialRatiosDashboard({
                     height={220}
                   />
                 </div>
+                )}
               </Panel>
             </div>
 
             {/* Financial Risk Heatmap */}
-            <FinancialRiskHeatmap risks={riskItems} />
+            <RatioInsightsPanel insights={rData.insights} onSelectRatio={(key) => setSelectedRatioKey(key)} />
+
+            <RatioGrowthTable
+              growth={rData.growth}
+              labels={rData.measure_labels || []}
+              unavailable={rData.unavailable}
+              currentLabel={rData.current_range ? `${rData.current_range.from} to ${rData.current_range.to}` : 'Current'}
+              previousLabel={prevLabel}
+            />
+
+            {riskItems.length > 0 && <FinancialRiskHeatmap risks={riskItems} />}
 
             {/* AI Ratio Intelligence Analyst */}
             <RatioAiAnalyst

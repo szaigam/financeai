@@ -236,20 +236,24 @@ export function CompanyWizard({ onClose }: { onClose: () => void }) {
 
 /** Edits a company through PATCH /entities/:id. The functional currency is offered only while the company has no journals. */
 export function CompanyEditDrawer({ company, hasJournals, onClose }: { company: any; hasJournals: boolean; onClose: () => void }) {
-  const { jurisdictions, standards, currencies } = useWorkspace();
+  const { jurisdictions, standards, currencies, user } = useWorkspace();
   const options = useCompanyOptions().data;
   const refresh = useRefreshCompanies();
-  const [form, setForm] = useState<Profile & { jurisdictionCode: string; standardCode: string; functionalCurrency: string }>({
+  const savedStart = String(company.fiscal_year_start_month ?? '');
+  const [form, setForm] = useState<Profile & { jurisdictionCode: string; standardCode: string; functionalCurrency: string; fiscalYearStartMonth: string }>({
     name: company.name ?? '', legalName: company.legal_name ?? '', registrationNumber: company.registration_number ?? '',
     companyTypeCode: company.company_type_code ?? '', industryCode: company.industry_code ?? '', addressLine: company.address_line ?? '',
     city: company.city ?? '', postalCode: company.postal_code ?? '', contactEmail: company.contact_email ?? '', contactPhone: company.contact_phone ?? '',
     timeZone: company.time_zone ?? '', jurisdictionCode: company.jurisdiction_code, standardCode: company.standard_code ?? '', functionalCurrency: company.functional_currency,
+    fiscalYearStartMonth: savedStart,
   });
   const set = (key: keyof typeof form) => (e: { target: { value: string } }) => setForm({ ...form, [key]: e.target.value });
   const save = useMutation({
     mutationFn: () => {
-      const { functionalCurrency, ...rest } = form;
-      return api(`/entities/${company.id}`, { method: 'PATCH', body: hasJournals ? rest : { ...rest, functionalCurrency } });
+      const { functionalCurrency, fiscalYearStartMonth, ...rest } = form;
+      // Sent only when changed: the server refuses a new financial year once a period is closed.
+      const year = fiscalYearStartMonth && fiscalYearStartMonth !== savedStart ? { fiscalYearStartMonth: Number(fiscalYearStartMonth) } : {};
+      return api(`/entities/${company.id}`, { method: 'PATCH', body: { ...rest, ...year, ...(hasJournals ? {} : { functionalCurrency }) } });
     },
     onSuccess: async () => { await refresh(); onClose(); },
   });
@@ -273,9 +277,16 @@ export function CompanyEditDrawer({ company, hasJournals, onClose }: { company: 
               {currencies.map((c) => <option key={c.code} value={c.code}>{c.code} {c.name}</option>)}
             </select>
           </Field>
+          {savedStart && (
+            <Field label="Financial year starts" hint="Can change until a period is closed. Year-to-date figures and uploaded statements follow it.">
+              <select className="field w-full" value={form.fiscalYearStartMonth} onChange={set('fiscalYearStartMonth')}>
+                {Array.from({ length: 12 }, (_, i) => <option key={i + 1} value={i + 1}>{monthName(i + 1, user.locale)}</option>)}
+              </select>
+            </Field>
+          )}
         </div>
         <ContactFields form={form} set={set} />
-        <p className="text-[12px] text-ink-2">Changing settings never changes recorded transactions. The financial year start is fixed once periods exist.</p>
+        <p className="text-[12px] text-ink-2">Changing settings never changes recorded transactions.</p>
         <FormError error={save.error} />
         <div className="flex justify-end gap-2 border-t border-line pt-4">
           <button type="button" className="btn" onClick={onClose}>Cancel</button>

@@ -106,7 +106,10 @@ export function BalanceSheetAndCashFlow({
           { name: 'Cash & Bank', value: Number(a.cash_and_bank ?? 0) },
           { name: 'Accounts Receivable', value: Number(a.accounts_receivable ?? 0) },
           { name: 'Inventory', value: Number(a.inventory ?? 0) },
-          { name: 'Non-Current Assets (PPE)', value: Number(a.total_non_current_assets ?? 0) },
+          // Every current asset class, so the boxes add up to total assets.
+          { name: 'Short-Term Investments', value: Number(a.short_term_investments ?? 0) },
+          { name: 'Other Current Assets', value: Number(a.other_current_assets ?? 0) },
+          { name: 'Non-Current Assets', value: Number(a.total_non_current_assets ?? 0) },
         ].filter((x) => x.value > 0),
       },
       {

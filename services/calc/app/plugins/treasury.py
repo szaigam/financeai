@@ -18,6 +18,7 @@ from ..statements import (
 router = APIRouter()
 RATIO_PLACES = 4
 HUNDRED = Decimal(100)
+ONE = Decimal(1)
 
 
 def _opt(value: Decimal | None) -> str | None:
@@ -40,6 +41,12 @@ def _flows(movements: list[Row], extras: dict[str, Decimal]) -> dict[str, Decima
         "finance_cost": totals.get("FINANCE_COST", ZERO), "tax": totals.get("TAX", ZERO),
         "operating_cash_flow": ocf, "free_cash_flow": ocf + cfi, "accruals": profit["net_income"] - ocf,
         "debt_service": totals.get("FINANCE_COST", ZERO) + extras.get("principal_repaid", ZERO),
+        # Costs before tax, for expense growth.
+        "total_expenses": totals.get("COGS", ZERO) + totals.get("OPEX", ZERO) + totals.get("DEPRECIATION", ZERO) + totals.get("FINANCE_COST", ZERO),
+        # Day-to-day costs paid in cash, for the defensive interval.
+        "cash_operating_costs": totals.get("COGS", ZERO) + totals.get("OPEX", ZERO),
+        # Operating profit after tax at the company's own effective rate (tax ÷ profit before tax); see _unavailable.
+        "nopat": profit["ebit"] * (ONE - totals.get("TAX", ZERO) / profit["profit_before_tax"]) if profit["profit_before_tax"] > ZERO else ZERO,
     }
 
 
@@ -52,11 +59,35 @@ def _positions(closing: list[Row]) -> dict[str, Decimal]:
     cash = _cash_total(closing)
     debt = sum((signed(r) for r in closing if r.is_debt), ZERO)
     inventory = subtype("INVENTORY")
+    investments = subtype("SHORT_TERM_INVESTMENT")
     return {
         **position, "cash": cash, "receivables": subtype("RECEIVABLES"), "inventory": inventory, "payables": subtype("PAYABLES"),
-        "quick_assets": position["current_assets"] - inventory, "total_debt": debt, "net_debt": debt - cash,
+        "quick_assets": position["current_assets"] - inventory, "total_debt": debt,
+        # Net debt is debt less cash and short-term investments, the liquid assets that could repay it.
+        "net_debt": debt - cash - subtype("SHORT_TERM_INVESTMENT"),
         "working_capital": position["current_assets"] - position["current_liabilities"],
+        "short_term_investments": investments, "liquid_assets": cash + investments,
+        "defensive_assets": cash + investments + subtype("RECEIVABLES"),
+        "non_current_assets": position["total_assets"] - position["current_assets"],
+        "capital_employed": position["total_assets"] - position["current_liabilities"],
+        # Debt plus equity, less cash and short-term investments: the capital the operations use.
+        "invested_capital": debt + position["total_equity"] - cash - investments,
     }
+
+
+def _unavailable(flows: dict[str, Decimal], positions: dict[str, Decimal], extras: dict[str, Decimal]) -> dict[str, str]:
+    """Measures that cannot be worked out from what was recorded, with the reason, so no ratio shows a guess."""
+    out: dict[str, str] = {}
+    if flows["profit_before_tax"] <= ZERO:
+        out["nopat"] = "Profit before tax is not positive, so there is no effective tax rate to apply to operating profit."
+    if "principal_repaid" not in extras and positions["total_debt"] != ZERO:
+        out["debt_service"] = "Principal repayments are not recorded for this company (record them under Treasury, debt), so debt service cannot be measured."
+    if extras.get("opening_unknown"):
+        reason = ("This range holds the first uploaded balance sheet and nothing is recorded before it, so its figures are balances, "
+                  "not movements, and no cash flow can be derived. Upload the previous year's balance sheet to measure it.")
+        for key in ("operating_cash_flow", "free_cash_flow", "accruals"):
+            out[key] = reason
+    return out
 
 
 class RatioDefinition(BaseModel):
@@ -75,6 +106,15 @@ class RatioDefinition(BaseModel):
     lower_is_better: bool = False
     review_below: Amount | None = None
     review_above: Amount | None = None
+    notable_change_pct: Amount | None = None
+
+
+class MeasureRule(BaseModel):
+    measure_key: str
+    label: str
+    in_growth: bool = False
+    notable_growth_pct: Amount | None = None
+    rise_is_bad: bool = False
 
 
 class Composition(BaseModel):
@@ -119,10 +159,12 @@ class RangeData(BaseModel):
 
 
 def _context(data: RangeData) -> dict:
+    flows, positions = _flows(data.movements, data.extras), _positions(data.closing)
     return {
-        "flows": _flows(data.movements, data.extras), "positions": _positions(data.closing),
+        "flows": flows, "positions": positions,
         "opening": _positions(data.opening) if data.has_opening else None,
         "days": (date.fromisoformat(data.end) - date.fromisoformat(data.start)).days + 1,
+        "unavailable": _unavailable(flows, positions, data.extras),
     }
 
 
@@ -136,6 +178,9 @@ def _measure(ctx: dict, key: str, average: bool) -> tuple[Decimal, bool]:
 
 
 def _ratio_value(d: RatioDefinition, ctx: dict) -> dict:
+    missing = next((ctx["unavailable"][k] for k in (d.numerator_key, d.denominator_key) if k in ctx["unavailable"]), None)
+    if missing:
+        return {"numerator": None, "denominator": None, "averaged": False, "value": None, "reason": missing}
     numerator, avg_n = _measure(ctx, d.numerator_key, d.use_average)
     denominator, avg_d = _measure(ctx, d.denominator_key, d.use_average)
     averaged = avg_n or avg_d
@@ -147,7 +192,8 @@ def _ratio_value(d: RatioDefinition, ctx: dict) -> dict:
     value = numerator / denominator * d.multiplier
     if d.times_days:
         value *= ctx["days"]
-    return {**base, "value": quantize(value, RATIO_PLACES), "reason": None}
+    # The unrounded value is kept for ratios composed of others (the cash conversion cycle), so they round once.
+    return {**base, "value": quantize(value, RATIO_PLACES), "raw": value, "reason": None}
 
 
 def _all_ratios(defs: list[RatioDefinition], compositions: list[Composition], ctx: dict) -> dict[str, dict]:
@@ -156,14 +202,14 @@ def _all_ratios(defs: list[RatioDefinition], compositions: list[Composition], ct
         if d.ratio_key in results:
             continue
         parts = [c for c in compositions if c.ratio_key == d.ratio_key]
-        values = [results.get(c.component_key, {}).get("value") for c in parts]
+        values = [results.get(c.component_key, {}).get("raw", results.get(c.component_key, {}).get("value")) for c in parts]
         if not parts or any(v is None for v in values):
             results[d.ratio_key] = {
                 "numerator": None, "denominator": None, "averaged": False, "value": None, "reason": "A component is not available.",
             }
         else:
             total = sum((c.sign * v for c, v in zip(parts, values)), ZERO)
-            results[d.ratio_key] = {"numerator": None, "denominator": None, "averaged": False, "value": total, "reason": None}
+            results[d.ratio_key] = {"numerator": None, "denominator": None, "averaged": False, "value": quantize(total, RATIO_PLACES), "reason": None}
     return results
 
 
@@ -205,6 +251,85 @@ class RatiosRequest(BaseModel):
     current: RangeData
     comparative: RangeData
     peers: list[Peer] = []
+    measure_rules: list[MeasureRule] = []
+
+
+def _span(data: RangeData) -> str:
+    return data.label or f"{data.start} to {data.end}"
+
+
+def _fmt(value: Decimal, places: int = 2) -> str:
+    return f"{quantize(value, places):,}"
+
+
+def _insights(req: RatiosRequest, rows: list[dict], growth: dict) -> list[dict]:
+    """Statements of fact about the figures, from thresholds held in the database. Each cites the figure, the periods,
+    the formula and the threshold that made it notable, so a reader can check it. Nothing is estimated."""
+    now, before = _span(req.current), _span(req.comparative)
+    defs = {d.ratio_key: d for d in req.definitions}
+    out: list[dict] = []
+
+    def cite(**k) -> dict:
+        return {"period": now, "comparative_period": before, "source": f"Posted journals, {before} and {now}", **k}
+
+    # 1. Ratios outside their review limits.
+    for r in rows:
+        d = defs[r["ratio_key"]]
+        if r["value"] is None or not r["review"]:
+            continue
+        value = Decimal(r["value"])
+        below = d.review_below is not None and value < d.review_below
+        limit = d.review_below if below else d.review_above
+        out.append(cite(
+            kind="REVIEW", severity="warning", subject=d.ratio_key, label=d.label, value=r["value"], comparative=r["comparative"],
+            threshold=to_storage(limit), formula=d.formula,
+            text=f"{d.label} is {_fmt(value)}{d.suffix} for {now}, {'below' if below else 'above'} the review limit of {_fmt(limit)}{d.suffix}.",
+        ))
+    # 2. Ratios that moved notably against the comparative range.
+    for r in rows:
+        d = defs[r["ratio_key"]]
+        if d.notable_change_pct is None or r["value"] is None or r["comparative"] is None:
+            continue
+        value, prior = Decimal(r["value"]), Decimal(r["comparative"])
+        change = pct_change(value, prior)
+        if prior == ZERO or change is None or abs(change) < d.notable_change_pct:
+            continue
+        rising = value > prior
+        improved = rising != d.lower_is_better
+        out.append(cite(
+            kind="RATIO_CHANGE", severity="positive" if improved else "warning", subject=d.ratio_key, label=d.label,
+            value=r["value"], comparative=r["comparative"], change=r["change"], change_pct=format(change, "f"),
+            threshold=to_storage(d.notable_change_pct), formula=d.formula,
+            text=f"{d.label} {'rose' if rising else 'fell'} from {_fmt(prior)}{d.suffix} in {before} to {_fmt(value)}{d.suffix} in {now}"
+                 f" ({'an improvement' if improved else 'a deterioration'}).",
+        ))
+    # 3. Measures that grew or shrank notably.
+    for m in req.measure_rules:
+        g = growth.get(m.measure_key)
+        if not m.in_growth or m.notable_growth_pct is None or g is None or g["change_pct"] is None:
+            continue
+        pct = Decimal(g["change_pct"])
+        if abs(pct) < m.notable_growth_pct:
+            continue
+        rising = pct > ZERO
+        out.append(cite(
+            kind="GROWTH", severity="warning" if rising == m.rise_is_bad else "positive", subject=m.measure_key, label=m.label,
+            value=g["current"], comparative=g["comparative"], change=g["change"], change_pct=g["change_pct"],
+            threshold=to_storage(m.notable_growth_pct), formula="(current − comparative) ÷ comparative × 100",
+            text=f"{m.label} {'grew' if rising else 'fell'} {abs(pct)}%, from {_fmt(Decimal(g['comparative']), 0)} in {before}"
+                 f" to {_fmt(Decimal(g['current']), 0)} in {now}.",
+        ))
+    # 4. What could not be measured, grouped by reason, so a gap is never silent.
+    missing: dict[str, list[str]] = {}
+    for r in rows:
+        if r["value"] is None and r["reason"]:
+            missing.setdefault(r["reason"], []).append(defs[r["ratio_key"]].label)
+    for reason, labels in missing.items():
+        out.append(cite(
+            kind="NOT_AVAILABLE", severity="info", subject=None, label=", ".join(labels), formula=None,
+            text=f"Not calculated for {now}: {', '.join(labels)}. {reason}",
+        ))
+    return out
 
 
 @router.post("/v1/analysis/ratios")
@@ -231,9 +356,24 @@ def ratios(req: RatiosRequest) -> dict:
                 for x in req.peers if x.ratio_key == d.ratio_key
             ],
         })
-    measures = {k: to_storage(v) for k, v in {**cur_ctx["flows"], **cur_ctx["positions"]}.items()}
-    comparative_measures = {k: to_storage(v) for k, v in {**cmp_ctx["flows"], **cmp_ctx["positions"]}.items()}
+    measures = {k: None if k in cur_ctx["unavailable"] else to_storage(v) for k, v in {**cur_ctx["flows"], **cur_ctx["positions"]}.items()}
+    comparative_measures = {k: None if k in cmp_ctx["unavailable"] else to_storage(v) for k, v in {**cmp_ctx["flows"], **cmp_ctx["positions"]}.items()}
+    # Growth of every measure from the comparative range to the current one. A change from zero or a negative base
+    # has no meaningful percentage, so only the amount is given.
+    growth = {}
+    for k in measures:
+        if measures[k] is None or comparative_measures[k] is None:
+            continue
+        now, before = Decimal(measures[k]), Decimal(comparative_measures[k])
+        growth[k] = {
+            "current": measures[k], "comparative": comparative_measures[k], "change": to_storage(now - before),
+            "change_pct": None if before <= ZERO else format(quantize((now - before) / before * HUNDRED, 2), "f"),
+        }
     return {
+        "growth": growth,
+        "insights": _insights(req, rows, growth),
+        "unavailable": cur_ctx["unavailable"],
+        "comparative_unavailable": cmp_ctx["unavailable"],
         "ratios": rows,
         "measures": measures,
         "comparative_measures": comparative_measures,

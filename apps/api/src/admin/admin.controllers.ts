@@ -47,6 +47,11 @@ const EntityPatch = z.object({
   standardCode: z.string().min(1).optional(),
   /** Allowed only while the company has no journals, so no recorded amount changes meaning. */
   functionalCurrency: z.string().length(3).optional(),
+  /**
+   * Allowed while no period is closed. Periods are calendar months and stay as they are; only where the financial
+   * year starts moves, which changes year-to-date ranges and the year boundaries reports use.
+   */
+  fiscalYearStartMonth: z.coerce.number().int().min(1).max(12).optional(),
 }).merge(EntityProfile.partial());
 
 /** Master references and the one-registration-number-per-country rule, checked before any write. */
@@ -177,13 +182,29 @@ export class EntitiesController {
       const [{ n }] = await this.db.query('SELECT COUNT(*) AS n FROM journals WHERE entity_id = ?', [id]);
       if (Number(n)) throw new UnprocessableEntityException('The functional currency cannot change once the company has journals, because every recorded amount is in it.');
     }
+    const fyChanges = input.fiscalYearStartMonth !== undefined && input.fiscalYearStartMonth !== Number(entity.fiscal_year_start_month);
+    if (fyChanges) {
+      const [{ n }] = await this.db.query(`SELECT COUNT(*) AS n FROM accounting_periods WHERE entity_id = ? AND status = 'CLOSED'`, [id]);
+      if (Number(n)) throw new UnprocessableEntityException('The financial year cannot change once a period is closed. Reopen the closed periods first.');
+    }
     const changes = ([
       ['name', input.name], ['jurisdiction_code', input.jurisdictionCode], ['standard_code', input.standardCode], ['functional_currency', input.functionalCurrency],
+      ['fiscal_year_start_month', fyChanges ? input.fiscalYearStartMonth : undefined],
       ...Object.entries(ENTITY_PROFILE_COLUMNS).map(([key, column]) => [column, (input as Record<string, unknown>)[key]]),
     ] as [string, unknown][]).filter(([, v]) => v !== undefined);
     await this.db.tx(async (tx) => {
       if (changes.length) {
         await tx.run(`UPDATE legal_entities SET ${changes.map(([c]) => `${c} = ?`).join(', ')}, updated_at = ? WHERE id = ?`, [...changes.map(([, v]) => v), timestamp(), id]);
+      }
+      if (fyChanges) {
+        // Every financial year that the existing periods touch, under the new start, gets all twelve months.
+        const [range] = await tx.query('SELECT MIN(start_date) AS first, MAX(end_date) AS last FROM accounting_periods WHERE entity_id = ?', [id]);
+        if (range?.first) {
+          const startMonth = input.fiscalYearStartMonth!;
+          const from = fiscalYearStartFor(new Date(`${String(range.first).slice(0, 10)}T00:00:00Z`), startMonth);
+          const to = fiscalYearStartFor(new Date(`${String(range.last).slice(0, 10)}T00:00:00Z`), startMonth);
+          for (let year = from; year <= to; year++) await generatePeriods(tx, actor.tenantId, id, year, startMonth);
+        }
       }
       const before = Object.fromEntries(changes.map(([c]) => [c, entity[c] ?? null]));
       await audit(tx, actor, 'entity.updated', 'entity', id, { before, after: Object.fromEntries(changes) });

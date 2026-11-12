@@ -81,20 +81,27 @@ export class AnalysisService {
   }
 
   private async rangeData(actor: Actor, entityId: string, range: Range, label = '') {
-    const [movements, closing, opening, repaid] = await Promise.all([
+    const [movements, closing, opening, repaid, uploaded] = await Promise.all([
       this.balances(actor, entityId, range.to, range.from),
       this.balances(actor, entityId, range.to),
       this.balances(actor, entityId, dayBefore(range.from)),
       this.db.query(
-        `SELECT COALESCE(SUM(principal), 0) AS total FROM debt_transactions
-         WHERE entity_id = ? AND kind = 'REPAYMENT' AND status = 'POSTED' AND txn_date BETWEEN ? AND ?`,
+        // Whether the company keeps debt records at all: without them, repayments are unknown rather than zero.
+        `SELECT COALESCE(SUM(CASE WHEN kind = 'REPAYMENT' AND status = 'POSTED' AND txn_date BETWEEN ? AND ? THEN principal END), 0) AS total, COUNT(*) AS records
+         FROM debt_transactions WHERE entity_id = ?`,
+        [range.from, range.to, entityId],
+      ),
+      // Uploaded statements in the range. With nothing recorded before it, the first uploaded balance sheet states
+      // balances rather than movements, so a cash flow for the range cannot be derived from it.
+      this.db.query(
+        `SELECT COUNT(*) AS n FROM journals WHERE entity_id = ? AND source = 'STATEMENT_IMPORT' AND status = 'POSTED' AND journal_date BETWEEN ? AND ?`,
         [entityId, range.from, range.to],
       ),
     ]);
-    return {
-      label, start: range.from, end: range.to, movements, closing, opening, has_opening: opening.length > 0,
-      extras: { principal_repaid: repaid[0].total },
-    };
+    const extras: Record<string, string> = {};
+    if (Number(repaid[0].records)) extras.principal_repaid = repaid[0].total;
+    if (opening.length === 0 && Number(uploaded[0].n)) extras.opening_unknown = '1';
+    return { label, start: range.from, end: range.to, movements, closing, opening, has_opening: opening.length > 0, extras };
   }
 
   private async definitions() {
@@ -122,15 +129,20 @@ export class AnalysisService {
   /** Every ratio for one view of a period. Covenant tests read their values from here too, so a covenant can never disagree with this report. */
   async ratioReport(actor: Actor, entity: any, period: any, view: string, compare: string) {
     const { current, comparative } = ranges(entity, period, view, compare);
-    const [{ definitions, compositions }, dupont, peers, cur, cmp, categories, bases] = await Promise.all([
+    const [{ definitions, compositions }, dupont, peers, cur, cmp, categories, bases, measureLabels] = await Promise.all([
       this.definitions(), this.dupontModels(),
       this.db.query('SELECT id, ratio_key, peer_name, period_label, value, source_note FROM peer_benchmarks WHERE entity_id = ? ORDER BY created_at', [entity.id]),
       this.rangeData(actor, entity.id, current), this.rangeData(actor, entity.id, comparative),
       this.db.query('SELECT code, label FROM ratio_categories ORDER BY sort_order'),
       this.db.query('SELECT code, label, description FROM figure_bases ORDER BY sort_order'),
+      // Labels, order and insight thresholds for the year-on-year table; which measures appear is set in the table, not in code.
+      this.db.query('SELECT measure_key, label, in_growth, notable_growth_pct, rise_is_bad FROM analysis_measures ORDER BY sort_order'),
     ]);
-    const result = await this.calc.call('/v1/analysis/ratios', { definitions, compositions, dupont, current: cur, comparative: cmp, peers });
-    return { ...this.meta(entity, period, current, comparative), ...result, categories, bases };
+    const measureRules = measureLabels.map((m: any) => ({ ...m, in_growth: Boolean(m.in_growth), rise_is_bad: Boolean(m.rise_is_bad) }));
+    const result = await this.calc.call('/v1/analysis/ratios', {
+      definitions, compositions, dupont, current: cur, comparative: cmp, peers, measure_rules: measureRules,
+    });
+    return { ...this.meta(entity, period, current, comparative), ...result, categories, bases, measure_labels: measureRules };
   }
 
   async ratios(actor: Actor, q: z.infer<typeof Analysis>) {

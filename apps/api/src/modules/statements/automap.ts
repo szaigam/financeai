@@ -65,7 +65,10 @@ export async function autoMap(db: Queryable, actor: Actor, upload: { id: string;
     if (done.has(line.line_key)) continue;
     const { code, name } = splitCode(line.label);
     const plain = norm(name);
-    const isMemoOrRatio = /%|percent|margin\s*\(|\bas\s+a\s+%|\bper\s+share\b|\beps\b|\bshares\b|share\s*count|\bratio\b/i.test(name) || patterns.some((p) => lineKey(name).startsWith(p.pattern))
+    // A count of shares is a memo line on an income or cash flow statement ("Shares outstanding"); on a balance sheet or
+    // trial balance "Common shares" is share capital, an equity account to post.
+    const shareCount = (kindCode === 'INCOME' || kindCode === 'CASH_FLOW') && /\bshares\b|share\s*count/i.test(name);
+    const isMemoOrRatio = shareCount || /%|percent|margin\s*\(|\bas\s+a\s+%|\bper\s+share\b|\beps\b|\bratio\b/i.test(name) || patterns.some((p) => lineKey(name).startsWith(p.pattern))
       // A total or result line (profit before tax, total assets) is checked against, never posted.
       || Boolean(readMeaning(kindCode, line.line_key)?.is_total);
     if (isMemoOrRatio) { await save(line.line_key, 'IGNORE', null); continue; }

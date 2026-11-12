@@ -206,6 +206,7 @@ def _measures(r: RangeData) -> dict[str, Decimal | None]:
         # Balance sheet granular classifications
         "cash_and_bank": cash,
         "other_current_assets": subtype("OTHER_CURRENT_ASSET"),
+        "short_term_investments": subtype("SHORT_TERM_INVESTMENT"),
         "non_current_assets": total_assets - current_assets,
         "short_term_debt": subtype("SHORT_TERM_DEBT"),
         "other_current_liabilities": subtype("OTHER_CURRENT_LIABILITY"),
@@ -365,6 +366,7 @@ def overview(req: OverviewRequest) -> dict:
             "cash_and_bank": to_storage(cur["cash_and_bank"]),
             "accounts_receivable": to_storage(cur["receivables"]),
             "inventory": to_storage(cur["inventory"]),
+            "short_term_investments": to_storage(cur["short_term_investments"]),
             "other_current_assets": to_storage(cur["other_current_assets"]),
             "total_current_assets": to_storage(cur["current_assets"]),
             "total_non_current_assets": to_storage(cur["non_current_assets"]),

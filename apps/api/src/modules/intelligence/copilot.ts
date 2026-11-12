@@ -11,7 +11,9 @@ import { ReportsService } from '../../reports/reports.js';
 import { SubledgerService } from '../../subledger/subledger.service.js';
 import { AnalysisService } from '../treasury/analysis.js';
 import { TreasuryService } from '../treasury/treasury.js';
-import { adapters, type ChatMessage, type ToolDefinition } from './providers.js';
+import { complete, NoProviderAnswered, readyProviders, type ReadyProvider } from './gateway.js';
+import { searchKnowledge } from './knowledge.js';
+import type { ChatMessage, ToolDefinition } from './providers.js';
 
 const AskBody = z.object({ conversationId: z.string().optional(), entityId: z.string().min(1), personaCode: z.string().min(1).max(24), question: z.string().trim().min(1).max(4000) });
 
@@ -79,19 +81,23 @@ export class CopilotService {
           [entityId, input.account_code],
         ),
       },
+      {
+        name: 'get_knowledge_passages',
+        description: "Search the organisation's knowledge documents (policies, standards, guidance) and FinAI's shared ones. Returns passages with their document title and position, to cite.",
+        schema: {
+          type: 'object', properties: { query: { type: 'string', description: 'Words to look for.' } }, required: ['query'], additionalProperties: false,
+        },
+        permission: 'copilot.use',
+        run: (actor, entityId, input) => searchKnowledge(this.db, { tenantId: actor.tenantId, entityId, query: String(input.query ?? ''), topK: 5 }),
+      },
     ];
   }
 
-  private async provider(): Promise<any> {
-    const [provider] = await this.db.query('SELECT * FROM ai_providers WHERE is_enabled = 1 ORDER BY is_default DESC, sort_order LIMIT 1');
-    if (!provider) throw new ServiceUnavailableException('No AI provider is enabled.');
-    const adapter = adapters[provider.adapter];
-    if (!adapter) throw new ServiceUnavailableException(`${provider.label} has no adapter in this build.`);
-    const apiKey = provider.api_key_env ? process.env[provider.api_key_env] : null;
-    if (provider.api_key_env && !apiKey) {
-      throw new ServiceUnavailableException(`The AI provider is not ready. An administrator must set ${provider.api_key_env} in the environment.`);
-    }
-    return { ...provider, adapter, apiKey: apiKey || '', options: provider.request_options ? JSON.parse(provider.request_options) : {} };
+  /** Providers that can answer now, in order; refuses with every reason when none can. */
+  private async providers(): Promise<{ ready: ReadyProvider[]; problems: string[] }> {
+    const { ready, problems } = await readyProviders(this.db);
+    if (!ready.length) throw new ServiceUnavailableException(problems.length ? `No AI provider is ready. ${problems.join(' ')}` : 'No AI provider is enabled.');
+    return { ready, problems };
   }
 
   async options(actor: Actor) {
@@ -104,7 +110,7 @@ export class CopilotService {
     ]);
     let configured = null;
     try {
-      await this.provider();
+      await this.providers();
     } catch (error) {
       configured = (error as Error).message;
     }
@@ -142,11 +148,33 @@ export class CopilotService {
     return [...new Set(significant.filter((n) => !known.has(n) && !known.has(n.replace(/\.0+$/, '')) && !/^20\d\d$/.test(n)))];
   }
 
+  /**
+   * Cards for the figures an answer discusses, taken from the engine's results as returned and shown in the
+   * company's currency: a ratio the answer names, and book cash when it was looked up. Nothing else is shown.
+   */
+  private cards(answer: string, evidence: { tool: string; data: any }[], entity: any) {
+    const cards: { title: string; value: string; subtitle: string }[] = [];
+    const lower = answer.toLowerCase();
+    const number = (v: unknown, digits = 2) => Number(v).toLocaleString('en', { maximumFractionDigits: digits });
+    for (const e of evidence) {
+      if (e.tool === 'get_cash_position' && e.data?.total !== undefined && e.data?.total !== null) {
+        cards.push({ title: 'Book cash', value: `${entity.functional_currency} ${number(e.data.total)}`, subtitle: 'From posted journals' });
+      }
+      if (e.tool === 'get_ratios' && Array.isArray(e.data?.ratios)) {
+        for (const r of e.data.ratios) {
+          if (r.value === null || !r.label || !lower.includes(String(r.label).toLowerCase())) continue;
+          cards.push({ title: r.label, value: `${number(r.value)}${r.suffix ?? ''}`, subtitle: `${e.data.period ?? ''}, calculation engine`.trim() });
+        }
+      }
+    }
+    return cards.slice(0, 6);
+  }
+
   async ask(actor: Actor, input: z.infer<typeof AskBody>) {
     const entity = await loadEntity(this.db, actor, input.entityId);
     const [persona] = await this.db.query('SELECT * FROM ai_personas WHERE code = ?', [input.personaCode]);
     if (!persona) throw new UnprocessableEntityException('Unknown persona.');
-    const provider = await this.provider();
+    const { ready: providers, problems: notReady } = await this.providers();
     const conversationId = input.conversationId ?? crypto.randomUUID();
     let history: ChatMessage[] = [];
     if (input.conversationId) {
@@ -173,38 +201,35 @@ export class CopilotService {
     const calls: { tool: string; input: string; ok: boolean; error: string | null }[] = [];
     const usage = { input: 0, output: 0 };
     let answer = '';
-    let extractedCards: any[] = [];
+    const evidence: { tool: string; data: unknown }[] = [];
+    let answered: ReadyProvider | null = null;
+    let fallbackNote = '';
     for (let round = 0; ; round += 1) {
       let reply;
       try {
-        reply = await provider.adapter({ model: provider.model, apiKey: provider.apiKey, system, messages, tools, maxTokens, options: provider.options });
+        const result = await complete(
+          this.db, { tenantId: actor.tenantId, userId: actor.id, entityId: input.entityId, conversationId, agentCode: input.personaCode, purpose: 'ANSWER' },
+          // The provider that answered the first round answers the rest: its own turns are replayed to it.
+          answered ? [answered] : providers, { system, messages, tools, maxTokens },
+        );
+        reply = result.reply;
+        if (!answered) {
+          answered = result.provider;
+          if (result.attempts.length) fallbackNote = `Answered by ${answered.label}. ${result.attempts.join(' ')}`;
+        }
       } catch (error) {
-        if (error instanceof HttpException) throw error;
-        throw new ServiceUnavailableException(`${provider.label} could not be reached: ${(error as Error).message.slice(0, 160)}`);
+        if (!(error instanceof NoProviderAnswered)) throw error;
+        if (!answered) throw new ServiceUnavailableException(`No AI provider answered. ${error.message}${notReady.length ? ` ${notReady.join(" ")}` : ""}`);
+        // The provider stopped part-way through. Say so, and give only what the calculation engine returned.
+        answer = outputs.length
+          ? `${answered.label} stopped before finishing (${error.message}), so FinAI has not written an analysis. These are the figures from the calculation engine, as returned:\n\n${outputs.join('\n\n')}`
+          : `${answered.label} stopped before finishing (${error.message}), so FinAI has not written an analysis of this question.`;
+        break;
       }
       usage.input += reply.usage.input;
       usage.output += reply.usage.output;
       if (reply.stop === 'refused') { answer = 'The AI provider declined to answer this question.'; break; }
       if (reply.stop !== 'tools') {
-        // Extract card metadata from tool outputs to display dynamic financial cards in the frontend
-        try {
-          for (const rawOut of outputs) {
-            try {
-              const parsed = JSON.parse(rawOut);
-              if (parsed.cash != null || parsed.total != null || parsed.balances) {
-                const total = parsed.total ?? parsed.cash ?? (Array.isArray(parsed.balances) ? parsed.balances.reduce((s: number, b: any) => s + Number(b.balance || 0), 0) : null);
-                if (total != null) {
-                  extractedCards.push({ title: 'Cash Position', value: `$${Number(total).toLocaleString()}`, subtitle: 'Book cash verified from ledger' });
-                }
-              }
-              if (parsed.ratios) {
-                if (parsed.ratios.gross_margin) extractedCards.push({ title: 'Gross Margin', value: `${(Number(parsed.ratios.gross_margin) * 100).toFixed(1)}%`, subtitle: 'Certified by calc engine' });
-                if (parsed.ratios.current_ratio) extractedCards.push({ title: 'Current Ratio', value: String(parsed.ratios.current_ratio), subtitle: 'Short-term solvency' });
-              }
-            } catch {}
-          }
-        } catch {}
-
         answer = reply.text + (reply.stop === 'truncated' ? '\n\n(This answer was cut off at its length limit.)' : '');
         break;
       }
@@ -215,9 +240,11 @@ export class CopilotService {
         const tool = tools.find((t) => t.name === call.name);
         try {
           if (!tool) throw new ForbiddenException('This tool is not available.');
-          const output = JSON.stringify(await tool.run(actor, input.entityId, call.input));
+          const data = await tool.run(actor, input.entityId, call.input);
+          const output = JSON.stringify(data);
           outputs.push(output);
-          sources.push({ tool: call.name, input: call.input, entity: entity.name, label: 'Verified actual, from posted journals' });
+          evidence.push({ tool: call.name, data });
+          sources.push({ tool: call.name, input: call.input, entity: entity.name, label: call.name === 'get_knowledge_passages' ? 'Knowledge documents' : 'Verified actual, from posted journals' });
           calls.push({ tool: call.name, input: JSON.stringify(call.input), ok: true, error: null });
           results.push({ id: call.id, content: output, isError: false });
         } catch (error) {
@@ -230,10 +257,13 @@ export class CopilotService {
     }
     const messageId = crypto.randomUUID();
     const unmatched = this.unmatched(answer, outputs);
+    const cards = this.cards(answer, evidence, entity);
+    if (fallbackNote) answer = `${answer}\n\n(${fallbackNote})`;
+    const provider = answered ?? { code: null, label: null, model: null };
     await this.db.tx(async (tx) => {
       await tx.run(
         `INSERT INTO ai_messages (id, conversation_id, role, content, provider_code, model, input_tokens, output_tokens, sources, unmatched_figures, cards, created_at) VALUES (?, ?, 'ASSISTANT', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [messageId, conversationId, answer, provider.code, provider.model, usage.input, usage.output, JSON.stringify(sources), JSON.stringify(unmatched), JSON.stringify(extractedCards), timestamp()],
+        [messageId, conversationId, answer, provider.code, provider.model, usage.input, usage.output, JSON.stringify(sources), JSON.stringify(unmatched), JSON.stringify(cards), timestamp()],
       );
       for (const call of calls) {
         await tx.run('INSERT INTO ai_tool_calls (id, message_id, tool, input, ok, error, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)', [crypto.randomUUID(), messageId, call.tool, call.input, call.ok, call.error, timestamp()]);
@@ -242,7 +272,7 @@ export class CopilotService {
       await audit(tx, actor, 'copilot.answered', 'ai_conversation', conversationId, { tools: calls.map((c) => c.tool), provider: provider.code });
       await recordUsage(tx, actor.tenantId, 'AI_TOKENS', Number(usage.input ?? 0) + Number(usage.output ?? 0), { userId: actor.id, subjectType: 'ai_message', subjectId: messageId });
     });
-    return { conversation_id: conversationId, answer, label: 'AI commentary', sources, unmatched_figures: unmatched, cards: extractedCards, provider: provider.label, model: provider.model };
+    return { conversation_id: conversationId, answer, label: 'AI commentary', sources, unmatched_figures: unmatched, cards, provider: provider.label, model: provider.model };
   }
 }
 

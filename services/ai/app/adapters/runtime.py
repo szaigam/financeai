@@ -182,8 +182,9 @@ class LocalDeterministicAdapter(BaseModelAdapter):
         return InferenceResponse(
             model_id=model_config.get("id", "local-qwen-deterministic"),
             content=content,
-            prompt_tokens=len(user_msg.split()) + 40,
-            completion_tokens=len(content.split()),
+            # No model ran, so there are no tokens to report; a word count would be a made-up figure.
+            prompt_tokens=0,
+            completion_tokens=0,
             latency_ms=round(latency, 2),
             is_fallback=True,
             execution_mode="DETERMINISTIC_FALLBACK",

@@ -141,8 +141,16 @@ export async function startWorld(options: { name: string; calcPort: number }): P
   const periods = (await sessions.checker.get(`/periods?entityId=${entityId}`)).body;
   const period = Object.fromEntries(periods.map((p: any) => [p.start_date.slice(0, 7), p.id]));
 
+  // Tests change plans and settings straight in the database, where the console would clear the module-access cache
+  // itself. The tests' handle does the same after any statement that writes, so the next request sees the change.
+  const { clearAccessCache } = await import('../src/modules/platform/billing-rules.js');
+  const writes = (sql: unknown) => typeof sql === 'string' && !/^s*(SELECT|SHOW|WITH)/i.test(sql);
+  const testDb: any = Object.create(db);
+  testDb.run = async (sql: string, params?: unknown[]) => { const r = await db.run(sql, params); if (writes(sql)) clearAccessCache(); return r; };
+  testDb.query = async (sql: string, params?: unknown[]) => { const r = await db.query(sql, params); if (writes(sql)) clearAccessCache(); return r; };
+
   return {
-    app, db, sessions, entityId, jpyEntityId, period, account, strangerEntityId,
+    app, db: testDb, sessions, entityId, jpyEntityId, period, account, strangerEntityId,
     addUser: (key, role, extra) => addIn(tenantId, key, role, extra),
     async approveAndPost(journalId) {
       const approved = await sessions.checker.post(`/journals/${journalId}/approve`);

@@ -41,6 +41,15 @@ export function AIInfrastructure() {
     setKeyInput(null);
   });
 
+  // Model and prices per provider: the model id is the provider's own; prices are the operator's, per million tokens.
+  const [settings, setSettings] = useState<{ code: string; model: string; input: string; output: string } | null>(null);
+  const saveSettings = useAct(async () => {
+    if (!settings) return;
+    const price = (v: string) => (v.trim() === '' ? null : Number(v));
+    await op(`/ai/providers/${settings.code}`, 'PATCH', { model: settings.model.trim(), inputPricePerMtok: price(settings.input), outputPricePerMtok: price(settings.output) });
+    setSettings(null);
+  });
+
   const toggleProvider = useAct(async ({ code, isEnabled }: { code: string; isEnabled: boolean }) => {
     await op(`/ai/providers/${code}`, 'PATCH', { isEnabled });
   });
@@ -139,8 +148,9 @@ export function AIInfrastructure() {
           <div className="rounded-card border border-line bg-subtle p-3 text-[13px]">
             <p className="font-semibold text-ink">Enterprise Multi-LLM Provider Registry</p>
             <p className="text-ink-2">
-              Configure private inference engines (FinAI-PIP on CPU/GPU) alongside enterprise providers (Anthropic Claude, OpenAI, Google Gemini).
-              API keys are encrypted using AES-256-GCM via platform data encryption keys.
+              Enabled providers answer in order: the default first, then by sort order. A rate limit, time-out or server error is retried, then the
+              next provider answers and the reply says so. Keys are sealed with AES-256-GCM and never returned. Test sends one short request through
+              the provider and is logged like any other.
             </p>
           </div>
 
@@ -151,6 +161,7 @@ export function AIInfrastructure() {
                 <th>Provider Name</th>
                 <th>Adapter</th>
                 <th>Model</th>
+                <th>Prices / M tokens</th>
                 <th>Credentials</th>
                 <th>Default</th>
                 <th>Status</th>
@@ -166,6 +177,11 @@ export function AIInfrastructure() {
                     <td className="font-medium text-ink">{p.label}</td>
                     <td className="uppercase text-[11px] font-mono">{p.adapter}</td>
                     <td className="text-xs text-ink-2">{p.model || '—'}</td>
+                    <td className="text-xs tabular text-ink-2">
+                      {p.input_price_per_mtok === null || p.output_price_per_mtok === null
+                        ? <span className="text-ink-3">Not set</span>
+                        : <>{Number(p.input_price_per_mtok)} in · {Number(p.output_price_per_mtok)} out</>}
+                    </td>
                     <td>
                       {p.code === 'pip' ? (
                         <span className="rounded bg-accent-soft px-1.5 py-0.5 text-[11px] text-accent font-medium">Internal Daemon (8002)</span>
@@ -193,6 +209,8 @@ export function AIInfrastructure() {
                       <span className={`inline-block rounded px-2 py-0.5 text-[11px] font-medium ${p.is_enabled ? 'bg-success-soft text-success' : 'bg-subtle text-ink-3'}`}>
                         {p.is_enabled ? 'ENABLED' : 'DISABLED'}
                       </span>
+                      {p.circuit?.open && <span className="mt-1 block text-[11px] text-negative">Skipped until {String(p.circuit.until).slice(11, 19)} after failures</span>}
+                      {p.last_outcome && <span className="mt-1 block text-[11px] text-ink-3">Last request: {p.last_outcome === 'OK' ? 'answered' : 'failed'}, {String(p.last_used_at).slice(0, 16)}</span>}
                     </td>
                     <td className="space-x-2">
                       <button
@@ -201,6 +219,12 @@ export function AIInfrastructure() {
                         className="btn btn-sm text-xs"
                       >
                         {testingCode === p.code ? 'Testing…' : 'Test Ping'}
+                      </button>
+                      <button
+                        onClick={() => setSettings({ code: p.code, model: p.model ?? '', input: p.input_price_per_mtok ?? '', output: p.output_price_per_mtok ?? '' })}
+                        className="text-xs text-accent hover:underline"
+                      >
+                        Model & prices
                       </button>
                       {p.code !== 'pip' && (
                         <button
@@ -218,7 +242,7 @@ export function AIInfrastructure() {
                       </button>
                       {test && (
                         <div className={`mt-1 text-xs p-1 rounded ${test.ok ? 'bg-success-soft text-success' : 'bg-negative-soft text-negative'}`}>
-                          {test.ok ? `Ping OK (${test.latency_ms}ms) - ${test.message || 'Healthy'}` : `Error: ${test.error}`}
+                          {test.ok ? `Answered in ${test.latency_ms} ms: ${test.message}${test.reply ? ` Reply: "${test.reply}"` : ''}` : `Failed: ${test.error}`}
                         </div>
                       )}
                     </td>
@@ -227,6 +251,24 @@ export function AIInfrastructure() {
               })}
             </tbody>
           </table>
+
+          {settings && (
+            <div className="rounded-card border border-accent bg-surface p-4 max-w-md space-y-3">
+              <h3 className="text-sm font-semibold">Model and prices for {settings.code}</h3>
+              <p className="text-xs text-ink-2">
+                The model id as the provider names it. Prices per million tokens, from the provider's current price list; left empty, costs show as unknown.
+              </p>
+              <Input label="Model id" value={settings.model} onChange={(e) => setSettings({ ...settings, model: e.target.value })} />
+              <div className="grid grid-cols-2 gap-2">
+                <Input label="Input price" type="number" min="0" step="0.0001" value={settings.input} onChange={(e) => setSettings({ ...settings, input: e.target.value })} />
+                <Input label="Output price" type="number" min="0" step="0.0001" value={settings.output} onChange={(e) => setSettings({ ...settings, output: e.target.value })} />
+              </div>
+              <div className="flex gap-2">
+                <button onClick={() => saveSettings.mutate(undefined)} disabled={!settings.model.trim()} className="btn btn-primary btn-sm">Save</button>
+                <button onClick={() => setSettings(null)} className="btn btn-sm">Cancel</button>
+              </div>
+            </div>
+          )}
 
           {keyInput && (
             <div className="rounded-card border border-accent bg-surface p-4 max-w-md space-y-3">
@@ -466,13 +508,13 @@ export function AIInfrastructure() {
               {searchResults && (
                 <div className="space-y-2 max-h-60 overflow-y-auto">
                   <p className="text-xs font-medium text-ink-2">
-                    Source: <span className="font-mono text-accent">{searchResults.source}</span> ({searchResults.matches?.length ?? 0} matches)
+                    Method: <span className="font-mono text-accent">{searchResults.method}</span> ({searchResults.matches?.length ?? 0} matches{searchResults.terms?.length ? `, terms: ${searchResults.terms.join(", ")}` : ""})
                   </p>
                   {searchResults.matches?.map((m: any, idx: number) => (
                     <div key={idx} className="rounded bg-subtle p-2 text-xs space-y-1 border border-line">
                       <div className="flex justify-between font-semibold text-ink">
                         <span>{m.document_title || `Chunk #${m.chunk_id?.slice(0, 8)}`}</span>
-                        <span className="text-accent font-mono">Score: {Number(m.relevance_score || 0.9).toFixed(2)}</span>
+                        <span className="text-accent font-mono" title="Share of the search terms this passage contains">{Math.round(Number(m.score) * 100)}% of terms</span>
                       </div>
                       <p className="text-ink-2 line-clamp-3">{m.text}</p>
                     </div>
@@ -529,9 +571,10 @@ export function AIInfrastructure() {
       {subTab === 'agents' && (
         <div className="p-4 space-y-4">
           <div className="rounded-card border border-line bg-subtle p-3 text-[13px]">
-            <p className="font-semibold text-ink">FinAI 9 Specialist Financial Autonomous Agents</p>
+            <p className="font-semibold text-ink">Assistants ({agents.data?.length ?? 0})</p>
             <p className="text-ink-2">
-              Each specialist operates with domain-tailored system instructions, strict double-entry verification rules, and automated delegation across financial accounting, corporate valuation, FP&A, audit, and treasury.
+              The assistants people choose in the copilot, from the personas table. Each adds its instructions to FinAI's common rules: figures only
+              from the calculation engine's tools, read-only access, and the person's own permissions.
             </p>
           </div>
 
@@ -556,30 +599,77 @@ export function AIInfrastructure() {
       {/* 6. TELEMETRY & USAGE */}
       {subTab === 'telemetry' && (
         <div className="p-4 space-y-4">
+          <p className="text-[12px] text-ink-2">Every request FinAI sent to an AI provider in the last {telemetry.data?.window_days ?? 30} days, including retries, failures and connection tests.</p>
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
             <div className="rounded-card border border-line bg-surface p-4">
-              <span className="text-xs text-ink-2">Total Inferences</span>
-              <p className="text-2xl font-semibold tabular text-ink mt-1">{telemetry.data?.total_inferences ?? 0}</p>
-              <span className="text-[11px] text-success">Live Microservice Monitor</span>
+              <span className="text-xs text-ink-2">Requests</span>
+              <p className="text-2xl font-semibold tabular text-ink mt-1">{(telemetry.data?.total_inferences ?? 0).toLocaleString()}</p>
+              <span className="text-[11px] text-ink-3">{(telemetry.data?.succeeded ?? 0).toLocaleString()} answered · {(telemetry.data?.failed ?? 0).toLocaleString()} failed</span>
             </div>
             <div className="rounded-card border border-line bg-surface p-4">
-              <span className="text-xs text-ink-2">Prompt Tokens Processed</span>
-              <p className="text-2xl font-semibold tabular text-ink mt-1">{(telemetry.data?.prompt_tokens ?? 0).toLocaleString()}</p>
-              <span className="text-[11px] text-ink-3">Input context volume</span>
+              <span className="text-xs text-ink-2">Tokens reported by providers</span>
+              <p className="text-2xl font-semibold tabular text-ink mt-1">{((telemetry.data?.prompt_tokens ?? 0) + (telemetry.data?.completion_tokens ?? 0)).toLocaleString()}</p>
+              <span className="text-[11px] text-ink-3">{(telemetry.data?.prompt_tokens ?? 0).toLocaleString()} in · {(telemetry.data?.completion_tokens ?? 0).toLocaleString()} out</span>
             </div>
             <div className="rounded-card border border-line bg-surface p-4">
-              <span className="text-xs text-ink-2">Tokens Consumed (Ledger)</span>
-              <p className="text-2xl font-semibold tabular text-accent mt-1">
-                {(telemetry.data?.database_ledger?.total_consumed_tokens ?? 0).toLocaleString()}
-              </p>
-              <span className="text-[11px] text-ink-3">Billed from credit ledger</span>
+              <span className="text-xs text-ink-2">Average time to answer</span>
+              <p className="text-2xl font-semibold tabular text-ink mt-1">{telemetry.data?.succeeded ? `${(telemetry.data.avg_latency_ms / 1000).toFixed(1)} s` : '—'}</p>
+              <span className="text-[11px] text-ink-3">Answered requests only</span>
             </div>
             <div className="rounded-card border border-line bg-surface p-4">
-              <span className="text-xs text-ink-2">Runtime Status</span>
-              <p className="text-lg font-semibold text-success mt-1">{telemetry.data?.service_status ?? 'ONLINE'}</p>
-              <span className="text-[11px] font-mono text-ink-3">{telemetry.data?.runtime_mode ?? 'CPU_LOCAL_OPTIMIZED'}</span>
+              <span className="text-xs text-ink-2">Tokens consumed (credit ledger)</span>
+              <p className="text-2xl font-semibold tabular text-accent mt-1">{(telemetry.data?.database_ledger?.total_consumed_tokens ?? 0).toLocaleString()}</p>
+              <span className="text-[11px] text-ink-3">Billed to tenants' AI credits</span>
             </div>
           </div>
+
+          <div className="space-y-2">
+            <h3 className="text-sm font-semibold text-ink">By provider and model</h3>
+            <table className="fin-table">
+              <thead>
+                <tr><th>Provider</th><th>Model</th><th className="text-right">Requests</th><th className="text-right">Failed</th><th className="text-right">Tokens in</th><th className="text-right">Tokens out</th><th className="text-right">Avg time</th><th className="text-right">Estimated cost</th></tr>
+              </thead>
+              <tbody>
+                {telemetry.data?.by_model?.map((r: any) => (
+                  <tr key={`${r.provider_code}-${r.model_id}`}>
+                    <td className="font-mono text-xs">{r.provider_code}</td>
+                    <td className="text-xs">{r.model_id}</td>
+                    <td className="tabular text-xs text-right">{r.requests.toLocaleString()}</td>
+                    <td className={`tabular text-xs text-right ${r.failed ? 'text-negative' : ''}`}>{r.failed.toLocaleString()}</td>
+                    <td className="tabular text-xs text-right">{r.prompt_tokens.toLocaleString()}</td>
+                    <td className="tabular text-xs text-right">{r.completion_tokens.toLocaleString()}</td>
+                    <td className="tabular text-xs text-right">{r.avg_latency_ms === null ? '—' : `${(r.avg_latency_ms / 1000).toFixed(1)} s`}</td>
+                    <td className="tabular text-xs text-right" title={r.unpriced ? 'Some requests have no price set for their provider' : undefined}>
+                      {r.estimated_cost === null ? <span className="text-ink-3">Prices not set</span> : `${r.estimated_cost.toFixed(4)}${r.unpriced ? ' +' : ''}`}
+                    </td>
+                  </tr>
+                ))}
+                {telemetry.data?.by_model?.length === 0 && (
+                  <tr><td colSpan={8} className="text-center text-xs text-ink-3 py-4">No AI requests in this window.</td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          {telemetry.data?.recent_failures?.length > 0 && (
+            <div className="space-y-2">
+              <h3 className="text-sm font-semibold text-ink">Recent failures</h3>
+              <table className="fin-table">
+                <thead><tr><th>When</th><th>Provider</th><th>Model</th><th>Status</th><th>Error</th></tr></thead>
+                <tbody>
+                  {telemetry.data.recent_failures.map((r: any, i: number) => (
+                    <tr key={i}>
+                      <td className="tabular text-xs">{String(r.created_at).slice(0, 19)}</td>
+                      <td className="font-mono text-xs">{r.provider_code}</td>
+                      <td className="text-xs">{r.model_id}</td>
+                      <td className="tabular text-xs">{r.http_status ?? '—'}</td>
+                      <td className="text-xs text-ink-2">{r.error_message}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
 
           <div className="space-y-2">
             <h3 className="text-sm font-semibold text-ink">Tenant Token Consumption & Balance Breakdown</h3>

@@ -8,7 +8,9 @@ import { config } from '../../config.js';
 import { DB, type Db, timestamp } from '../../db/db.js';
 import { parse, patchOf } from '../../http.js';
 import { operatorAudit } from './billing-rules.js';
-import { seal, unseal } from './crypto.js';
+import { seal } from './crypto.js';
+import { circuitState, complete, NoProviderAnswered, providerByCode, resetCircuits } from '../intelligence/gateway.js';
+import { searchKnowledge as keywordSearch } from '../intelligence/knowledge.js';
 import { type Operator, OperatorArea, OperatorGuard } from './operator.js';
 
 const ProviderBody = z.object({
@@ -22,6 +24,9 @@ const ProviderBody = z.object({
   isEnabled: z.boolean().default(true),
   isDefault: z.boolean().default(false),
   sortOrder: z.number().int().default(100),
+  /** The operator's prices for the model, per million tokens. Empty: costs are shown as unknown. */
+  inputPricePerMtok: z.number().min(0).nullable().optional(),
+  outputPricePerMtok: z.number().min(0).nullable().optional(),
 });
 const ProviderPatch = patchOf(ProviderBody.omit({ code: true }));
 
@@ -92,12 +97,16 @@ export class PlatformAIService {
 
   async providers() {
     const rows = await this.db.query(
-      `SELECT code, label, adapter, model, api_key_env, request_options, is_enabled, is_default, sort_order,
-              CASE WHEN (api_key_enc IS NOT NULL AND api_key_enc != '') THEN 1 ELSE 0 END AS has_custom_key
-       FROM ai_providers ORDER BY sort_order ASC, code ASC`
+      `SELECT p.code, p.label, p.adapter, p.model, p.api_key_env, p.request_options, p.is_enabled, p.is_default, p.sort_order,
+              p.input_price_per_mtok, p.output_price_per_mtok,
+              CASE WHEN (p.api_key_enc IS NOT NULL AND p.api_key_enc != '') THEN 1 ELSE 0 END AS has_custom_key,
+              (SELECT a.outcome FROM ai_inference_audit a WHERE a.provider_code = p.code ORDER BY a.created_at DESC LIMIT 1) AS last_outcome,
+              (SELECT a.created_at FROM ai_inference_audit a WHERE a.provider_code = p.code ORDER BY a.created_at DESC LIMIT 1) AS last_used_at
+       FROM ai_providers p ORDER BY p.sort_order ASC, p.code ASC`
     );
     return rows.map((r) => ({
       ...r,
+      circuit: circuitState(r.code),
       is_enabled: Boolean(r.is_enabled),
       is_default: Boolean(r.is_default),
       has_custom_key: Boolean(r.has_custom_key),
@@ -115,11 +124,12 @@ export class PlatformAIService {
         await tx.run('UPDATE ai_providers SET is_default = 0');
       }
       await tx.run(
-        `INSERT INTO ai_providers (code, label, adapter, model, api_key_env, api_key_enc, request_options, is_enabled, is_default, sort_order)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO ai_providers (code, label, adapter, model, api_key_env, api_key_enc, request_options, is_enabled, is_default, sort_order, input_price_per_mtok, output_price_per_mtok)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           input.code, input.label, input.adapter, input.model, input.apiKeyEnv, keyEnc,
-          JSON.stringify(input.requestOptions), input.isEnabled ? 1 : 0, input.isDefault ? 1 : 0, input.sortOrder
+          JSON.stringify(input.requestOptions), input.isEnabled ? 1 : 0, input.isDefault ? 1 : 0, input.sortOrder,
+          input.inputPricePerMtok ?? null, input.outputPricePerMtok ?? null,
         ]
       );
       await operatorAudit(tx, operator, 'ai.provider_created', 'ai_provider', input.code, { label: input.label, adapter: input.adapter });
@@ -142,7 +152,7 @@ export class PlatformAIService {
       await tx.run(
         `UPDATE ai_providers
          SET label = ?, adapter = ?, model = ?, api_key_env = ?, api_key_enc = ?, request_options = ?,
-             is_enabled = ?, is_default = ?, sort_order = ?
+             is_enabled = ?, is_default = ?, sort_order = ?, input_price_per_mtok = ?, output_price_per_mtok = ?
          WHERE code = ?`,
         [
           input.label ?? provider.label,
@@ -154,65 +164,43 @@ export class PlatformAIService {
           input.isEnabled !== undefined ? (input.isEnabled ? 1 : 0) : provider.is_enabled,
           input.isDefault !== undefined ? (input.isDefault ? 1 : 0) : provider.is_default,
           input.sortOrder !== undefined ? input.sortOrder : provider.sort_order,
+          input.inputPricePerMtok !== undefined ? input.inputPricePerMtok : provider.input_price_per_mtok,
+          input.outputPricePerMtok !== undefined ? input.outputPricePerMtok : provider.output_price_per_mtok,
           code
         ]
       );
-      await operatorAudit(tx, operator, 'ai.provider_updated', 'ai_provider', code, input);
+      // The key itself never goes into the audit trail; only that it changed.
+      const { apiKey, ...logged } = input;
+      await operatorAudit(tx, operator, 'ai.provider_updated', 'ai_provider', code, { ...logged, ...(apiKey !== undefined ? { api_key_changed: true } : {}) });
     });
+    resetCircuits(code);
     return { ok: true };
   }
 
+  /**
+   * A real request through the provider's own adapter: a short prompt, no tools, no company data. It shows whether
+   * the key, model and endpoint work together, how long it took and what it cost, and it is logged like any request.
+   */
   async testProvider(operator: Operator, code: string) {
-    const [provider] = await this.db.query('SELECT * FROM ai_providers WHERE code = ?', [code]);
-    if (!provider) throw new NotFoundException(`Provider '${code}' not found.`);
-
-    const start = Date.now();
-    if (provider.adapter === 'pip') {
-      try {
-        const res = await fetch(`${this.aiUrl}/health`, { signal: AbortSignal.timeout(4000) });
-        const latency = Date.now() - start;
-        if (!res.ok) {
-          return { ok: false, latency_ms: latency, error: `FinAI-PIP returned status ${res.status}` };
-        }
-        const health = await res.json();
-        return {
-          ok: true,
-          latency_ms: latency,
-          service: health.service ?? 'FinAI-PIP',
-          runtime: health.runtime ?? 'CPU_LOCAL',
-          message: 'FinAI Private Intelligence Platform connected successfully and ready for financial inference.'
-        };
-      } catch (err: any) {
-        return { ok: false, latency_ms: Date.now() - start, error: `Connection failed: ${err.message}` };
-      }
-    }
-
-    // External Cloud LLM providers: verify API key configuration
-    let hasKey = false;
-    if (provider.api_key_enc) {
-      try {
-        const unsealed = unseal(provider.api_key_enc);
-        if (unsealed && unsealed.length > 5) hasKey = true;
-      } catch {}
-    }
-    if (!hasKey && provider.api_key_env && process.env[provider.api_key_env]) {
-      hasKey = true;
-    }
-
-    const latency = Date.now() - start;
-    if (!hasKey) {
+    const provider = await providerByCode(this.db, code);
+    if (provider === null) throw new NotFoundException(`Provider '${code}' not found.`);
+    if (typeof provider === 'string') return { ok: false, latency_ms: 0, error: provider };
+    resetCircuits(code);
+    const started = Date.now();
+    try {
+      const { reply } = await complete(
+        this.db, { tenantId: null, userId: null, agentCode: 'connection_test', purpose: 'TEST' }, [provider],
+        { system: 'This is a connection test from FinAI. Reply with the single word OK.', messages: [{ role: 'user', text: 'Connection test.' }], tools: [], maxTokens: 16 },
+      );
       return {
-        ok: false,
-        latency_ms: latency,
-        error: `No valid API key configured. Provide an API key or configure ${provider.api_key_env} in the environment.`
+        ok: true, latency_ms: Date.now() - started, model: provider.model, reply: reply.text.slice(0, 80), stop: reply.stop,
+        tokens: reply.usage, message: `${provider.label} answered with model ${provider.model}.`,
       };
+    } catch (error) {
+      return { ok: false, latency_ms: Date.now() - started, error: error instanceof NoProviderAnswered ? error.attempts.join(' ') : (error as Error).message };
+    } finally {
+      await operatorAudit(this.db, operator, 'ai.provider_tested', 'ai_provider', code, {}).catch(() => undefined);
     }
-
-    return {
-      ok: true,
-      latency_ms: latency,
-      message: `Provider '${provider.label}' credentials and encryption verified. Ready for API dispatch.`
-    };
   }
 
   // --- MODELS ---
@@ -329,57 +317,55 @@ export class PlatformAIService {
 
   // --- TELEMETRY & SPECIALIST AGENTS ---
 
+  /** Requests, outcomes, tokens, latency and cost by provider and model, from the request log (last 30 days). */
   async telemetry() {
-    let microserviceTelemetry: any = null;
-    try {
-      const res = await fetch(`${this.aiUrl}/telemetry/summary`, { signal: AbortSignal.timeout(3000) });
-      if (res.ok) microserviceTelemetry = await res.json();
-    } catch {}
-
-    const [dbStats] = await this.db.query(
-      `SELECT
-         COALESCE(SUM(c.consumed_tokens), 0) AS total_consumed_tokens,
-         COALESCE(SUM(c.granted_tokens), 0) AS total_granted_tokens,
-         COALESCE(SUM(c.purchased_tokens), 0) AS total_purchased_tokens,
-         COUNT(DISTINCT c.tenant_id) AS active_credit_tenants
-       FROM tenant_ai_token_credits c`
-    );
-    const [txStats] = await this.db.query('SELECT COUNT(*) AS total_transactions FROM ai_token_transactions');
-
+    const since = new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 19).replace('T', ' ');
+    const [byModel, totals, failures, ledger] = await Promise.all([
+      this.db.query(
+        `SELECT provider_code, model_id, COUNT(*) AS requests, SUM(outcome = 'OK') AS succeeded, SUM(outcome <> 'OK') AS failed,
+                COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens, COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
+                ROUND(AVG(CASE WHEN outcome = 'OK' THEN latency_ms END), 0) AS avg_latency_ms,
+                SUM(estimated_cost) AS estimated_cost, SUM(estimated_cost IS NULL AND outcome = 'OK') AS unpriced
+         FROM ai_inference_audit WHERE created_at >= ? GROUP BY provider_code, model_id ORDER BY requests DESC`, [since],
+      ),
+      this.db.query(
+        `SELECT COUNT(*) AS requests, SUM(outcome = 'OK') AS succeeded, COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
+                COALESCE(SUM(completion_tokens), 0) AS completion_tokens, ROUND(AVG(CASE WHEN outcome = 'OK' THEN latency_ms END), 0) AS avg_latency_ms
+         FROM ai_inference_audit WHERE created_at >= ?`, [since],
+      ),
+      this.db.query(
+        `SELECT provider_code, model_id, http_status, error_message, created_at FROM ai_inference_audit
+         WHERE outcome <> 'OK' AND created_at >= ? ORDER BY created_at DESC LIMIT 20`, [since],
+      ),
+      this.db.query(
+        `SELECT COALESCE(SUM(consumed_tokens), 0) AS total_consumed_tokens, COALESCE(SUM(granted_tokens), 0) AS total_granted_tokens,
+                COALESCE(SUM(purchased_tokens), 0) AS total_purchased_tokens, COUNT(DISTINCT tenant_id) AS active_credit_tenants
+         FROM tenant_ai_token_credits`,
+      ),
+    ]);
+    const t = totals[0];
+    const num = (v: unknown) => Number(v ?? 0);
     return {
-      service_status: microserviceTelemetry ? 'ONLINE' : 'DEGRADED',
-      runtime_mode: microserviceTelemetry?.runtime_mode ?? 'CPU_LOCAL_OPTIMIZED',
-      total_inferences: microserviceTelemetry?.total_inferences ?? 0,
-      prompt_tokens: microserviceTelemetry?.prompt_tokens ?? 0,
-      completion_tokens: microserviceTelemetry?.completion_tokens ?? 0,
-      avg_latency_ms: microserviceTelemetry?.avg_latency_ms ?? 0,
+      window_days: 30,
+      total_inferences: num(t.requests), succeeded: num(t.succeeded), failed: num(t.requests) - num(t.succeeded),
+      prompt_tokens: num(t.prompt_tokens), completion_tokens: num(t.completion_tokens), avg_latency_ms: num(t.avg_latency_ms),
+      by_model: byModel.map((r: any) => ({
+        ...r, requests: num(r.requests), succeeded: num(r.succeeded), failed: num(r.failed), prompt_tokens: num(r.prompt_tokens),
+        completion_tokens: num(r.completion_tokens), avg_latency_ms: r.avg_latency_ms === null ? null : num(r.avg_latency_ms),
+        estimated_cost: r.estimated_cost === null ? null : Number(r.estimated_cost), unpriced: num(r.unpriced),
+      })),
+      recent_failures: failures,
       database_ledger: {
-        total_consumed_tokens: Number(dbStats?.total_consumed_tokens ?? 0),
-        total_granted_tokens: Number(dbStats?.total_granted_tokens ?? 0),
-        total_purchased_tokens: Number(dbStats?.total_purchased_tokens ?? 0),
-        active_credit_tenants: Number(dbStats?.active_credit_tenants ?? 0),
-        total_transactions: Number(txStats?.total_transactions ?? 0),
-      }
+        total_consumed_tokens: num(ledger[0].total_consumed_tokens), total_granted_tokens: num(ledger[0].total_granted_tokens),
+        total_purchased_tokens: num(ledger[0].total_purchased_tokens), active_credit_tenants: num(ledger[0].active_credit_tenants),
+      },
     };
   }
 
+  /** The assistants users get: the personas table, which the copilot reads. */
   async specialistAgents() {
-    try {
-      const res = await fetch(`${this.aiUrl}/agents`, { signal: AbortSignal.timeout(3000) });
-      if (res.ok) return await res.json();
-    } catch {}
-
-    return [
-      { code: 'cfo', title: 'AI Chief Financial Officer (CFO)', required_permission: 'platform.read', system_prompt: 'Corporate finance strategy, solvency, capital allocation, and executive reporting.' },
-      { code: 'accountant', title: 'AI Financial Accountant (Senior CA)', required_permission: 'ledger.read', system_prompt: 'General Ledger audit, journal verification, trial balance reconciliation, and accrual accounting.' },
-      { code: 'analyst', title: 'AI Financial Analyst', required_permission: 'reports.read', system_prompt: 'Financial ratios, variance analysis, margin decomposition, and comparative trend analysis.' },
-      { code: 'fpa', title: 'AI FP&A Director', required_permission: 'planning.read', system_prompt: 'Rolling forecasts, zero-based budgeting, scenario modeling, and EBITDA sensitivity.' },
-      { code: 'auditor', title: 'AI Internal & External Auditor', required_permission: 'assurance.read', system_prompt: 'GAAP/IFRS compliance, risk discovery, journal anomaly detection, and SOX controls.' },
-      { code: 'tax', title: 'AI Tax & Compliance Specialist', required_permission: 'tax.read', system_prompt: 'Direct and indirect tax liability, GST/VAT reconciliations, and statutory compliance.' },
-      { code: 'treasury', title: 'AI Treasury & Working Capital Manager', required_permission: 'treasury.read', system_prompt: 'Liquidity optimization, cash conversion cycle, DSO/DIO/DPO, and interest rate sensitivity.' },
-      { code: 'valuation', title: 'AI Corporate Valuation Specialist', required_permission: 'corporate.read', system_prompt: 'DCF valuation, WACC estimation, trading comparables, and enterprise value multiples.' },
-      { code: 'banking', title: 'AI Investment Banking Associate', required_permission: 'corporate.read', system_prompt: 'Capital restructuring, LBO debt schedules, debt-equity sizing, and M&A impact.' },
-    ];
+    const rows = await this.db.query('SELECT code, label, description, instructions FROM ai_personas ORDER BY sort_order');
+    return rows.map((r: any) => ({ code: r.code, title: r.label, description: r.description, required_permission: 'copilot.use', system_prompt: r.instructions }));
   }
 
   async tenantUsage() {
@@ -485,48 +471,11 @@ export class PlatformAIService {
     return { ok: true };
   }
 
+  /** The operator searches every document, or one tenant's (with FinAI's shared documents), the way the assistants do. */
   async searchKnowledge(input: z.infer<typeof KnowledgeSearchBody>) {
-    const tenantId = input.tenantId ?? 'system';
-    // 1. Try vector index from Python service
-    try {
-      const res = await fetch(`${this.aiUrl}/rag/query`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tenant_id: tenantId, query: input.query, top_k: input.topK }),
-        signal: AbortSignal.timeout(4000)
-      });
-      if (res.ok) {
-        const ragResult: any = await res.json();
-        if (ragResult.chunks && ragResult.chunks.length > 0) {
-          return { query: input.query, source: 'HYBRID_VECTOR_BM25', matches: ragResult.chunks };
-        }
-      }
-    } catch {}
-
-    // 2. Deterministic MariaDB keyword search fallback
-    const pattern = `%${input.query.trim().slice(0, 50)}%`;
-    const rows = await this.db.query(
-      `SELECT c.id, c.document_id, d.title, d.document_type, c.chunk_index, c.content_text, c.token_count
-       FROM ai_knowledge_chunks c
-       JOIN ai_knowledge_documents d ON d.id = c.document_id
-       WHERE (? = 'system' OR d.tenant_id = ? OR d.tenant_id IS NULL)
-         AND c.content_text LIKE ?
-       ORDER BY c.created_at DESC LIMIT ?`,
-      [tenantId, tenantId, pattern, input.topK]
-    );
-
-    return {
-      query: input.query,
-      source: 'DATABASE_KEYWORD_MATCH',
-      matches: rows.map((r) => ({
-        chunk_id: r.id,
-        document_id: r.document_id,
-        document_title: r.title,
-        text: r.content_text,
-        relevance_score: 0.85
-      }))
-    };
+    return keywordSearch(this.db, { tenantId: input.tenantId ?? null, query: input.query, topK: input.topK });
   }
+
 
   // --- TOKEN PACKAGES & CREDITS ---
 

@@ -835,6 +835,7 @@ export class StatementsService implements JournalHooks {
     const upload = await this.get(actor, id);
     const entity = await loadEntity(this.db, actor, upload.entity_id);
     const problems: string[] = [];
+    let fiscalYearFix: Record<string, unknown> | null = null;
     const kinds = await this.db.query('SELECT code, label, statement FROM statement_kinds');
     if (!upload.lines.length) problems.push('Add at least one statement.');
     const accountRows = await this.db.query(
@@ -914,6 +915,23 @@ export class StatementsService implements JournalHooks {
         const month = new Intl.DateTimeFormat('en-GB', { month: 'long', timeZone: 'UTC' }).format(new Date(Date.UTC(2000, (startMonth + 10) % 12, 1)));
         problems.push(`These are annual statements for years ending ${misaligned.join(', ')}, but ${entity.name}'s financial year ends in ${month}. `
           + 'Year-to-date figures and day-based ratios would cover the wrong months. Change the company\'s financial year in its settings, or upload statements for its financial year.');
+        // When every year ends in the same month, the year the statements follow is plain, and the screen can offer it.
+        // A year ending in the first half of a month (a 52/53-week year) belongs to the month before.
+        const endMonths = new Set(ends.map((end) => {
+          const d = new Date(`${end}T00:00:00Z`);
+          return d.getUTCDate() >= 15 ? d.getUTCMonth() : (d.getUTCMonth() + 11) % 12;
+        }));
+        if (endMonths.size === 1) {
+          const suggested = ([...endMonths][0] + 1) % 12 + 1;
+          const [{ closed }] = await this.db.query(`SELECT COUNT(*) AS closed FROM accounting_periods WHERE entity_id = ? AND status = 'CLOSED'`, [upload.entity_id]);
+          const name = (m: number) => new Intl.DateTimeFormat('en-GB', { month: 'long', timeZone: 'UTC' }).format(new Date(Date.UTC(2000, m - 1, 1)));
+          fiscalYearFix = {
+            entity_id: upload.entity_id, current_start_month: startMonth, suggested_start_month: suggested,
+            label: `Make ${entity.name}'s financial year run ${name(suggested)} to ${name((suggested + 10) % 12 + 1)}`,
+            allowed: !Number(closed),
+            reason: Number(closed) ? 'The financial year cannot change while a period is closed. Reopen the closed periods first.' : null,
+          };
+        }
       }
     }
     const accountsUsed = [...new Set(values.map((v) => v.account_id))];
@@ -949,7 +967,7 @@ export class StatementsService implements JournalHooks {
       }
     }
     return {
-      problems, currency: entity.functional_currency, nothing_to_post: plan.nothing_to_post,
+      problems, fiscal_year_fix: fiscalYearFix, currency: entity.functional_currency, nothing_to_post: plan.nothing_to_post,
       checks: checkDefinitions.map((d) => ({ ...d, is_implemented: Boolean(d.is_implemented) })),
       periods: plan.periods.map((p: any) => ({ ...p, lines: p.lines.map((l: any) => ({ ...l, account: label(l.account_id) })) })),
     };

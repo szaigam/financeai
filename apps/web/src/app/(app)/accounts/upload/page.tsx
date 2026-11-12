@@ -120,6 +120,11 @@ function Mapping({ id, options }: { id: string; options: any }) {
     client.refetchQueries({ queryKey: ['statement-import', id] });
     client.refetchQueries({ queryKey: ['statement-preview', id] });
   };
+  // The statements follow a different financial year from the company's: change the company's year here and recheck.
+  const fixYear = useMutation({
+    mutationFn: (fix: any) => api(`/entities/${fix.entity_id}`, { method: 'PATCH', body: { fiscalYearStartMonth: fix.suggested_start_month } }),
+    onSuccess: () => { client.invalidateQueries({ queryKey: ['context'] }); client.invalidateQueries({ queryKey: ['clients'] }); refresh(); },
+  });
   const [summary, setSummary] = useState<any>(null);
   const afterMapping = (r: any) => { setSummary(r); client.invalidateQueries({ queryKey: ['statement-options'] }); refresh(); };
   // Files are read one after another, so each sees what the previous ones added; the results are shown together.
@@ -341,7 +346,26 @@ function Mapping({ id, options }: { id: string; options: any }) {
           ) : u.status === 'SUBMITTED' && !u.approval_required ? (
             <p className="p-4 text-[13px]">Sent for approval before your organisation stopped requiring it. Analyse posts it now.</p>
           ) : p && (p.problems.length ? (
-            <ul className="list-disc p-4 ps-8 text-[13px] text-warning">{p.problems.map((x: string) => <li key={x}>{x}</li>)}</ul>
+            <div>
+              <ul className="list-disc p-4 ps-8 text-[13px] text-warning">{p.problems.map((x: string) => <li key={x}>{x}</li>)}</ul>
+              {p.fiscal_year_fix && (
+                <div className="mx-4 mb-4 flex flex-wrap items-center gap-3 rounded-[10px] border border-line bg-canvas p-3 text-[13px]">
+                  {!p.fiscal_year_fix.allowed ? (
+                    <span className="text-ink-2">{p.fiscal_year_fix.reason}</span>
+                  ) : can('entities.manage') ? (
+                    <>
+                      <span className="text-ink-2">These statements follow a different financial year. Periods stay as they are; year-to-date ranges and year boundaries move.</span>
+                      <button type="button" className="btn btn-primary btn-sm" disabled={fixYear.isPending} onClick={() => fixYear.mutate(p.fiscal_year_fix)}>
+                        {fixYear.isPending ? 'Changing…' : p.fiscal_year_fix.label}
+                      </button>
+                    </>
+                  ) : (
+                    <span className="text-ink-2">Ask someone who manages companies to change the financial year: {p.fiscal_year_fix.label.replace(/^Make /, '')}.</span>
+                  )}
+                  <FormError error={fixYear.error} />
+                </div>
+              )}
+            </div>
           ) : p.nothing_to_post ? <EmptyState title="Nothing to post">The ledger already holds these figures.</EmptyState> : (
             <div className="overflow-auto">
               <table className="fin-table">

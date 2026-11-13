@@ -1,19 +1,57 @@
 'use client';
 
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
-import { Card, EmptyState, ErrorState, FinancialContext, PageHeader, Skeleton } from '@/components/ui';
+import { Card, EmptyState, ErrorState, FinancialContext, FormError, PageHeader, Skeleton } from '@/components/ui';
 import { api, formatDate } from '@/lib/api';
 import { useWorkspace } from '@/lib/context';
 
 export default function CorporatePage() {
-  const { entity, user } = useWorkspace();
+  const { entity, period, user } = useWorkspace();
+  const client = useQueryClient();
   const kinds = useQuery<any[]>({ queryKey: ['model-kinds'], queryFn: () => api('/corporate/kinds') });
   const models = useQuery<any[]>({ queryKey: ['models', entity.id, 'all'], queryFn: () => api(`/corporate/models?entityId=${entity.id}`) });
+  const bootstrap = useMutation({
+    mutationFn: () => api('/corporate/models/bootstrap', { method: 'POST', body: { entityId: entity.id, periodId: period?.id } }),
+    onSuccess: () => {
+      client.invalidateQueries({ queryKey: ['models', entity.id, 'all'] });
+    },
+  });
+  const boot = bootstrap.data as any;
   return (
     <>
-      <PageHeader title="Corporate Finance" description="Models rest on the assumptions entered here. They are not actuals and never post to the ledger." actions={<Link className="btn" href="/corporate/capital-structure">Capital structure</Link>} />
+      <PageHeader
+        title="Corporate Finance"
+        description="Models rest on the assumptions entered here. They are not actuals and never post to the ledger."
+        actions={(
+          <div className="flex flex-wrap items-center gap-2">
+            {period?.id && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={bootstrap.isPending}
+                onClick={() => bootstrap.mutate()}
+              >
+                {bootstrap.isPending ? 'Generating…' : 'Generate Models from Statements & Assumptions'}
+              </button>
+            )}
+            <Link className="btn" href="/corporate/capital-structure">Capital structure</Link>
+          </div>
+        )}
+      />
       <FinancialContext />
+      {bootstrap.error && <FormError error={bootstrap.error} />}
+      {boot?.status === 'INCOMPLETE' && (
+        <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-[13px] text-amber-900">
+          <span className="font-semibold">Assumptions required:</span> {boot.reason ?? `Configure ${Array.isArray(boot.missing_assumptions) ? boot.missing_assumptions.join(', ') : 'entity assumptions'}.`}{' '}
+          <Link href="/admin/entities" className="font-semibold underline">Open Entities → Assumptions</Link>
+        </div>
+      )}
+      {boot?.status === 'COMPLETE' && (
+        <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-[13px] text-emerald-900">
+          <span className="font-semibold">Generated {boot.models?.length ?? 0} model(s)</span> for {boot.entity} ({boot.period}).
+        </div>
+      )}
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_24rem]">
         <Card title="Build a model">
           {kinds.error ? <ErrorState error={kinds.error} onRetry={() => kinds.refetch()} /> : !kinds.data ? <Skeleton rows={6} /> : (

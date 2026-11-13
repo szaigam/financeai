@@ -28,6 +28,8 @@ class RangeData(BaseModel):
     label: str
     start: str
     end: str
+    days_in_year: int | None = None
+    data_basis: str = "ACTUAL_MOVEMENT"
     movements: list[AccountAmount]
     closing: list[AccountAmount]
     opening: list[AccountAmount] = []
@@ -75,8 +77,8 @@ EXECUTIVE_KPIS = (
 # Ratios whose period-on-period change is tracked
 RATIO_KEYS = (
     "gross_margin", "ebitda_margin", "ebit_margin", "net_margin",
-    "current_ratio", "quick_ratio", "cash_ratio",
-    "debt_to_equity", "debt_to_assets", "interest_cover",
+    "current_ratio", "quick_ratio", "cash_ratio", "liquid_ratio",
+    "debt_to_equity", "debt_to_assets", "liabilities_to_assets", "equity_ratio", "interest_cover",
     "return_on_assets", "return_on_equity",
     "dso", "dio", "dpo", "cash_conversion_cycle", "asset_turnover",
 )
@@ -128,20 +130,26 @@ def _measures(r: RangeData) -> dict[str, Decimal | None]:
     total_liabilities = position["total_liabilities"]
     total_equity = position["total_equity"]
     working_capital = current_assets - current_liabilities
-    net_debt = max(ZERO, debt - cash)
+    short_term_investments = subtype("SHORT_TERM_INVESTMENT")
+    net_debt = debt - cash - short_term_investments
     current_ratio = ratio(current_assets, current_liabilities)
     inventory = subtype("INVENTORY")
     receivables = subtype("RECEIVABLES")
     payables = subtype("PAYABLES")
     quick_ratio = ratio(current_assets - inventory, current_liabilities)
     cash_ratio = ratio(cash, current_liabilities)
+    liquid_assets = cash + short_term_investments
+    liquid_ratio = ratio(liquid_assets, current_liabilities)
 
-    try:
-        d1 = date.fromisoformat(r.start)
-        d2 = date.fromisoformat(r.end)
-        days = Decimal((d2 - d1).days + 1)
-    except Exception:
-        days = Decimal(30)
+    if r.days_in_year and r.days_in_year > 0:
+        days = Decimal(r.days_in_year)
+    else:
+        try:
+            d1 = date.fromisoformat(r.start)
+            d2 = date.fromisoformat(r.end)
+            days = Decimal((d2 - d1).days + 1)
+        except Exception:
+            days = Decimal(30)
 
     dso = quantize(receivables * days / revenue, 1) if revenue > ZERO else None
     dio = quantize(inventory * days / cogs, 1) if cogs > ZERO else None
@@ -188,8 +196,12 @@ def _measures(r: RangeData) -> dict[str, Decimal | None]:
         "current_ratio": current_ratio,
         "quick_ratio": quick_ratio,
         "cash_ratio": cash_ratio,
+        "liquid_ratio": liquid_ratio,
+        "liquid_assets": liquid_assets,
         "debt_to_equity": ratio(debt, total_equity),
         "debt_to_assets": ratio(debt, total_assets),
+        "liabilities_to_assets": ratio(total_liabilities, total_assets),
+        "equity_ratio": ratio(total_equity, total_assets),
         "interest_cover": ratio(ebit, finance_cost),
         "gross_margin": None if revenue == ZERO else quantize(gross_profit / revenue * HUNDRED, 2),
         "net_margin": None if revenue == ZERO else quantize(net_income / revenue * HUNDRED, 2),
@@ -254,7 +266,7 @@ def _grouped(months: list[dict], starts: list[str]) -> list[dict]:
     for g in groups:
         label = g["label"] if g["_n"] == 1 else f'{g["label"]} to {g["label_end"]}'
         out.append({"label": label, "start": g["start"], "end": g["end"], "months": g["_n"],
-                    **{k: (None if v is None else to_storage(v)) for k, v in g.items() if k not in ("label", "label_end", "start", "end", "_n")}})
+                    **{k: (None if v is None else (to_storage(v) if isinstance(v, Decimal) else v)) for k, v in g.items() if k not in ("label", "label_end", "start", "end", "_n")}})
     return out
 
 
@@ -314,7 +326,10 @@ def overview(req: OverviewRequest) -> dict:
     monthly = []
     for m in req.months:
         raw = _month_metrics(m)
-        monthly.append({"label": m.label, "start": m.start, "end": m.end, "_raw": raw, **{k: None if v is None else to_storage(v) for k, v in raw.items()}})
+        monthly.append({
+            "label": m.label, "start": m.start, "end": m.end, "_raw": raw,
+            **{k: None if v is None else (to_storage(v) if isinstance(v, Decimal) else v) for k, v in raw.items()},
+        })
     changes = []
     for i, m in enumerate(monthly):
         if i:
@@ -403,9 +418,13 @@ def overview(req: OverviewRequest) -> dict:
         "current_ratio": fmt(cur["current_ratio"]) if cur["current_ratio"] is not None else None,
         "quick_ratio": fmt(cur["quick_ratio"]) if cur["quick_ratio"] is not None else None,
         "cash_ratio": fmt(cur["cash_ratio"]) if cur["cash_ratio"] is not None else None,
+        "liquid_ratio": fmt(cur["liquid_ratio"]) if cur["liquid_ratio"] is not None else None,
+        "liquid_assets": to_storage(cur["liquid_assets"]),
         "net_debt": to_storage(cur["net_debt"]),
         "debt_to_equity": fmt(cur["debt_to_equity"]) if cur["debt_to_equity"] is not None else None,
         "debt_to_assets": fmt(cur["debt_to_assets"]) if cur["debt_to_assets"] is not None else None,
+        "liabilities_to_assets": fmt(cur["liabilities_to_assets"]) if cur["liabilities_to_assets"] is not None else None,
+        "equity_ratio": fmt(cur["equity_ratio"]) if cur["equity_ratio"] is not None else None,
         "dso": fmt(cur["dso"]) if cur["dso"] is not None else None,
         "dio": fmt(cur["dio"]) if cur["dio"] is not None else None,
         "dpo": fmt(cur["dpo"]) if cur["dpo"] is not None else None,
@@ -413,8 +432,8 @@ def overview(req: OverviewRequest) -> dict:
     }
 
     return {
-        "current": {"label": req.current.label, "start": req.current.start, "end": req.current.end, **_out(cur)},
-        "previous": {"label": req.previous.label, "start": req.previous.start, "end": req.previous.end, **_out(prev)},
+        "current": {"label": req.current.label, "start": req.current.start, "end": req.current.end, "data_basis": req.current.data_basis, **_out(cur)},
+        "previous": {"label": req.previous.label, "start": req.previous.start, "end": req.previous.end, "data_basis": req.previous.data_basis, **_out(prev)},
         "kpis": kpis,
         "margins": margins,
         "cash_bridge": {k: to_storage(cur[f"{k}_cash_flow"]) for k in ("operating", "investing", "financing", "net")},

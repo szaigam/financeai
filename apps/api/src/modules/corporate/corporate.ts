@@ -25,6 +25,7 @@ const ListQuery = z.object({
   includeUnassigned: z.union([z.boolean(), z.enum(['true', 'false'])]).transform((v) => v === true || v === 'true').optional(),
 });
 const StructureQuery = z.object({ entityId: z.string().min(1), periodId: z.string().min(1) });
+const BootstrapModelsBody = z.object({ entityId: z.string().min(1), periodId: z.string().min(1) });
 const SummaryQuery = z.object({ entityId: z.string().min(1), dealId: z.string().min(1).optional() });
 const weight = z.string().regex(/^(100(\.0{1,4})?|\d{1,2}(\.\d{1,4})?)$/, 'A weight from 0 to 100');
 const WeightsBody = z.object({
@@ -67,13 +68,45 @@ export class CorporateService {
     }));
   }
 
+  private normalizeAssumptions(engine: string, raw: unknown): Record<string, any> {
+    const a: Record<string, any> = typeof raw === 'object' && raw !== null ? { ...(raw as Record<string, any>) } : {};
+    if (engine === 'CAPITAL_STRUCTURE') {
+      if (a.total_debt === undefined && a.debt_value !== undefined) a.total_debt = a.debt_value;
+      if (a.market_equity === undefined && a.equity_value !== undefined) a.market_equity = a.equity_value;
+      if (a.book_equity === undefined && a.equity_value !== undefined) a.book_equity = a.equity_value;
+      if (a.levered_beta === undefined && a.equity_beta !== undefined) a.levered_beta = a.equity_beta;
+    } else if (engine === 'DEBT_FINANCING') {
+      if (a.new_capital_needed === undefined && a.new_financing !== undefined) a.new_capital_needed = a.new_financing;
+      if (a.new_debt_rate === undefined && a.debt_interest_rate !== undefined) a.new_debt_rate = a.debt_interest_rate;
+      if (a.equity_issue_price === undefined && a.issue_price !== undefined) a.equity_issue_price = a.issue_price;
+      if (a.existing_ebit === undefined && a.expected_ebit !== undefined) a.existing_ebit = a.expected_ebit;
+      if (a.return_on_new_capital === undefined) a.return_on_new_capital = '0';
+    } else if (engine === 'EVA') {
+      if (a.ebit === undefined && a.nopat !== undefined) {
+        const taxPct = Number(a.tax_rate ?? 0) / 100;
+        const nopatVal = Number(a.nopat);
+        a.tax_rate = a.tax_rate ?? '0';
+        a.ebit = taxPct < 1 ? String(nopatVal / (1 - taxPct)) : String(nopatVal);
+        if (a.total_debt === undefined && a.invested_capital !== undefined) {
+          const beq = Number(a.book_equity ?? 0);
+          a.total_debt = String(Number(a.invested_capital) - beq);
+          a.book_equity = a.book_equity ?? '0';
+          a.cash = a.cash ?? '0';
+        }
+      }
+    }
+    return a;
+  }
+
   /** Each model type belongs to a plan feature, so the plan is checked here as well as at the gate. */
   private async run(actor: Actor, kindCode: string, assumptions: unknown) {
     const [kind] = await this.db.query('SELECT engine_code, module_code FROM model_kinds WHERE code = ?', [kindCode]);
     if (!kind) throw new UnprocessableEntityException('Unknown model type.');
     const problem = await featureProblem(this.db, actor.tenantId, kind.module_code);
     if (problem) throw new HttpException(problem, 403);
-    const result = await this.calc.call('/v1/corporate/model', { engine: kind.engine_code, assumptions });
+    const engine = kind.engine_code === 'CAP_STRUCTURE' ? 'CAPITAL_STRUCTURE' : kind.engine_code;
+    const normalized = this.normalizeAssumptions(engine, assumptions);
+    const result = await this.calc.call('/v1/corporate/model', { engine, assumptions: normalized });
     await recordUsage(this.db, actor.tenantId, 'MODEL_CALCULATIONS', 1, { userId: actor.id, subjectType: 'model_kind', subjectId: kindCode });
     if (!result.valid) throw new UnprocessableEntityException(result.message);
     return result;
@@ -274,6 +307,150 @@ export class CorporateService {
       total_debt: m.total_debt, cash: m.cash, net_debt: m.net_debt, equity: m.total_equity ?? m.equity, total_assets: m.total_assets,
       ratios: report.ratios.filter((r: any) => r.category_code === 'LEVERAGE' || r.category_code === 'SOLVENCY'),
     };
+  }
+
+  /** Generates/updates live corporate models (WACC, Capital Structure, EVA, and 5Y DCF) from statement actuals & entity assumptions. */
+  async bootstrapModels(actor: Actor, input: z.infer<typeof BootstrapModelsBody>) {
+    const { entity, period } = await this.analysis.scope(actor, input.entityId, input.periodId);
+    const [report, [assump]] = await Promise.all([
+      this.analysis.ratioReport(actor, entity, period, 'ltm', 'year'),
+      this.db.query('SELECT * FROM entity_financial_assumptions WHERE entity_id = ?', [entity.id]),
+    ]);
+
+    const missing: string[] = [];
+    for (const k of ['share_price', 'shares_outstanding', 'risk_free_rate', 'equity_beta', 'equity_risk_premium', 'terminal_growth_rate'] as const) {
+      if (assump?.[k] === null || assump?.[k] === undefined) missing.push(k);
+    }
+    if (missing.length) {
+      return {
+        status: 'INCOMPLETE',
+        missing_assumptions: missing,
+        reason: `Set required capital-market assumptions in Company Settings first: ${missing.join(', ')}`,
+      };
+    }
+
+    const m = report.measures ?? {};
+    const rev = Number(m.revenue ?? 0);
+    const cogs = Number(m.cogs ?? 0);
+    const opex = Number(m.opex ?? 0);
+    const ebit = Number(m.ebit ?? 0);
+    const da = Number(m.depreciation ?? 0);
+    const ni = Number(m.net_income ?? 0);
+    const interest = Number(m.finance_cost ?? 0);
+    const tax = Number(m.tax ?? 0);
+    const pbt = Number(m.profit_before_tax ?? 0);
+    const debt = Number(m.total_debt ?? 0);
+    const cash = Number(m.cash ?? 0);
+    const sti = Number(m.short_term_investments ?? 0);
+    const netDebt = debt - cash - sti;
+    const bookEq = Number(m.total_equity ?? 0);
+    const ta = Number(m.total_assets ?? 0);
+    const mktCap = Number(assump.share_price) * Number(assump.shares_outstanding);
+    const taxPct = pbt > 0 ? (tax / pbt) * 100 : 0;
+    const preTaxKdPct = debt > 0 ? (interest / debt) * 100 : 0;
+    const rfPct = Number(assump.risk_free_rate) * 100;
+    const beta = Number(assump.equity_beta);
+    const erpPct = Number(assump.equity_risk_premium) * 100;
+    const termGPct = Number(assump.terminal_growth_rate) * 100;
+
+    const saveOrVersion = async (kind: string, name: string, assumptions: Record<string, any>) => {
+      const [existing] = await this.db.query(
+        'SELECT id FROM finance_models WHERE tenant_id = ? AND entity_id = ? AND kind_code = ? AND name = ?',
+        [actor.tenantId, entity.id, kind, name],
+      );
+      if (existing) {
+        const res = await this.addVersion(actor, existing.id, { assumptions, note: `Refreshed from ${period.name} actuals` });
+        return { id: existing.id, kind, name, version: res.version, summary: res.result.summary };
+      }
+      const res = await this.create(actor, { entityId: entity.id, kind, name, assumptions });
+      return { id: res.id, kind, name, version: 1, summary: res.result.summary };
+    };
+
+    const modelsOut: any[] = [];
+    const waccRes = await saveOrVersion('wacc', `WACC — ${period.name}`, {
+      risk_free_rate: String(rfPct),
+      beta: String(beta),
+      equity_risk_premium: String(erpPct),
+      pre_tax_cost_of_debt: String(preTaxKdPct.toFixed(4)),
+      tax_rate: String(taxPct.toFixed(4)),
+      equity_value: String(mktCap),
+      debt_value: String(debt),
+    });
+    modelsOut.push(waccRes);
+
+    const waccFigure = waccRes.summary?.find((f: any) => f.label === 'WACC')?.value;
+    const waccPct = waccFigure ? Number(waccFigure) : (rfPct + beta * erpPct);
+
+    if (bookEq > 0 && mktCap > 0) {
+      modelsOut.push(await saveOrVersion('capital-structure', `Capital Structure — ${period.name}`, {
+        total_debt: String(debt),
+        book_equity: String(bookEq),
+        market_equity: String(mktCap),
+        risk_free_rate: String(rfPct),
+        levered_beta: String(beta),
+        equity_risk_premium: String(erpPct),
+        tax_rate: String(taxPct.toFixed(4)),
+      }));
+    }
+
+    if ((debt + bookEq - cash - sti) > 0) {
+      modelsOut.push(await saveOrVersion('eva', `EVA & MVA — ${period.name}`, {
+        ebit: String(ebit),
+        tax_rate: String(taxPct.toFixed(4)),
+        total_debt: String(debt),
+        book_equity: String(bookEq),
+        cash: String(cash),
+        short_term_investments: String(sti),
+        wacc: String(waccPct),
+        net_income: String(ni),
+        total_assets: String(ta),
+        market_cap: String(mktCap),
+      }));
+    }
+
+    if (
+      rev > 0
+      && assump.revenue_growth_y1 != null
+      && assump.capex_pct_revenue != null
+      && waccPct > termGPct
+    ) {
+      const g1 = Number(assump.revenue_growth_y1);
+      const fade = Number(assump.growth_fade_pp ?? 0);
+      const termG = Number(assump.terminal_growth_rate);
+      const capexPct = Number(assump.capex_pct_revenue);
+      const gm = rev > 0 ? (rev - cogs) / rev : 0;
+      const opexPct = rev > 0 ? opex / rev : 0;
+      const taxRate = taxPct / 100;
+      const daPctRev = rev > 0 ? da / rev : 0;
+      const nwcPctRev = rev > 0 ? (Number(m.receivables ?? 0) + Number(m.inventory ?? 0) - Number(m.payables ?? 0)) / rev : 0;
+
+      const fcfs: string[] = [];
+      let prevR = rev;
+      let prevG = g1;
+      for (let yr = 1; yr <= 5; yr += 1) {
+        const g = yr === 1 ? g1 : Math.max(termG, prevG - fade);
+        const r = prevR * (1 + g);
+        const yrEbitda = r * (gm - opexPct);
+        const yrDa = r * daPctRev;
+        const yrEbit = yrEbitda - yrDa;
+        const nopat = yrEbit * (1 - taxRate);
+        const capex = r * capexPct;
+        const dNwc = (r - prevR) * nwcPctRev;
+        fcfs.push((nopat + yrDa - capex - dNwc).toFixed(4));
+        prevR = r;
+        prevG = g;
+      }
+      modelsOut.push(await saveOrVersion('dcf', `DCF — ${period.name}`, {
+        wacc: String(waccPct),
+        terminal_method: 'PERPETUITY',
+        terminal_growth: String(termGPct),
+        net_debt: String(netDebt),
+        shares_outstanding: String(assump.shares_outstanding),
+        free_cash_flows: fcfs.join(', '),
+      }));
+    }
+
+    return { status: 'COMPLETE', entity: entity.name, period: period.name, currency: entity.functional_currency, models: modelsOut };
   }
 
   // ---- Deals ----
@@ -478,6 +655,7 @@ export class CorporateController {
   @Get('valuation-summary') @RequirePermission('corporate.read') summary(@CurrentActor() a: Actor, @Query() q: unknown) { return this.corporate.valuationSummary(a, parse(SummaryQuery, q)); }
   @Put('valuation-weights') @RequirePermission('corporate.edit') weights(@CurrentActor() a: Actor, @Body() b: unknown) { return this.corporate.setWeights(a, parse(WeightsBody, b)); }
   @Get('models') @RequirePermission('corporate.read') list(@CurrentActor() a: Actor, @Query() q: unknown) { return this.corporate.list(a, parse(ListQuery, q)); }
+  @Post('models/bootstrap') @HttpCode(200) @RequirePermission('corporate.edit') bootstrap(@CurrentActor() a: Actor, @Body() b: unknown) { return this.corporate.bootstrapModels(a, parse(BootstrapModelsBody, b)); }
   @Post('models') @RequirePermission('corporate.edit') create(@CurrentActor() a: Actor, @Body() b: unknown) { return this.corporate.create(a, parse(ModelBody, b)); }
   @Get('models/:id') @RequirePermission('corporate.read') get(@CurrentActor() a: Actor, @Param('id') id: string) { return this.corporate.get(a, id); }
   @Post('models/:id/versions') @RequirePermission('corporate.edit') version(@CurrentActor() a: Actor, @Param('id') id: string, @Body() b: unknown) { return this.corporate.addVersion(a, id, parse(VersionBody, b)); }

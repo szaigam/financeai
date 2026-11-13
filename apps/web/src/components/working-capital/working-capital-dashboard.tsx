@@ -44,26 +44,28 @@ export function WorkingCapitalDashboard({
   const { entity, period } = useWorkspace();
   const [selectedMetric, setSelectedMetric] = useState<string | null>(null);
   const [isExportOpen, setIsExportOpen] = useState(false);
+  const [basisMode, setBasisMode] = useState<'entity' | 'average' | 'closing'>('entity');
 
   // 1. Fetch official working capital data
   const wcQuery = useQuery<WorkingCapitalReportData>({
-    queryKey: ['analysis', 'working-capital', entity.id, period?.id, view, compare],
+    queryKey: ['analysis', 'working-capital', entity.id, period?.id, view, compare, basisMode],
     enabled: Boolean(period),
     queryFn: ({ signal }) =>
       api(
-        `/analysis/working-capital?entityId=${entity.id}&periodId=${period!.id}&view=${view}&compare=${compare}`,
+        `/analysis/working-capital?entityId=${entity.id}&periodId=${period!.id}&view=${view}&compare=${compare}${basisMode === 'entity' ? '' : `&basis=${basisMode}`}`,
         { signal }
       ),
     staleTime: 60_000,
   });
 
   // 2. Fetch monthly trend series for ECharts
+  const overviewRange = view === 'period' ? 'MTD' : 'YTD';
   const overviewQuery = useQuery<OverviewReportData>({
-    queryKey: ['reports', 'overview', entity.id, period?.id, 'MTD'],
+    queryKey: ['reports', 'overview', entity.id, period?.id, overviewRange],
     enabled: Boolean(period),
     queryFn: ({ signal }) =>
       api(
-        `/reports/overview?entityId=${entity.id}&periodId=${period!.id}&range=MTD`,
+        `/reports/overview?entityId=${entity.id}&periodId=${period!.id}&range=${overviewRange}`,
         { signal }
       ),
     staleTime: 60_000,
@@ -164,6 +166,19 @@ export function WorkingCapitalDashboard({
             >
               <option value="year">Prior Year</option>
               <option value="previous">Prior Period</option>
+            </select>
+          </div>
+
+          <div className="flex items-center gap-1.5 bg-slate-50 p-1 rounded-lg border border-slate-200">
+            <span className="text-[11px] font-medium text-slate-500 ps-1.5">Turnover:</span>
+            <select
+              value={basisMode}
+              onChange={(e) => setBasisMode(e.target.value as 'entity' | 'average' | 'closing')}
+              className="h-7 rounded-md border-0 bg-transparent text-[12px] font-semibold text-slate-800 outline-none focus:ring-0 cursor-pointer"
+            >
+              <option value="entity">Default ({(data as any).basis_applied ?? 'average'})</option>
+              <option value="average">Average</option>
+              <option value="closing">Closing (Workbook)</option>
             </select>
           </div>
 

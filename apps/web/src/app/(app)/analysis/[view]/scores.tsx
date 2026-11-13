@@ -230,9 +230,10 @@ function Indicators({ score, icon, title, prior }: { score: Score; icon: typeof 
 export function Scores() {
   const { entity, period } = useWorkspace();
   const [profile, setProfile] = useState('');
+  const [convention, setConvention] = useState<'entity' | 'strict' | 'workbook'>('entity');
   const query = useQuery<any>({
-    queryKey: ['analysis', 'scores', entity.id, period?.id, profile], enabled: Boolean(period),
-    queryFn: ({ signal }) => api(`/analysis/scores?entityId=${entity.id}&periodId=${period!.id}${profile ? `&profile=${profile}` : ''}`, { signal }),
+    queryKey: ['analysis', 'scores', entity.id, period?.id, profile, convention], enabled: Boolean(period),
+    queryFn: ({ signal }) => api(`/analysis/scores?entityId=${entity.id}&periodId=${period!.id}${profile ? `&profile=${profile}` : ''}${convention === 'entity' ? '' : `&convention=${convention}`}`, { signal }),
   });
   if (!period) return <Card><EmptyState title="Choose a period" /></Card>;
   if (query.error) return <Card><ErrorState error={query.error} onRetry={() => query.refetch()} /></Card>;
@@ -243,11 +244,21 @@ export function Scores() {
   const prior = d.years[1];
   return (
     <div className="space-y-4">
-      <p className="rounded-[10px] border border-line bg-surface px-4 py-2.5 text-[13px] text-ink-2">
-        These models are annual, so they read the <span className="font-medium text-ink">twelve months {d.current_range.from} to {d.current_range.to}</span>
-        {prior && <> against the twelve months {prior.start} to {prior.end}{prior.full_year_of_postings ? '' : ', which the ledger does not fully cover'}</>}.
-        {' '}{d.history_start ? `Postings start on ${d.history_start}.` : 'Nothing is posted yet.'} A score with any input missing is shown as not available rather than estimated.
-      </p>
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-line bg-surface px-4 py-2.5 text-[13px] text-ink-2">
+        <p className="flex-1">
+          These models are annual, so they read the <span className="font-medium text-ink">twelve months {d.current_range.from} to {d.current_range.to}</span>
+          {prior && <> against the twelve months {prior.start} to {prior.end}{prior.full_year_of_postings ? '' : ', which the ledger does not fully cover'}</>}.
+          {' '}{d.history_start ? `Postings start on ${d.history_start}.` : 'Nothing is posted yet.'} Active convention: <span className="font-semibold text-ink">{d.convention ?? 'strict'}</span>.
+        </p>
+        <label className="flex items-center gap-2 text-[12px]">
+          <span className="font-medium text-ink-2">Convention:</span>
+          <select className="field h-8 py-1 text-[12px]" value={convention} onChange={(e) => setConvention(e.target.value as 'entity' | 'strict' | 'workbook')}>
+            <option value="entity">Entity Default ({d.convention ?? 'strict'})</option>
+            <option value="strict">Strict (Opening TA / Full PPE &amp; OPEX)</option>
+            <option value="workbook">Workbook Parity (Closing TA / Excl. Land &amp; R&amp;D)</option>
+          </select>
+        </label>
+      </div>
       <Altman scores={family('ALTMAN')} data={d} profile={d.profile?.code ?? profile} setProfile={setProfile} />
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         {family('PIOTROSKI').map((s) => <Piotroski key={s.code} score={s} />)}

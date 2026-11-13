@@ -7,6 +7,7 @@ import { CalcClient } from '../../calc.js';
 import { DB, type Db, getSetting, type Queryable, timestamp } from '../../db/db.js';
 import { parse, patchOf } from '../../http.js';
 import { audit, canAccessEntity, controlAccount, loadEntity } from '../../ledger/entities.js';
+import { ledgerBalances } from '../../ledger/balances.js';
 import { amount, isoDate, JournalBody, type JournalHooks, JournalsService } from '../../ledger/journals.service.js';
 import { SubledgerService } from '../../subledger/subledger.service.js';
 
@@ -528,6 +529,172 @@ export class AssuranceService implements JournalHooks {
     await audit(this.db, actor, 'journal_template.stopped', 'journal_template', id);
     return { ok: true };
   }
+
+  private async statementMetrics(actor: Actor, entityId: string, range: { from: string; to: string }, label: string, scheduledRepay: number | null) {
+    const signed = (r: any) => (r.normal_side === 'CREDIT' ? Number(r.credit) - Number(r.debit) : Number(r.debit) - Number(r.credit));
+    const [plRows, bsRows, [repaid]] = await Promise.all([
+      ledgerBalances(this.db, actor.tenantId, entityId, range),
+      ledgerBalances(this.db, actor.tenantId, entityId, { to: range.to }),
+      this.db.query(
+        `SELECT COALESCE(SUM(CASE WHEN kind = 'REPAYMENT' AND status = 'POSTED' AND txn_date BETWEEN ? AND ? THEN principal END), 0) AS total, COUNT(*) AS records
+         FROM debt_transactions WHERE entity_id = ?`,
+        [range.from, range.to, entityId],
+      ),
+    ]);
+    const sumPl = (sec: string) => plRows.filter((r) => r.statement === 'PL' && r.section === sec).reduce((s, r) => s + signed(r), 0);
+    const sumSub = (...subs: string[]) => bsRows.filter((r) => subs.includes(r.subtype)).reduce((s, r) => s + signed(r), 0);
+    const rev = sumPl('REVENUE');
+    const cogs = sumPl('COGS');
+    const opex = sumPl('OPEX');
+    const dep = sumPl('DEPRECIATION');
+    const otherInc = sumPl('OTHER_INCOME');
+    const fin = sumPl('FINANCE_COST');
+    const tax = sumPl('TAX');
+    const ebit = rev - cogs - opex - dep + otherInc;
+    const pbt = ebit - fin;
+    const ni = pbt - tax;
+    const cash = sumSub('CASH');
+    const sti = sumSub('SHORT_TERM_INVESTMENT');
+    const ar = sumSub('RECEIVABLES');
+    const inv = sumSub('INVENTORY');
+    const oca = sumSub('OTHER_CURRENT_ASSET');
+    const nca = sumSub('NON_CURRENT_ASSET');
+    const ca = cash + sti + ar + inv + oca;
+    const ta = ca + nca;
+    const ap = sumSub('PAYABLES');
+    const cl = ap + sumSub('SHORT_TERM_DEBT', 'OTHER_CURRENT_LIABILITY');
+    const ncl = sumSub('LONG_TERM_DEBT', 'OTHER_NON_CURRENT_LIABILITY');
+    const debt = bsRows.filter((r) => r.is_debt).reduce((s, r) => s + signed(r), 0);
+    const eq = sumSub('EQUITY');
+    const principalRepaid = Number(repaid?.records ?? 0) > 0
+      ? Number(repaid.total)
+      : (scheduledRepay !== null && scheduledRepay > 0 ? scheduledRepay : null);
+    return {
+      label,
+      pbt,
+      tax,
+      payload: {
+        label,
+        current_assets: String(ca),
+        current_liabilities: String(cl),
+        non_current_liabilities: String(ncl),
+        total_debt: String(debt),
+        total_equity: String(eq),
+        total_assets: String(ta),
+        revenue: String(rev),
+        cogs: String(cogs),
+        net_income: String(ni),
+        depreciation: String(dep),
+        interest_expense: String(fin),
+        ebit: String(ebit),
+        inventory: String(inv),
+        receivables: String(ar),
+        payables: String(ap),
+        short_term_investments: String(sti),
+        investment_income: String(otherInc),
+        principal_repaid: principalRepaid !== null ? String(principalRepaid) : null,
+        pp_and_e: String(nca),
+        cash_and_equivalents: String(cash),
+      },
+    };
+  }
+
+  /** R08: Schedule III Statutory 11 Ratios + >25% Explain Flag & Balance Sheet Abstract */
+  async scheduleIii(actor: Actor, q: z.infer<typeof PeriodQuery>) {
+    const entity = await loadEntity(this.db, actor, q.entityId);
+    const [period] = await this.db.query('SELECT * FROM accounting_periods WHERE id = ? AND tenant_id = ? AND entity_id = ?', [q.periodId, actor.tenantId, entity.id]);
+    if (!period) throw new NotFoundException('Period not found.');
+    const shiftYr = (d: string, yrs: number) => {
+      const [y, m, day] = d.split('-').map(Number);
+      const last = new Date(Date.UTC(y + yrs, m, 0)).getUTCDate();
+      return `${y + yrs}-${String(m).padStart(2, '0')}-${String(Math.min(day, last)).padStart(2, '0')}`;
+    };
+    const nextDay = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+    const curEnd = String(period.end_date).slice(0, 10);
+    const curRange = { from: nextDay(shiftYr(curEnd, -1)), to: curEnd };
+    const cmpEnd = shiftYr(curEnd, -1);
+    const cmpRange = { from: nextDay(shiftYr(cmpEnd, -1)), to: cmpEnd };
+    const preEnd = shiftYr(cmpEnd, -1);
+    const preRange = { from: nextDay(shiftYr(preEnd, -1)), to: preEnd };
+
+    const [assump] = await this.db.query('SELECT scheduled_ltd_repayment FROM entity_financial_assumptions WHERE entity_id = ?', [entity.id]);
+    const schedRepay = assump?.scheduled_ltd_repayment != null ? Number(assump.scheduled_ltd_repayment) : null;
+
+    const [cur, cmp, pre] = await Promise.all([
+      this.statementMetrics(actor, entity.id, curRange, period.name, schedRepay),
+      this.statementMetrics(actor, entity.id, cmpRange, `Prior (${cmpEnd.slice(0, 4)})`, schedRepay),
+      this.statementMetrics(actor, entity.id, preRange, `Opening (${preEnd.slice(0, 4)})`, schedRepay),
+    ]);
+    const hasPre = Number(pre.payload.total_assets) > 0 || Number(pre.payload.total_equity) > 0;
+    const result = await this.calc.call('/v1/assurance/schedule-iii', {
+      current: cur.payload,
+      comparative: cmp.payload,
+      opening_for_comparative: hasPre ? pre.payload : null,
+    });
+    return { entity: entity.name, currency: entity.functional_currency, period: period.name, ...result };
+  }
+
+  /** R07: ISA 320 Audit Materiality & Automated Analytical Findings */
+  async auditMateriality(actor: Actor, q: z.infer<typeof PeriodQuery>) {
+    const entity = await loadEntity(this.db, actor, q.entityId);
+    const [period] = await this.db.query('SELECT * FROM accounting_periods WHERE id = ? AND tenant_id = ? AND entity_id = ?', [q.periodId, actor.tenantId, entity.id]);
+    if (!period) throw new NotFoundException('Period not found.');
+    const shiftYr = (d: string, yrs: number) => {
+      const [y, m, day] = d.split('-').map(Number);
+      const last = new Date(Date.UTC(y + yrs, m, 0)).getUTCDate();
+      return `${y + yrs}-${String(m).padStart(2, '0')}-${String(Math.min(day, last)).padStart(2, '0')}`;
+    };
+    const nextDay = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+    const curEnd = String(period.end_date).slice(0, 10);
+    const curRange = { from: nextDay(shiftYr(curEnd, -1)), to: curEnd };
+    const cmpEnd = shiftYr(curEnd, -1);
+    const cmpRange = { from: nextDay(shiftYr(cmpEnd, -1)), to: cmpEnd };
+
+    const [[assump], facilities, eclRows] = await Promise.all([
+      this.db.query('SELECT * FROM entity_financial_assumptions WHERE entity_id = ?', [entity.id]),
+      this.db.query(`SELECT interest_rate FROM debt_facilities WHERE entity_id = ? AND is_active = 1`, [entity.id]),
+      this.db.query(`SELECT required AS ecl FROM ecl_runs WHERE entity_id = ? AND status = 'POSTED' ORDER BY created_at DESC LIMIT 1`, [entity.id]),
+    ]);
+    const schedRepay = assump?.scheduled_ltd_repayment != null ? Number(assump.scheduled_ltd_repayment) : null;
+    const [cur, cmp] = await Promise.all([
+      this.statementMetrics(actor, entity.id, curRange, period.name, schedRepay),
+      this.statementMetrics(actor, entity.id, cmpRange, `Prior (${cmpEnd.slice(0, 4)})`, schedRepay),
+    ]);
+
+    const taxRate = cur.pbt > 0 ? cur.tax / cur.pbt : 0.25;
+    const curPpe = Number(cur.payload.pp_and_e);
+    const cmpPpe = Number(cmp.payload.pp_and_e);
+    const curDep = Number(cur.payload.depreciation);
+    const cmpDep = Number(cmp.payload.depreciation);
+    const ppAdditions = Math.max(0, (curPpe - cmpPpe) + curDep);
+    const avgDebt = (Number(cur.payload.total_debt) + Number(cmp.payload.total_debt)) / 2;
+    const statedIntRate = facilities.length
+      ? facilities.reduce((s: number, f: any) => s + Number(f.interest_rate), 0) / (facilities.length * 100)
+      : null;
+    const eclAmt = Number(eclRows?.[0]?.ecl ?? 0);
+
+    const result = await this.calc.call('/v1/assurance/audit-materiality', {
+      profit_before_tax: String(cur.pbt),
+      net_income: cur.payload.net_income,
+      materiality_pct: String(assump?.audit_materiality_pct ?? 0.05),
+      tax_rate: String(taxRate),
+      pp_additions: String(ppAdditions),
+      prior_depreciation: String(cmpDep),
+      current_depreciation: String(curDep),
+      depreciation_rate: assump?.forecast_da_rate != null ? String(assump.forecast_da_rate) : null,
+      ar_balance: cur.payload.receivables,
+      ar_prior: cmp.payload.receivables,
+      ar_ecl_provision: String(eclAmt),
+      interest_expense: cur.payload.interest_expense,
+      avg_debt: String(avgDebt),
+      stated_interest_rate: statedIntRate !== null ? String(statedIntRate) : null,
+      sti_balance: cur.payload.short_term_investments,
+      sti_income: cur.payload.investment_income,
+      sti_yield: assump?.sti_market_yield != null ? String(assump.sti_market_yield) : null,
+      minor_units: entity.minor_units,
+    });
+    return { entity: entity.name, currency: entity.functional_currency, period: period.name, ...result };
+  }
 }
 
 @Controller('risk')
@@ -571,6 +738,8 @@ export class AssuranceController {
 
   @Get('recurring') @RequirePermission('assurance.read') templates(@CurrentActor() u: Actor, @Query('entityId') e: string) { return this.a.templates(u, e); }
   @Post('recurring') @RequirePermission('compliance.manage') addTemplate(@CurrentActor() u: Actor, @Body() b: unknown) { return this.a.createTemplate(u, parse(TemplateBody, b)); }
+  @Get('schedule-iii') @RequirePermission('assurance.read') scheduleIii(@CurrentActor() u: Actor, @Query() q: unknown) { return this.a.scheduleIii(u, parse(PeriodQuery, q)); }
+  @Get('audit-materiality') @RequirePermission('assurance.read') auditMateriality(@CurrentActor() u: Actor, @Query() q: unknown) { return this.a.auditMateriality(u, parse(PeriodQuery, q)); }
   @Post('recurring/:id/run') @HttpCode(200) @RequirePermission('compliance.manage') run(@CurrentActor() u: Actor, @Param('id') id: string) { return this.a.runTemplate(u, id); }
   @Delete('recurring/:id') @RequirePermission('compliance.manage') stop(@CurrentActor() u: Actor, @Param('id') id: string) { return this.a.stopTemplate(u, id); }
 }

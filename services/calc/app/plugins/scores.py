@@ -74,6 +74,12 @@ class ScoresRequest(BaseModel):
     history_start: str | None = None  # date of the first posted journal, None when nothing is posted
     retained_earnings_accounts: list[str] = []
     ppe_accounts: list[str] = []
+    land_accounts: list[str] = []
+    rd_accounts: list[str] = []
+    share_price: Amount | None = None
+    shares_outstanding: Amount | None = None
+    convention: str = "strict"  # "strict" | "workbook"
+    allow_closing_assets_fallback: bool = False
     primary_model: str | None = None
 
 
@@ -94,6 +100,12 @@ class Year:
         self.opening_ok = data.has_opening
         self.re_ids = set(req.retained_earnings_accounts)
         self.ppe_ids = set(req.ppe_accounts)
+        self.land_ids = set(req.land_accounts)
+        self.rd_ids = set(req.rd_accounts)
+        self.share_price = req.share_price
+        self.shares_outstanding = req.shares_outstanding
+        self.convention = req.convention if req.convention in ("strict", "workbook") else "strict"
+        self.allow_closing_assets_fallback = req.allow_closing_assets_fallback or (self.convention == "workbook")
 
     @property
     def span(self) -> str:
@@ -136,7 +148,30 @@ class Year:
             if not self.ppe_ids:
                 raise Missing(PPE_REQUIRED)
             return sum((signed(r) for r in rows if r.account_id in self.ppe_ids), ZERO)
+        if key == "depreciable_ppe":
+            if not self.ppe_ids:
+                raise Missing(PPE_REQUIRED)
+            return sum((signed(r) for r in rows if r.account_id in self.ppe_ids and r.account_id not in self.land_ids), ZERO)
         raise KeyError(key)
+
+    def piotroski_assets(self) -> tuple[Decimal, str]:
+        if self.convention == "workbook":
+            ta = _positive(self.closing("total_assets"), f"Total assets at {self.end}")
+            return ta, f"Closing total assets at {self.end}"
+        if self.opening_ok:
+            ta0 = _positive(self.opening("total_assets"), f"Total assets at the start of {self.span}")
+            return ta0, f"Opening total assets {self.span}"
+        if self.allow_closing_assets_fallback:
+            ta = _positive(self.closing("total_assets"), f"Closing total assets fallback {self.span}")
+            return ta, f"Closing total assets fallback {self.span}"
+        ta0 = _positive(self.opening("total_assets"), f"Total assets at the start of {self.span}")
+        return ta0, f"Opening total assets {self.span}"
+
+    def sga_flow(self) -> Decimal:
+        if self.convention == "workbook" and self.rd_ids:
+            self.flow("revenue")
+            return sum((signed(r) for r in self.data.movements if r.statement == "PL" and r.section == "OPEX" and r.account_id not in self.rd_ids), ZERO)
+        return self.flow("opex")
 
     def equity_issued(self) -> Decimal:
         self.flow("revenue")  # the same full-year coverage check as any flow
@@ -195,6 +230,10 @@ def x_book_equity(c: Year, p: Year | None):
 
 
 def x_market_equity(c: Year, p: Year | None):
+    if c.share_price is not None and c.share_price > ZERO and c.shares_outstanding is not None and c.shares_outstanding > ZERO:
+        mve = c.share_price * c.shares_outstanding
+        tl = _positive(c.closing("total_liabilities"), f"Total liabilities at {c.end}")
+        return mve / tl, [("Market value of equity", mve), ("Total liabilities", tl)]
     raise Missing(MVE_REQUIRED)
 
 
@@ -203,21 +242,24 @@ def x_sales(c: Year, p: Year | None):
     return sales / ta, [("Revenue", sales), ("Total assets", ta)]
 
 
-# Piotroski. Return on assets and turnover use total assets at the start of each year, as in the paper.
+# Piotroski. Strict mode uses opening total assets as in the paper; workbook convention uses closing total assets.
 def _roa(y: Year) -> tuple[Decimal, Inputs]:
     ni = y.flow("net_income")
-    ta0 = _positive(y.opening("total_assets"), f"Total assets at the start of {y.span}")
-    return ni / ta0, [(f"Net income {y.span}", ni), (f"Opening total assets {y.span}", ta0)]
+    ta, label = y.piotroski_assets()
+    return ni / ta, [(f"Net income {y.span}", ni), (label, ta)]
 
 
 def _cfo_scaled(y: Year) -> tuple[Decimal, Inputs]:
     cfo = y.flow("operating_cash_flow")
-    ta0 = _positive(y.opening("total_assets"), f"Total assets at the start of {y.span}")
-    return cfo / ta0, [(f"Operating cash flow {y.span}", cfo), (f"Opening total assets {y.span}", ta0)]
+    ta, label = y.piotroski_assets()
+    return cfo / ta, [(f"Operating cash flow {y.span}", cfo), (label, ta)]
 
 
 def _lever(y: Year) -> tuple[Decimal, Inputs]:
     ltd = y.closing("long_term_debt")
+    if y.convention == "workbook" or (not y.opening_ok and y.allow_closing_assets_fallback):
+        ta, label = y.piotroski_assets()
+        return ltd / ta, [(f"Long-term debt at {y.end}", ltd), (label, ta)]
     avg = _positive((y.opening("total_assets") + y.closing("total_assets")) / 2, f"Average total assets {y.span}")
     return ltd / avg, [(f"Long-term debt at {y.end}", ltd), (f"Average total assets {y.span}", avg)]
 
@@ -234,8 +276,8 @@ def _gross_margin(y: Year) -> tuple[Decimal, Inputs]:
 
 def _turnover(y: Year) -> tuple[Decimal, Inputs]:
     sales = y.flow("revenue")
-    ta0 = _positive(y.opening("total_assets"), f"Total assets at the start of {y.span}")
-    return sales / ta0, [(f"Revenue {y.span}", sales), (f"Opening total assets {y.span}", ta0)]
+    ta, label = y.piotroski_assets()
+    return sales / ta, [(f"Revenue {y.span}", sales), (label, ta)]
 
 
 def _change(fn: Callable[[Year], tuple[Decimal, Inputs]], c: Year, p: Year | None) -> tuple[Decimal, Inputs]:
@@ -319,12 +361,13 @@ def _sales(y: Year):
 
 
 def _depreciation_rate(y: Year):
-    dep, ppe = y.flow("depreciation"), y.closing("ppe")
+    dep = y.flow("depreciation")
+    ppe = y.closing("depreciable_ppe") if (y.convention == "workbook" and y.land_ids) else y.closing("ppe")
     return _div(dep, dep + ppe, f"Depreciation plus net PP&E {y.span}"), [(f"Depreciation {y.span}", dep), (f"Net PP&E at {y.end}", ppe)]
 
 
 def _sga_to_sales(y: Year):
-    sga, sales = y.flow("opex"), y.flow("revenue")
+    sga, sales = y.sga_flow(), y.flow("revenue")
     return _div(sga, sales, f"Revenue {y.span}"), [(f"SG&A (operating expenses) {y.span}", sga), (f"Revenue {y.span}", sales)]
 
 
@@ -342,6 +385,12 @@ def b_gmi(c, p):
 
 
 def b_aqi(c, p):
+    if c.convention == "workbook":
+        now, a = _asset_quality(c)
+        before, b = _asset_quality(_prior(p))
+        if now == ZERO and before == ZERO:
+            return Decimal(1), a + b
+        return _div(now, before, f"The share of assets other than current assets and PP&E for {_prior(p).span}"), a + b
     return _index(_asset_quality, c, p, "The share of assets other than current assets and PP&E")
 
 
@@ -559,10 +608,10 @@ def scores(req: ScoresRequest) -> dict:
                  "lower_inclusive": z.lower_inclusive, "tone": z.tone, "description": z.description}
                 for z in sorted(zones, key=lambda z: z.sort_order)
             ],
-            "components": rows, "missing": _missing(rows), **extra,
+            "components": rows, "missing": _missing(rows), "convention": current.convention, **extra,
         })
     return {
-        "scores": out, "history_start": req.history_start,
+        "scores": out, "history_start": req.history_start, "convention": current.convention,
         "years": [
             {"start": y.start, "end": y.end, "full_year_of_postings": y.flows_ok, "balances_available": y.closing_ok, "opening_available": y.opening_ok}
             for y in years

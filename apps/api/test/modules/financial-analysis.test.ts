@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
+import { toXlsx } from '../../src/modules/platform/files.js';
+import { readAmount } from '../../src/modules/statements/spreadsheet.js';
 import { startWorld, type World } from '../harness.js';
 
 // The source statements of the reference Financial Analysis Suite (FY2014/FY2015), with the wording and layout of the
@@ -160,5 +162,99 @@ describe('financial analysis from uploaded statements', () => {
     assert.match(cf2014.notice, /first uploaded balance sheet/);
     const cf2015 = ok(await w.sessions.admin.get(`/reports/cash-flow?entityId=${entityId}&periodId=${period.id}&view=ytd&compare=year`));
     assert.equal(cf2015.notice, null);
+    assert.equal(cf2015.operating, '310750.0000');
+    assert.equal(cf2015.investing, '-60000.0000', 'net PP&E depreciation is excluded from investing outflows');
+    assert.equal(cf2015.financing, '-50750.0000');
+    assert.equal(cf2015.net_change, '200000.0000');
+    assert.equal(cf2015.reconciled, true);
+  });
+
+  it('reconciles executive overview net debt, free cash flow, working capital days, and analysis scores with the suite', async () => {
+    const [period] = await w.db.query(`SELECT id FROM accounting_periods WHERE entity_id = ? AND end_date = '2015-12-31'`, [entityId]);
+    const ratios = ok(await w.sessions.cfo.get(`/analysis/ratios?entityId=${entityId}&periodId=${period.id}&view=ytd&compare=year`));
+    assert.equal(ratios.measures.free_cash_flow, '250750.0000');
+
+    const ov = ok(await w.sessions.cfo.get(`/reports/overview?entityId=${entityId}&periodId=${period.id}&range=YTD`));
+    assert.equal(ov.kpis.net_debt.value, '-510750.0000');
+    assert.equal(ov.kpis.net_debt.previous, '-200000.0000');
+    assert.equal(ov.cash_bridge.investing, '-60000.0000');
+    assert.equal(ov.cash_bridge.net, '200000.0000');
+    assert.equal(ov.working_capital_details.net_debt, '-510750.0000');
+    assert.equal(ov.working_capital_details.dso, '55.2');
+    assert.equal(ov.working_capital_details.dio, '23.5');
+    assert.equal(ov.working_capital_details.dpo, '18.3');
+    assert.equal(ov.working_capital_details.cash_conversion_cycle, '60.4');
+
+    const sc = ok(await w.sessions.cfo.get(`/analysis/scores?entityId=${entityId}&periodId=${period.id}`));
+    const score = (code: string) => sc.scores.find((s: any) => s.code === code);
+    const comp = (s: any, key: string) => s.components.find((c: any) => c.key === key);
+    assert.equal(score('ALTMAN_Z_DOUBLE_PRIME').value, '9.8310');
+    assert.equal(comp(score('BENEISH_M'), 'depi').value, '1.4583');
+    assert.equal(score('EARNINGS_QUALITY').status, 'COMPLETE');
+    assert.equal(comp(score('EARNINGS_QUALITY'), 'accruals_ratio').value, '3.6517');
+    assert.equal(score('GROWTH').status, 'COMPLETE');
+    assert.equal(comp(score('GROWTH'), 'revenue').value, '38.2273');
+    assert.equal(score('PIOTROSKI_F').tested, 6);
+    assert.equal(score('PIOTROSKI_F').points, 4);
+  });
+
+  it('parses scientific notation figures and auto-maps Excel statements end to end', async () => {
+    assert.equal(readAmount('-5.0000000000000044E-2'), '-0.050000000000000044');
+    assert.equal(readAmount('9.0909090909090912E-2'), '0.090909090909090912');
+    assert.equal(readAmount('1.5e6'), '1500000');
+
+    const bsBook = toXlsx([{
+      name: 'Balance Sheet',
+      rows: [
+        ['', '12/31/2014', '', '12/31/2015', '', '$ Change from 2014 to 2015'],
+        ['Cash and cash equivalents', '400000', '', '600000', '', '200000'],
+        ['Short-term investments', '900000', '', '900000', '', '0'],
+        ['Accounts receivable', '180000', '', '230000', '', '50000'],
+        ['Inventory', '20000', '', '45000', '', '25000'],
+        ['Building we own, net of depreciation', '100000', '', '95000', '', '-5000'],
+        ['Land', '15000', '', '25000', '', '10000'],
+        ['Machine', '0', '', '50000', '', '50000'],
+        ['Total Assets', '1615000', '', '1945000', '', '330000'],
+        ['Accounts payable', '30000', '', '35000', '', '5000'],
+        ['Short-term debt', '100000', '', '89250', '', '-10750'],
+        ['Long-term debt', '1000000', '', '900000', '', '-100000'],
+        ['Retained Earnings', '470000', '', '845750', '', '375750'],
+        ['Common Shares', '15000', '', '75000', '', '60000'],
+        ['Total Liabilities and Equity', '1615000', '', '1945000', '', '330000'],
+      ],
+    }]);
+    const isBook = toXlsx([{
+      name: 'Income Statement',
+      rows: [
+        ['', '12/31/2014', '', '12/31/2015', '', '% Change from 2014 to 2015'],
+        ['REVENUE', '1100000', '', '1520500', '', '3.8227272727272727E-1'],
+        ["Cost of Good Sold ('C.O.G.S')", '600000', '', '700000', '', '1.6666666666666666E-1'],
+        ['GROSS PROFIT', '500000', '', '820500', '', '0.641'],
+        ["Sales and Marketing ('S&M')", '100000', '', '120000', '', '0.2'],
+        ["Research and Development ('R&D')", '50000', '', '60000', '', '0.2'],
+        ["General and Administrative ('G&A')", '75000', '', '85000', '', '0.1333'],
+        ['Interest', '55000', '', '49500', '', '-0.1'],
+        ['Depreciation & Amortization', '5000', '', '5000', '', '0'],
+        ['Taxes', '53750', '', '125250', '', '1.3302'],
+        ["Net Profit (or 'Net Income')", '161250', '', '375750', '', '1.3302'],
+        ['Shares', '100000', '', '100000', '', '0'],
+        ["Earnings Per Share ('E.P.S.')", '1.6125', '', '3.7575', '', '1.3302'],
+      ],
+    }]);
+
+    const admin = w.sessions.admin;
+    ok(await admin.post('/entities', { name: 'Excel Suite Co', jurisdictionCode: 'US', functionalCurrency: 'USD', fiscalYearStartMonth: 1, standardCode: 'US_GAAP' }), 201);
+    const xlsxEntityId = ok(await admin.get('/context')).entities.find((e: any) => e.name === 'Excel Suite Co').id;
+    const impId = ok(await admin.post('/statement-imports', { entityId: xlsxEntityId, title: 'Excel Suite Upload' }), 201).id;
+    const bsRes = ok(await admin.post(`/statement-imports/${impId}/files`, {
+      kindCode: 'AUTO', fileName: 'Balance+Sheet+Example.xlsx', content: bsBook.toString('base64'), encoding: 'base64',
+    }), 201);
+    const isRes = ok(await admin.post(`/statement-imports/${impId}/files`, {
+      kindCode: 'AUTO', fileName: 'Income+Statement+Example++.xlsx', content: isBook.toString('base64'), encoding: 'base64',
+    }), 201);
+    assert.deepEqual(bsRes.auto_map.unmatched, []);
+    assert.deepEqual(isRes.auto_map.unmatched, []);
+    const preview = ok(await admin.get(`/statement-imports/${impId}/preview`));
+    assert.deepEqual(preview.problems, []);
   });
 });

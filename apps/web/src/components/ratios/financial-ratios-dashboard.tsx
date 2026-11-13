@@ -92,21 +92,23 @@ export function FinancialRatiosDashboard({
   const [activeTab, setActiveTab] = useState<RatioSubTab>('overview');
   const [selectedRatioKey, setSelectedRatioKey] = useState<string | null>(null);
   const [isExportOpen, setIsExportOpen] = useState(false);
+  const [basisMode, setBasisMode] = useState<'entity' | 'average' | 'closing'>('entity');
 
   // 1. Primary Ratios API
   const ratiosQuery = useQuery<any>({
-    queryKey: ['analysis-ratios', entity.id, period?.id, view, compare],
+    queryKey: ['analysis-ratios', entity.id, period?.id, view, compare, basisMode],
     enabled: Boolean(entity.id && period?.id),
     queryFn: ({ signal }) =>
-      api(`/analysis/ratios?entityId=${entity.id}&periodId=${period!.id}&view=${view}&compare=${compare}`, { signal }),
+      api(`/analysis/ratios?entityId=${entity.id}&periodId=${period!.id}&view=${view}&compare=${compare}${basisMode === 'entity' ? '' : `&basis=${basisMode}`}`, { signal }),
   });
 
   // 2. Trend & Historical Overview API
+  const overviewRange = view === 'period' ? 'MTD' : 'YTD';
   const overviewQuery = useQuery<any>({
-    queryKey: ['reports-overview-ratios', entity.id, period?.id, 'MTD'],
+    queryKey: ['reports-overview-ratios', entity.id, period?.id, overviewRange],
     enabled: Boolean(entity.id && period?.id),
     queryFn: ({ signal }) =>
-      api(`/reports/overview?entityId=${entity.id}&periodId=${period!.id}&range=MTD`, { signal }),
+      api(`/reports/overview?entityId=${entity.id}&periodId=${period!.id}&range=${overviewRange}`, { signal }),
   });
 
   // 3. Working Capital Subledger Reconciliation API
@@ -284,6 +286,26 @@ export function FinancialRatiosDashboard({
               <option value="previous">Prior Period</option>
             </select>
           </div>
+
+          {/* Denominator basis selector */}
+          <div className="flex items-center gap-1.5 text-[12px]">
+            <span className="text-slate-500 font-medium">Denominator:</span>
+            <select
+              value={basisMode}
+              onChange={(e) => setBasisMode(e.target.value as 'entity' | 'average' | 'closing')}
+              className="h-7 px-2 rounded-md border border-slate-200 bg-slate-50 text-[12px] font-medium text-slate-800 outline-none focus:border-indigo-500"
+            >
+              <option value="entity">Entity Default ({rData.basis_applied ?? 'average'})</option>
+              <option value="average">Average Balance</option>
+              <option value="closing">Closing Balance (Workbook)</option>
+            </select>
+          </div>
+
+          {rData.debt_service_basis === 'ASSUMED_POLICY' && (
+            <span className="rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-[11px] font-medium text-amber-800" title="Debt Service uses scheduled LTD repayment from Entity Assumptions">
+              Debt Service: Policy Assumption
+            </span>
+          )}
         </div>
 
         {/* Action Buttons */}
@@ -355,6 +377,37 @@ export function FinancialRatiosDashboard({
         {/* TAB 1: OVERVIEW */}
         {activeTab === 'overview' && (
           <div className="space-y-6">
+            <Panel title="Market Valuation Multiples" icon={TrendingUp} info="Computed dynamically from ledger earnings/book value and Entity Financial Assumptions (Share Price & Shares Outstanding).">
+              {rData.valuation_multiples?.status === 'AVAILABLE' ? (
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+                  {[
+                    ['Share price', `${rData.currency} ${Number(rData.valuation_multiples.share_price).toLocaleString()}`],
+                    ['Shares outstanding', Number(rData.valuation_multiples.shares_outstanding).toLocaleString()],
+                    ['Market cap', <Money key="mc" value={rData.valuation_multiples.market_cap} />],
+                    ['Enterprise value', <Money key="ev" value={rData.valuation_multiples.enterprise_value} />],
+                    ['EPS', rData.valuation_multiples.eps ?? 'n/a'],
+                    ['BVPS', rData.valuation_multiples.bvps ?? 'n/a'],
+                    ['P/E ratio', rData.valuation_multiples.pe_ratio ? `${rData.valuation_multiples.pe_ratio}x` : 'n/a'],
+                    ['P/B ratio', rData.valuation_multiples.pb_ratio ? `${rData.valuation_multiples.pb_ratio}x` : 'n/a'],
+                    ['Earnings yield', rData.valuation_multiples.earnings_yield_pct ? `${rData.valuation_multiples.earnings_yield_pct}%` : 'n/a'],
+                    ['EV / EBITDA', rData.valuation_multiples.ev_ebitda ? `${rData.valuation_multiples.ev_ebitda}x` : 'n/a'],
+                  ].map(([label, val]) => (
+                    <div key={String(label)} className="rounded-lg border border-slate-200 bg-slate-50/70 p-2.5">
+                      <p className="text-[11px] font-medium text-slate-500">{label}</p>
+                      <p className="mt-0.5 font-mono text-[14px] font-bold text-slate-900">{val}</p>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-[13px] text-slate-600">
+                  {rData.valuation_multiples?.reason}{' '}
+                  <Link href="/admin/entities" className="font-medium text-accent hover:underline">
+                    Configure in Entity Assumptions
+                  </Link>
+                </p>
+              )}
+            </Panel>
+
             <RatioTrendCharts
               trend={{
                 monthly: trendMonths,

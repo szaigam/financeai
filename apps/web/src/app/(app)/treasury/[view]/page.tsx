@@ -98,7 +98,13 @@ function ExecutiveTile({
 
 function Position() {
   const { query, asOf } = useTreasury('position', 'position');
-  const { user } = useWorkspace();
+  const { entity, period, user } = useWorkspace();
+  const surplusQuery = useQuery<any>({
+    queryKey: ['treasury-surplus', entity.id, period?.id],
+    enabled: Boolean(entity.id && period?.id),
+    queryFn: () => api(`/treasury/surplus-analysis?entityId=${entity.id}&periodId=${period!.id}`),
+  });
+  const surplus = surplusQuery.data;
   return (
     <Load query={query}>{(d) => {
       const totalCash = Number(d.total || 0);
@@ -295,6 +301,47 @@ function Position() {
                   </tbody>
                 </table>
               </div>
+            </Card>
+          )}
+
+          {surplus && (
+            <Card title="Surplus Cash vs Debt Prepayment Analysis (F08)" className="mt-4">
+              {surplus.status === 'INCOMPLETE' ? (
+                <div className="p-4 text-[13px] text-amber-800 bg-amber-50 rounded-b-xl">
+                  <span className="font-semibold">Assumptions required:</span> Configure{' '}
+                  {Array.isArray(surplus.missing_assumptions) ? surplus.missing_assumptions.join(', ') : 'min operating cash days / STI yield'} under{' '}
+                  <span className="font-medium">Entities → Assumptions</span> to evaluate debt prepayment vs short-term investment yield.
+                </div>
+              ) : (
+                <div className="p-4 space-y-3">
+                  <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6 text-[13px]">
+                    <div className="rounded-xl border border-line bg-subtle/40 p-3">
+                      <div className="text-[11px] uppercase tracking-wider text-ink-2">Min Operating Cash</div>
+                      <div className="mt-1 font-mono font-semibold text-ink"><Money value={String(surplus.minimum_operating_cash ?? '0')} /></div>
+                    </div>
+                    <div className="rounded-xl border border-line bg-subtle/40 p-3">
+                      <div className="text-[11px] uppercase tracking-wider text-ink-2">Surplus Liquidity</div>
+                      <div className="mt-1 font-mono font-semibold text-ink"><Money value={String(surplus.surplus_liquidity ?? '0')} /></div>
+                    </div>
+                    <div className="rounded-xl border border-line bg-subtle/40 p-3">
+                      <div className="text-[11px] uppercase tracking-wider text-ink-2">Deployable for Debt</div>
+                      <div className="mt-1 font-mono font-semibold text-ink"><Money value={String(surplus.deployable_surplus_for_debt ?? '0')} /></div>
+                    </div>
+                    <div className="rounded-xl border border-line bg-subtle/40 p-3">
+                      <div className="text-[11px] uppercase tracking-wider text-ink-2">After-Tax Prepay Saving</div>
+                      <div className="mt-1 font-mono font-semibold text-positive"><Money value={String(surplus.after_tax_debt_prepay_saving ?? '0')} /></div>
+                    </div>
+                    <div className="rounded-xl border border-line bg-subtle/40 p-3">
+                      <div className="text-[11px] uppercase tracking-wider text-ink-2">After-Tax STI Return</div>
+                      <div className="mt-1 font-mono font-semibold text-ink"><Money value={String(surplus.after_tax_sti_investment_return ?? '0')} /></div>
+                    </div>
+                    <div className="rounded-xl border border-line bg-accent-soft p-3">
+                      <div className="text-[11px] uppercase tracking-wider text-accent">Recommendation</div>
+                      <div className="mt-1 font-semibold text-accent">{String(surplus.recommendation ?? '—').replace(/_/g, ' ')}</div>
+                    </div>
+                  </div>
+                </div>
+              )}
             </Card>
           )}
         </>

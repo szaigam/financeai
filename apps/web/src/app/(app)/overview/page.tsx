@@ -482,9 +482,9 @@ export default function OverviewPage() {
 
   // Master Global Filter State
   const [filters, setFilters] = useState<DashboardFilterState>({
-    range: 'MTD',
+    range: 'YTD',
     basis: 'actual',
-    comparison: 'previous',
+    comparison: 'year',
     dimensionId: null,
     targetCurrency: null,
     isConsolidated: false,

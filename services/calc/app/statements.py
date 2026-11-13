@@ -232,6 +232,8 @@ class MonthData(BaseModel):
     label: str
     start: str
     end: str
+    period_days: int | None = None
+    data_basis: str = "ACTUAL_MONTHLY"
     movements: list[AccountAmount]
     closing: list[AccountAmount]
 
@@ -279,7 +281,7 @@ def _month_metrics(month: MonthData) -> dict[str, Decimal | None]:
     profit = profit_measures(totals)
     rev = profit["revenue"]
     cogs = totals.get("COGS", ZERO)
-    days = Decimal(30)
+    days = Decimal(month.period_days) if month.period_days and month.period_days > 0 else Decimal(30)
 
     dso = quantize(receivables * days / rev, 2) if rev > ZERO else None
     dio = quantize(inventory * days / cogs, 2) if cogs > ZERO else None
@@ -312,6 +314,8 @@ def _month_metrics(month: MonthData) -> dict[str, Decimal | None]:
         "total_assets": position["total_assets"],
         "total_liabilities": position["total_liabilities"],
         "total_equity": position["total_equity"],
+        "period_days": int(days),
+        "data_basis": month.data_basis,
     }
 
 
@@ -346,7 +350,7 @@ def dashboard(req: DashboardRequest) -> dict:
     series = [
         {
             "label": m.label, "start": m.start, "end": m.end,
-            **{k: None if v is None else to_storage(v) for k, v in row.items()},
+            **{k: None if v is None else (to_storage(v) if isinstance(v, Decimal) else v) for k, v in row.items()},
         }
         for m, row in zip(req.months, metrics)
     ]

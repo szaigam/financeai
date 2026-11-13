@@ -142,9 +142,9 @@ function OverviewExport({ range }: { range: Range }) {
 
 export default function AnalysisPage({ params }: { params: Promise<{ view: string }> }) {
   const { view } = use(params);
-  const [basis, setBasis] = useState('period');
+  const [basis, setBasis] = useState('ytd');
   const [compare, setCompare] = useState('year');
-  const [range, setRange] = useState<Range>('MTD');
+  const [range, setRange] = useState<Range>('YTD');
   const tab = TABS.find(([key]) => key === view);
   if (!tab) notFound();
   return (

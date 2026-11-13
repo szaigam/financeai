@@ -104,13 +104,29 @@ export function readTable(fileName: string, content: string, encoding: 'text' | 
   return parseCsv(encoding === 'base64' ? Buffer.from(content, 'base64').toString('utf8') : content);
 }
 
+/** Expands a non-negative decimal or scientific-notation string into a plain decimal string. */
+function expandDecimal(unsigned: string): string | null {
+  if (/^\d+(\.\d+)?$/.test(unsigned)) return unsigned;
+  const sci = unsigned.match(/^(\d+)(?:\.(\d+))?[eE]([+-]?\d+)$/);
+  if (!sci) return null;
+  const digits = `${sci[1]}${sci[2] ?? ''}`;
+  if (/^0+$/.test(digits)) return '0';
+  const shift = sci[1].length + Number(sci[3]);
+  if (shift <= 0) return `0.${'0'.repeat(-shift)}${digits}`.replace(/\.?0+$/, '');
+  if (shift >= digits.length) return `${digits}${'0'.repeat(shift - digits.length)}`;
+  return `${digits.slice(0, shift)}.${digits.slice(shift)}`.replace(/\.?0+$/, '');
+}
+
 /** Reads a statement figure as written: brackets and a leading minus are negative; dashes and blanks are nothing. */
 export function readAmount(text: string): string | null {
-  const t = text.trim().replace(/[\s,]/g, '').replace(/^[^\d(\-.]+/, '').replace(/[^\d)]+$/, (m) => (m.includes(')') ? ')' : ''));
+  const t = text.trim().replace(/[\s,]/g, '').replace(/^[^\d(\-.+]+/, '').replace(/[^\d)]+$/, (m) => (m.includes(')') ? ')' : ''));
   if (!t || /^[-–—]+$/.test(t)) return null;
-  const negative = /^\(.*\)$/.test(t) || t.startsWith('-');
-  const digits = t.replace(/[()\-]/g, '');
-  if (!/^\d+(\.\d+)?$/.test(digits)) return null;
+  const bracketed = /^\(.*\)$/.test(t);
+  const unwrapped = bracketed ? t.slice(1, -1) : t;
+  const negative = bracketed || unwrapped.startsWith('-');
+  const unsigned = unwrapped.replace(/^[+-]/, '');
+  const digits = expandDecimal(unsigned);
+  if (digits === null) return null;
   return negative && Number(digits) !== 0 ? `-${digits}` : digits;
 }
 

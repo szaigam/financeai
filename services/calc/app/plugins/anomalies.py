@@ -10,7 +10,7 @@ from decimal import Decimal, localcontext
 from fastapi import APIRouter
 from pydantic import BaseModel
 
-from ..money import ZERO, Amount, fmt, quantize
+from ..money import ZERO, Amount, fmt, quantize, to_storage
 
 router = APIRouter()
 ONE = Decimal(1)
@@ -319,3 +319,97 @@ def journals(req: JournalsRequest) -> dict:
         flagged.append({"id": j.id, "score": sum(r["weight"] for r in rules), "flags": rules})
     flagged.sort(key=lambda f: -f["score"])
     return {"tested": len(req.journals), "max_score": sum(r.weight for r in req.rules), "rules": summary, "journals": flagged}
+
+
+class StatementLineChange(BaseModel):
+    key: str
+    label: str
+    statement: str  # "PL" | "BS"
+    prior: Amount
+    current: Amount
+
+
+class StatementMovementsRequest(BaseModel):
+    lines: list[StatementLineChange]
+    pct_threshold: Amount = Decimal("0.25")
+    amount_threshold: Amount = ZERO
+    interest_expense: Amount = ZERO
+    opening_debt: Amount = ZERO
+    closing_debt: Amount = ZERO
+    stated_interest_rate: Amount | None = None
+    tax_expense: Amount = ZERO
+    profit_before_tax: Amount = ZERO
+    statutory_tax_rate: Amount | None = None
+    depreciation: Amount = ZERO
+    opening_depreciable_ppe: Amount = ZERO
+    stated_depreciation_rate: Amount | None = None
+    consistency_tolerance: Amount = Decimal("0.0025")
+
+
+@router.post("/v1/anomalies/statement-movements")
+def statement_movements(req: StatementMovementsRequest) -> dict:
+    """Material YoY statement line fluctuations & cross-statement consistency checks (R09)."""
+    rows = []
+    flagged_count = 0
+    for ln in req.lines:
+        delta = ln.current - ln.prior
+        if ln.prior != ZERO:
+            pct = delta / ln.prior
+        elif ln.current == ZERO:
+            pct = ZERO
+        else:
+            pct = Decimal(1)
+        flagged = abs(pct) > req.pct_threshold and abs(delta) > req.amount_threshold
+        if flagged:
+            flagged_count += 1
+        rows.append({
+            "key": ln.key, "label": ln.label, "statement": ln.statement,
+            "prior": to_storage(ln.prior), "current": to_storage(ln.current),
+            "delta": to_storage(delta),
+            "change_pct": format(quantize(pct * HUNDRED, 2), "f"),
+            "status": "Investigate" if flagged else "OK",
+        })
+
+    consistency = []
+    avg_debt = (req.opening_debt + req.closing_debt) / Decimal(2)
+    if avg_debt > ZERO and req.stated_interest_rate is not None:
+        implied_kd = req.interest_expense / avg_debt
+        diff = implied_kd - req.stated_interest_rate
+        consistency.append({
+            "key": "interest_vs_avg_debt",
+            "label": "Interest ÷ average debt vs stated rate",
+            "implied": format(quantize(implied_kd * HUNDRED, 2), "f"),
+            "benchmark": format(quantize(req.stated_interest_rate * HUNDRED, 2), "f"),
+            "diff_pct": format(quantize(diff * HUNDRED, 2), "f"),
+            "status": "Investigate" if abs(diff) > req.consistency_tolerance else "OK",
+        })
+    if req.profit_before_tax > ZERO and req.statutory_tax_rate is not None:
+        etr = req.tax_expense / req.profit_before_tax
+        diff = etr - req.statutory_tax_rate
+        consistency.append({
+            "key": "effective_tax_rate",
+            "label": "Tax ÷ PBT vs statutory rate",
+            "implied": format(quantize(etr * HUNDRED, 2), "f"),
+            "benchmark": format(quantize(req.statutory_tax_rate * HUNDRED, 2), "f"),
+            "diff_pct": format(quantize(diff * HUNDRED, 2), "f"),
+            "status": "Investigate" if abs(diff) > req.consistency_tolerance else "OK",
+        })
+    if req.opening_depreciable_ppe > ZERO and req.stated_depreciation_rate is not None:
+        dep_rate = req.depreciation / req.opening_depreciable_ppe
+        diff = dep_rate - req.stated_depreciation_rate
+        consistency.append({
+            "key": "depreciation_vs_ppe",
+            "label": "D&A ÷ opening depreciable PP&E vs policy rate",
+            "implied": format(quantize(dep_rate * HUNDRED, 2), "f"),
+            "benchmark": format(quantize(req.stated_depreciation_rate * HUNDRED, 2), "f"),
+            "diff_pct": format(quantize(diff * HUNDRED, 2), "f"),
+            "status": "Investigate" if abs(diff) > req.consistency_tolerance else "OK",
+        })
+
+    return {
+        "pct_threshold_pct": format(quantize(req.pct_threshold * HUNDRED, 2), "f"),
+        "amount_threshold": to_storage(req.amount_threshold),
+        "flagged_count": flagged_count,
+        "movements": rows,
+        "consistency_checks": consistency,
+    }

@@ -31,8 +31,8 @@ export default function AccountingOverviewPage() {
   const { entity, period, periods, user } = useWorkspace();
   const q = period ? `entityId=${entity.id}&periodId=${period.id}` : '';
   const figures = useQuery<any>({
-    queryKey: ['overview', entity.id, period?.id, 'MTD'],
-    queryFn: () => api(`/reports/overview?${q}&range=MTD`),
+    queryKey: ['overview', entity.id, period?.id, 'YTD'],
+    queryFn: () => api(`/reports/overview?${q}&range=YTD`),
     enabled: Boolean(period),
   });
   const tb = useQuery<any>({

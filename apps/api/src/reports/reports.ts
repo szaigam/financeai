@@ -213,13 +213,38 @@ export class ReportsService {
       QTD: { current: { from: quarterStart, to: period.end_date }, previous: { from: monthStart(quarterStart, -3), to: monthEnd(monthStart(period.start_date, -3)) } },
       YTD: { current: { from: fy, to: period.end_date }, previous: { from: shiftYear(fy, -1), to: shiftYear(period.end_date, -1) } },
     }[q.range];
+    const [assumpRow] = await this.db.query(
+      'SELECT days_in_year FROM entity_financial_assumptions WHERE entity_id = ?',
+      [q.entityId],
+    );
+    const daysInYear = assumpRow?.days_in_year != null ? Number(assumpRow.days_in_year) : 365;
+    const annualImportPeriods = await this.db.query(
+      `SELECT DISTINCT j.period_id, j.journal_date
+       FROM journals j
+       JOIN statement_import_journals sj ON sj.journal_id = j.id
+       JOIN statement_imports si ON si.id = sj.import_id
+       WHERE j.tenant_id = ? AND j.entity_id = ? AND j.status IN ('POSTED','REVERSED')
+         AND j.source = 'STATEMENT_IMPORT' AND si.frequency_code = 'ANNUAL'
+         AND EXISTS (
+           SELECT 1 FROM journal_lines jl
+           JOIN accounts a ON a.id = jl.account_id
+           JOIN account_subtypes s ON s.code = a.subtype
+           WHERE jl.journal_id = j.id AND s.statement = 'PL'
+         )`,
+      [actor.tenantId, q.entityId],
+    );
+    const annualPeriodIds = new Set(annualImportPeriods.map((r: any) => String(r.period_id)));
+    const annualDates = annualImportPeriods.map((r: any) => String(r.journal_date).slice(0, 10));
+    const hasAnnualInRange = (r: { from: string; to: string }) => annualDates.some((d) => d >= r.from && d <= r.to);
+
     const load = async (r: { from: string; to: string }, label: string) => {
       const [movements, closing, opening] = await Promise.all([
         this.balances(actor, q.entityId, r, q.dimensionId),
         this.balances(actor, q.entityId, { to: r.to }, q.dimensionId),
         this.balances(actor, q.entityId, { to: dayBefore(r.from) }, q.dimensionId),
       ]);
-      return { label, start: r.from, end: r.to, movements, closing, opening };
+      const dataBasis = hasAnnualInRange(r) && q.range !== 'YTD' ? 'ANNUAL_LUMP_SUM' : 'ACTUAL_MOVEMENT';
+      return { label, start: r.from, end: r.to, days_in_year: daysInYear, data_basis: dataBasis, movements, closing, opening };
     };
     const label = (r: { from: string; to: string }) => (r.from.slice(0, 7) === r.to.slice(0, 7) ? r.from.slice(0, 7) : `${r.from.slice(0, 7)} to ${r.to.slice(0, 7)}`);
     const count = await getSetting(this.db, 'dashboard_months');
@@ -234,7 +259,13 @@ export class ReportsService {
           this.balances(actor, q.entityId, { from: p.start_date, to: p.end_date }, q.dimensionId),
           this.balances(actor, q.entityId, { to: p.end_date }, q.dimensionId),
         ]);
-        return { label: p.name, start: p.start_date, end: p.end_date, movements, closing };
+        const isAnnualLumpSum = annualPeriodIds.has(String(p.id)) || hasAnnualInRange({ from: p.start_date, to: p.end_date });
+        return {
+          label: p.name, start: p.start_date, end: p.end_date,
+          period_days: isAnnualLumpSum ? daysInYear : null,
+          data_basis: isAnnualLumpSum ? 'ANNUAL_LUMP_SUM' : 'ACTUAL_MONTHLY',
+          movements, closing,
+        };
       })),
       this.db.query('SELECT code AS `key`, label, metric, good_threshold AS good, weak_threshold AS weak, higher_is_better, weight FROM health_score_components WHERE is_active = 1 ORDER BY sort_order'),
       this.db.query('SELECT label, min_score, tone FROM health_score_bands ORDER BY min_score DESC'),

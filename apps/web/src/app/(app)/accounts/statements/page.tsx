@@ -158,7 +158,7 @@ function CashFlow({ data }: { data: any }) {
 export default function StatementsPage() {
   const { entity, period, user, can } = useWorkspace();
   const [tab, setTab] = useState<Tab>('income-statement');
-  const [view, setView] = useState('period');
+  const [view, setView] = useState('ytd');
   const [compare, setCompare] = useState('year');
   const [showVisual, setShowVisual] = useState(true);
   const [editingAccount, setEditingAccount] = useState<any | null | undefined>(undefined);

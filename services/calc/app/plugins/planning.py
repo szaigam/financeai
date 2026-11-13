@@ -582,3 +582,357 @@ def measures(req: MeasuresRequest) -> dict:
                     "favourable": (variance > ZERO) == (e["section"] in HIGHER_IS_GOOD),
                 })
     return {"buckets": buckets, "totals": {s: out(v) for s, v in totals.items()}, "comparison": comparison, "drivers": drivers, "compared_buckets": sorted(compared)}
+
+
+_ONE = Decimal(1)
+_HUNDRED = Decimal(100)
+
+
+class FlexedLineInput(BaseModel):
+    key: str
+    label: str
+    prior_actual: Amount
+    actual: Amount
+    budget_growth: Amount | None = None
+    explicit_budget: Amount | None = None
+    cost_behavior: str = "FIXED"  # "REVENUE" | "VARIABLE" | "FIXED"
+
+
+class FlexedBridgeRequest(BaseModel):
+    lines: list[FlexedLineInput]
+
+
+@router.post("/v1/planning/fpa/flexed-bridge")
+def flexed_bridge(req: FlexedBridgeRequest) -> dict:
+    """Flexed Budget & 4-Step EBITDA Variance Bridge (F03)."""
+    rev_line = next((x for x in req.lines if x.cost_behavior == "REVENUE"), None)
+    if rev_line is None:
+        return {"valid": False, "reason": "A REVENUE line is required for flexed budgeting."}
+    rev_budget = rev_line.explicit_budget if rev_line.explicit_budget is not None else rev_line.prior_actual * (_ONE + (rev_line.budget_growth or ZERO))
+    rev_actual = rev_line.actual
+    if rev_budget <= ZERO:
+        return {"valid": False, "reason": "Budget revenue must be positive to compute flexed variable costs and bridge."}
+
+    var_lines = [x for x in req.lines if x.cost_behavior == "VARIABLE"]
+    fix_lines = [x for x in req.lines if x.cost_behavior == "FIXED"]
+
+    rows = []
+    bud_var_total = act_var_total = flex_var_total = ZERO
+    bud_fix_total = act_fix_total = flex_fix_total = ZERO
+
+    def _row_dict(x: FlexedLineInput, bud: Decimal, flex: Decimal) -> dict:
+        act = x.actual
+        var_vs_bud = act - bud
+        var_vs_flex = act - flex
+        favourable = (var_vs_bud >= ZERO) if x.cost_behavior == "REVENUE" else (var_vs_bud <= ZERO)
+        return {
+            "key": x.key, "label": x.label, "cost_behavior": x.cost_behavior,
+            "prior_actual": to_storage(x.prior_actual), "budget": to_storage(bud),
+            "actual": to_storage(act), "variance": to_storage(var_vs_bud),
+            "variance_pct": format(quantize(var_vs_bud / bud * _HUNDRED, 2), "f") if bud != ZERO else None,
+            "flexed_budget": to_storage(flex), "flexed_variance": to_storage(var_vs_flex),
+            "status": "Favourable" if favourable else "Adverse",
+        }
+
+    rows.append(_row_dict(rev_line, rev_budget, rev_actual))
+    for x in var_lines:
+        bud = x.explicit_budget if x.explicit_budget is not None else x.prior_actual * (_ONE + (x.budget_growth or ZERO))
+        flex = bud * (rev_actual / rev_budget)
+        bud_var_total += bud
+        act_var_total += x.actual
+        flex_var_total += flex
+        rows.append(_row_dict(x, bud, flex))
+
+    bud_gp = rev_budget - bud_var_total
+    act_gp = rev_actual - act_var_total
+    flex_gp = rev_actual - flex_var_total
+    rows.append({
+        "key": "gross_profit", "label": "Gross profit", "cost_behavior": "SUBTOTAL",
+        "prior_actual": None, "budget": to_storage(bud_gp), "actual": to_storage(act_gp),
+        "variance": to_storage(act_gp - bud_gp),
+        "variance_pct": format(quantize((act_gp - bud_gp) / bud_gp * _HUNDRED, 2), "f") if bud_gp != ZERO else None,
+        "flexed_budget": to_storage(flex_gp), "flexed_variance": to_storage(act_gp - flex_gp),
+        "status": "Favourable" if act_gp >= bud_gp else "Adverse",
+    })
+
+    for x in fix_lines:
+        bud = x.explicit_budget if x.explicit_budget is not None else x.prior_actual * (_ONE + (x.budget_growth or ZERO))
+        flex = bud
+        bud_fix_total += bud
+        act_fix_total += x.actual
+        flex_fix_total += flex
+        rows.append(_row_dict(x, bud, flex))
+
+    bud_ebitda = bud_gp - bud_fix_total
+    act_ebitda = act_gp - act_fix_total
+    flex_ebitda = flex_gp - flex_fix_total
+    rows.append({
+        "key": "ebitda", "label": "EBITDA", "cost_behavior": "TOTAL",
+        "prior_actual": None, "budget": to_storage(bud_ebitda), "actual": to_storage(act_ebitda),
+        "variance": to_storage(act_ebitda - bud_ebitda),
+        "variance_pct": format(quantize((act_ebitda - bud_ebitda) / bud_ebitda * _HUNDRED, 2), "f") if bud_ebitda != ZERO else None,
+        "flexed_budget": to_storage(flex_ebitda), "flexed_variance": to_storage(act_ebitda - flex_ebitda),
+        "status": "Favourable" if act_ebitda >= bud_ebitda else "Adverse",
+    })
+
+    bud_gm = _ONE - bud_var_total / rev_budget
+    volume_var = (rev_actual - rev_budget) * bud_gm
+    cogs_eff_var = flex_var_total - act_var_total
+    opex_spend_var = bud_fix_total - act_fix_total
+    reconciled_ebitda = bud_ebitda + volume_var + cogs_eff_var + opex_spend_var
+    diff_ebitda = reconciled_ebitda - act_ebitda
+    return {
+        "valid": True,
+        "rows": rows,
+        "ebitda_bridge": {
+            "budget_ebitda": to_storage(bud_ebitda),
+            "volume_variance": to_storage(volume_var),
+            "cogs_efficiency_variance": to_storage(cogs_eff_var),
+            "opex_spending_variance": to_storage(opex_spend_var),
+            "actual_ebitda": to_storage(reconciled_ebitda),
+            "check_vs_actual": to_storage(ZERO if abs(diff_ebitda) < Decimal("0.00005") else diff_ebitda),
+        },
+    }
+
+
+class AFNGrowthRequest(BaseModel):
+    net_income: Amount
+    equity: Amount
+    total_assets: Amount
+    short_term_investments: Amount = ZERO
+    payables: Amount = ZERO
+    revenue_s0: Amount
+    revenue_s1: Amount
+    net_margin_s1: Amount | None = None
+    payout_ratio: Amount = ZERO
+    planned_growth: Amount
+    target_horizon_revenue: Amount | None = None
+    forecast_horizon_revenue: Amount | None = None
+    horizon_years: int = 5
+
+
+@router.post("/v1/planning/fpa/afn-growth")
+def afn_growth(req: AFNGrowthRequest) -> dict:
+    """Sustainable Growth (SGR), Internal Growth (IGR) & Additional Funds Needed (F10)."""
+    if req.equity <= ZERO or req.total_assets <= ZERO or req.revenue_s0 <= ZERO:
+        return {"valid": False, "reason": "Equity, total assets, and base revenue must be positive."}
+    roe = req.net_income / req.equity
+    roa = req.net_income / req.total_assets
+    b = _ONE - req.payout_ratio
+    sgr_denom = _ONE - roe * b
+    igr_denom = _ONE - roa * b
+    sgr = (roe * b / sgr_denom) if sgr_denom > ZERO else None
+    igr = (roa * b / igr_denom) if igr_denom > ZERO else None
+
+    a_star = req.total_assets - req.short_term_investments
+    l_star = req.payables
+    delta_s = req.revenue_s1 - req.revenue_s0
+    margin = req.net_margin_s1 if req.net_margin_s1 is not None else (req.net_income / req.revenue_s0)
+    afn = (a_star / req.revenue_s0) * delta_s - (l_star / req.revenue_s0) * delta_s - margin * req.revenue_s1 * b
+
+    target_gap = None
+    if req.target_horizon_revenue and req.target_horizon_revenue > ZERO and req.forecast_horizon_revenue and req.forecast_horizon_revenue > ZERO and req.horizon_years > 0:
+        n = Decimal(req.horizon_years)
+        req_cagr = (req.target_horizon_revenue / req.revenue_s0) ** (_ONE / n) - _ONE
+        fc_cagr = (req.forecast_horizon_revenue / req.revenue_s0) ** (_ONE / n) - _ONE
+        target_gap = {
+            "required_cagr_pct": format(quantize(req_cagr * _HUNDRED, 2), "f"),
+            "forecast_cagr_pct": format(quantize(fc_cagr * _HUNDRED, 2), "f"),
+            "gap_to_target": to_storage(req.forecast_horizon_revenue - req.target_horizon_revenue),
+            "on_track": fc_cagr >= req_cagr,
+        }
+
+    return {
+        "valid": True,
+        "roe_pct": format(quantize(roe * _HUNDRED, 2), "f"),
+        "roa_pct": format(quantize(roa * _HUNDRED, 2), "f"),
+        "retention_ratio": format(quantize(b, 4), "f"),
+        "sgr_pct": format(quantize(sgr * _HUNDRED, 2), "f") if sgr is not None else None,
+        "igr_pct": format(quantize(igr * _HUNDRED, 2), "f") if igr is not None else None,
+        "within_sgr": (req.planned_growth <= sgr) if sgr is not None else None,
+        "spontaneous_assets": to_storage(a_star),
+        "spontaneous_liabilities": to_storage(l_star),
+        "afn": to_storage(afn),
+        "financing_status": "External funding needed" if afn > ZERO else "Self-funded (surplus)",
+        "target_gap": target_gap,
+    }
+
+
+class ScenarioDrivers(BaseModel):
+    rev_growth_y1: Amount
+    growth_fade: Amount = ZERO
+    gross_margin: Amount
+    sm_pct: Amount
+    rd_pct: Amount
+    ga_pct: Amount
+    capex_pct: Amount
+    dso: Amount
+    dio: Amount
+    dpo: Amount
+    interest_rate: Amount
+
+
+class ScenarioSuiteRequest(BaseModel):
+    base_year_label: str = "Actual"
+    base_revenue: Amount
+    base_depreciable_ppe: Amount
+    base_land: Amount = ZERO
+    base_total_debt: Amount
+    base_cash: Amount
+    base_sti: Amount = ZERO
+    base_ar: Amount
+    base_inventory: Amount
+    base_ap: Amount
+    base_retained_earnings: Amount
+    base_share_capital: Amount
+    terminal_growth: Amount
+    depreciation_rate: Amount
+    tax_rate: Amount
+    payout_ratio: Amount = ZERO
+    scheduled_debt_repayment: Amount = ZERO
+    shares_outstanding: Amount | None = None
+    days_in_year: int = 365
+    horizon_years: int = 5
+    active_scenario: str = "BASE"
+    scenarios: dict[str, ScenarioDrivers]
+
+
+@router.post("/v1/planning/fpa/scenario-suite")
+def scenario_suite(req: ScenarioSuiteRequest) -> dict:
+    """5-Year Integrated 3-Statement Forecast (F05), Base/Best/Worst Scenarios, 2D Grid & ±10% Tornado Sensitivity (F11)."""
+    if req.base_revenue <= ZERO or not req.scenarios:
+        return {"valid": False, "reason": "Positive base revenue and at least one scenario are required."}
+    active_key = req.active_scenario if req.active_scenario in req.scenarios else next(iter(req.scenarios))
+    drv = req.scenarios[active_key]
+    days = Decimal(req.days_in_year if req.days_in_year > 0 else 365)
+
+    projection = []
+    prev_rev = req.base_revenue
+    prev_g = drv.rev_growth_y1
+    prev_dep_ppe = req.base_depreciable_ppe
+    prev_debt = req.base_total_debt
+    prev_cash = req.base_cash
+    prev_ar = req.base_ar
+    prev_inv = req.base_inventory
+    prev_ap = req.base_ap
+    prev_re = req.base_retained_earnings
+
+    for yr in range(1, max(1, req.horizon_years) + 1):
+        g = drv.rev_growth_y1 if yr == 1 else max(req.terminal_growth, prev_g - drv.growth_fade)
+        rev = prev_rev * (_ONE + g)
+        cogs = rev * (_ONE - drv.gross_margin)
+        gp = rev - cogs
+        sm = rev * drv.sm_pct
+        rd = rev * drv.rd_pct
+        ga = rev * drv.ga_pct
+        opex = sm + rd + ga
+        ebitda = gp - opex
+        da = prev_dep_ppe * req.depreciation_rate
+        ebit = ebitda - da
+        interest = prev_debt * drv.interest_rate
+        pbt = ebit - interest
+        tax = max(ZERO, pbt) * req.tax_rate
+        ni = pbt - tax
+
+        ar = rev * drv.dso / days
+        inv = cogs * drv.dio / days
+        ap = cogs * drv.dpo / days
+        delta_wc = (ar - prev_ar) + (inv - prev_inv) - (ap - prev_ap)
+        capex = rev * drv.capex_pct
+        cfo = ni + da - delta_wc
+        debt_repay = min(prev_debt, req.scheduled_debt_repayment)
+        dividends = max(ZERO, ni) * req.payout_ratio
+        closing_cash = prev_cash + cfo - capex - debt_repay - dividends
+        closing_dep_ppe = prev_dep_ppe + capex - da
+        closing_debt = prev_debt - debt_repay
+        closing_re = prev_re + ni - dividends
+        closing_eq = closing_re + req.base_share_capital
+        total_assets = closing_cash + req.base_sti + ar + inv + closing_dep_ppe + req.base_land
+        roe = ni / closing_eq if closing_eq > ZERO else None
+
+        projection.append({
+            "year_index": yr,
+            "revenue_growth_pct": format(quantize(g * _HUNDRED, 2), "f"),
+            "revenue": to_storage(rev), "cogs": to_storage(cogs), "gross_profit": to_storage(gp),
+            "sm": to_storage(sm), "rd": to_storage(rd), "ga": to_storage(ga), "opex": to_storage(opex),
+            "ebitda": to_storage(ebitda), "depreciation": to_storage(da), "ebit": to_storage(ebit),
+            "interest": to_storage(interest), "pbt": to_storage(pbt), "tax": to_storage(tax), "net_income": to_storage(ni),
+            "ar": to_storage(ar), "inventory": to_storage(inv), "ap": to_storage(ap), "capex": to_storage(capex),
+            "cfo": to_storage(cfo), "free_cash_flow": to_storage(cfo - capex), "closing_cash": to_storage(closing_cash),
+            "closing_debt": to_storage(closing_debt), "closing_equity": to_storage(closing_eq),
+            "total_assets": to_storage(total_assets),
+            "ebitda_margin_pct": format(quantize(ebitda / rev * _HUNDRED, 2), "f"),
+            "roe_pct": format(quantize(roe * _HUNDRED, 2), "f") if roe is not None else None,
+        })
+        prev_rev, prev_g, prev_dep_ppe, prev_debt, prev_cash = rev, g, closing_dep_ppe, closing_debt, closing_cash
+        prev_ar, prev_inv, prev_ap, prev_re = ar, inv, ap, closing_re
+
+    def _y1_summary(s: ScenarioDrivers) -> dict:
+        r1 = req.base_revenue * (_ONE + s.rev_growth_y1)
+        gp1 = r1 * s.gross_margin
+        opx1 = r1 * (s.sm_pct + s.rd_pct + s.ga_pct)
+        ebitda1 = gp1 - opx1
+        da1 = req.base_depreciable_ppe * req.depreciation_rate
+        int1 = req.base_total_debt * s.interest_rate
+        pbt1 = ebitda1 - da1 - int1
+        ni1 = pbt1 - max(ZERO, pbt1) * req.tax_rate
+        eps1 = ni1 / req.shares_outstanding if req.shares_outstanding and req.shares_outstanding > ZERO else None
+        return {
+            "revenue": to_storage(r1), "gross_profit": to_storage(gp1), "opex": to_storage(opx1),
+            "ebitda": to_storage(ebitda1), "depreciation": to_storage(da1), "interest": to_storage(int1),
+            "net_income": to_storage(ni1), "eps": format(quantize(eps1, 4), "f") if eps1 is not None else None,
+            "ebitda_margin_pct": format(quantize(ebitda1 / r1 * _HUNDRED, 2), "f"),
+        }
+
+    scenario_y1 = {k: _y1_summary(v) for k, v in req.scenarios.items()}
+
+    # Tornado ±10% on Year-1 Net Income for active scenario
+    def _ni_calc(g=drv.rev_growth_y1, gm=drv.gross_margin, sm=drv.sm_pct, rd=drv.rd_pct, ga=drv.ga_pct, ir=drv.interest_rate) -> Decimal:
+        r1 = req.base_revenue * (_ONE + g)
+        ebitda1 = r1 * (gm - sm - rd - ga)
+        da1 = req.base_depreciable_ppe * req.depreciation_rate
+        int1 = req.base_total_debt * ir
+        pbt1 = ebitda1 - da1 - int1
+        return pbt1 - max(ZERO, pbt1) * req.tax_rate
+
+    base_ni = _ni_calc()
+    tornado_defs = [
+        ("rev_growth_y1", "Revenue growth", lambda f: _ni_calc(g=drv.rev_growth_y1 * f)),
+        ("gross_margin", "Gross margin", lambda f: _ni_calc(gm=drv.gross_margin * f)),
+        ("sm_pct", "S&M %", lambda f: _ni_calc(sm=drv.sm_pct * f)),
+        ("rd_pct", "R&D %", lambda f: _ni_calc(rd=drv.rd_pct * f)),
+        ("ga_pct", "G&A %", lambda f: _ni_calc(ga=drv.ga_pct * f)),
+        ("interest_rate", "Interest rate", lambda f: _ni_calc(ir=drv.interest_rate * f)),
+    ]
+    tornado = []
+    for k, label, fn in tornado_defs:
+        low_ni = fn(Decimal("0.9"))
+        high_ni = fn(Decimal("1.1"))
+        tornado.append({
+            "driver": k, "label": label,
+            "low_ni": to_storage(low_ni), "high_ni": to_storage(high_ni),
+            "low_delta": to_storage(low_ni - base_ni), "high_delta": to_storage(high_ni - base_ni),
+            "swing": to_storage(abs(high_ni - low_ni)),
+        })
+    tornado.sort(key=lambda r: Decimal(r["swing"]), reverse=True)
+
+    # 2D Grid: Revenue Growth (0%..40% step 10%) vs Gross Margin (base_gm -4pp..+4pp step 2pp) on Year-1 EBITDA
+    g_axis = [Decimal("0"), Decimal("0.10"), Decimal("0.20"), Decimal("0.30"), Decimal("0.40")]
+    gm_center = quantize(drv.gross_margin, 2)
+    gm_axis = [gm_center + Decimal(d) / _HUNDRED for d in (-4, -2, 0, 2, 4)]
+    opex_pct = drv.sm_pct + drv.rd_pct + drv.ga_pct
+    grid_2d = {
+        "growth_axis_pct": [format(g * _HUNDRED, "f") for g in g_axis],
+        "margin_axis_pct": [format(gm * _HUNDRED, "f") for gm in gm_axis],
+        "rows": [[to_storage(req.base_revenue * (_ONE + g) * (gm - opex_pct)) for gm in gm_axis] for g in g_axis],
+    }
+
+    return {
+        "valid": True,
+        "active_scenario": active_key,
+        "projection": projection,
+        "scenario_y1_comparison": scenario_y1,
+        "tornado_base_ni": to_storage(base_ni),
+        "tornado": tornado,
+        "grid_2d_ebitda": grid_2d,
+    }

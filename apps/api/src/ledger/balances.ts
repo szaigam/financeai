@@ -10,6 +10,22 @@ import type { Queryable } from '../db/db.js';
  * same amount must not count again in the operating, investing or financing movement of the account that received
  * it, such as a fixed asset carried net of depreciation.
  */
+function toScaled(value: unknown): bigint {
+  const s = String(value ?? '0').trim();
+  const neg = s.startsWith('-');
+  const [i = '0', f = ''] = (neg ? s.slice(1) : s).split('.');
+  const scaled = BigInt(i || '0') * 10000n + BigInt((f + '0000').slice(0, 4));
+  return neg ? -scaled : scaled;
+}
+
+function fromScaled(n: bigint): string {
+  const neg = n < 0n;
+  const abs = neg ? -n : n;
+  const whole = abs / 10000n;
+  const frac = String(abs % 10000n).padStart(4, '0');
+  return `${neg ? '-' : ''}${whole}.${frac}`;
+}
+
 export async function ledgerBalances(
   db: Queryable, tenantId: string, entityId: string, range: { from?: string; to: string }, dimensionId?: string,
 ) {
@@ -41,5 +57,68 @@ export async function ledgerBalances(
      ORDER BY a.code`,
     [tenantId, entityId, to, ...(from ? [from] : []), tenantId, entityId, to, ...(from ? [from] : []), ...(dimensionId ? [dimensionId] : [])],
   );
-  return rows.map((r) => ({ ...r, is_debt: Boolean(r.is_debt) }));
+  const mapped: any[] = rows.map((r: any) => ({ ...r, is_debt: Boolean(r.is_debt) }));
+
+  // Imported financial statements combine P&L depreciation and net PP&E movements in one journal. When fixed assets are
+  // reported net of depreciation without a separate NON_CASH accumulated-depreciation account, that non-cash expense
+  // already reduced Net PP&E, so attribute the un-offset NON_CASH P&L addback to non_cash_credit on NON_CURRENT_ASSET
+  // (INVESTING) accounts so investing cash flow equals gross Capex and cash reconciles.
+  if (
+    from
+    && mapped.some((r) => r.statement === 'PL' && r.cash_flow_tag === 'NON_CASH')
+    && mapped.some((r) => r.subtype === 'NON_CURRENT_ASSET' && r.cash_flow_tag === 'INVESTING')
+  ) {
+    const importLines = await db.query(
+      `SELECT j.id AS journal_id, a.id AS account_id, a.subtype, a.cash_flow_tag, s.statement,
+         SUM(l.base_debit) AS debit, SUM(l.base_credit) AS credit
+       FROM journal_lines l
+       JOIN journals j ON j.id = l.journal_id
+       JOIN accounts a ON a.id = l.account_id
+       JOIN account_subtypes s ON s.code = a.subtype
+       WHERE j.tenant_id = ? AND j.entity_id = ? AND j.status = 'POSTED' AND j.source = 'STATEMENT_IMPORT'
+         AND j.journal_date BETWEEN ? AND ?
+         ${dimensionId ? 'AND EXISTS (SELECT 1 FROM journal_line_dimensions ld WHERE ld.line_id = l.id AND ld.dimension_id = ?)' : ''}
+       GROUP BY j.id, a.id, a.subtype, a.cash_flow_tag, s.statement
+       ORDER BY a.code`,
+      [tenantId, entityId, from, to, ...(dimensionId ? [dimensionId] : [])],
+    );
+    const byJournal = new Map<string, any[]>();
+    for (const row of importLines) {
+      const list = byJournal.get(row.journal_id) ?? [];
+      list.push(row);
+      byJournal.set(row.journal_id, list);
+    }
+    const extraCredit = new Map<string, bigint>();
+    for (const list of byJournal.values()) {
+      const plNonCash: bigint = list
+        .filter((r) => r.statement === 'PL' && r.cash_flow_tag === 'NON_CASH')
+        .reduce((s: bigint, r: any) => s + (toScaled(r.debit) - toScaled(r.credit)), 0n);
+      const bsNonCash: bigint = list
+        .filter((r) => r.statement === 'BS' && r.cash_flow_tag === 'NON_CASH')
+        .reduce((s: bigint, r: any) => s + (toScaled(r.credit) - toScaled(r.debit)), 0n);
+      let gap: bigint = plNonCash - bsNonCash;
+      if (gap <= 0n) continue;
+      const assets = list.filter((r) => r.subtype === 'NON_CURRENT_ASSET' && r.cash_flow_tag === 'INVESTING');
+      if (!assets.length) continue;
+      for (const a of assets) {
+        const netCredit = toScaled(a.credit) - toScaled(a.debit);
+        if (netCredit <= 0n || gap <= 0n) continue;
+        const take: bigint = netCredit < gap ? netCredit : gap;
+        extraCredit.set(a.account_id, (extraCredit.get(a.account_id) ?? 0n) + take);
+        gap -= take;
+      }
+      if (gap > 0n) {
+        const first = assets[0];
+        extraCredit.set(first.account_id, (extraCredit.get(first.account_id) ?? 0n) + gap);
+      }
+    }
+    if (extraCredit.size) {
+      for (const r of mapped) {
+        const add = extraCredit.get(r.account_id);
+        if (add) r.non_cash_credit = fromScaled(toScaled(r.non_cash_credit) + add);
+      }
+    }
+  }
+
+  return mapped;
 }

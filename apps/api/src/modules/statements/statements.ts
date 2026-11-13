@@ -1,6 +1,7 @@
 import {
-  Body, ConflictException, Controller, Delete, ForbiddenException, Get, HttpCode, Inject, Injectable, NotFoundException, Param, Patch, Post, Query, UnprocessableEntityException,
+  Body, ConflictException, Controller, Delete, ForbiddenException, Get, HttpCode, Inject, Injectable, NotFoundException, Optional, Param, Patch, Post, Query, UnprocessableEntityException,
 } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
 import { z } from 'zod';
 import { fiscalYearStartFor, generatePeriods, createEntity } from '../../admin/provision.js';
 import { type Actor, CurrentActor, holdsIn, RequirePermission } from '../../auth/auth.js';
@@ -9,6 +10,7 @@ import { DB, type Db, type Queryable, timestamp } from '../../db/db.js';
 import { parse } from '../../http.js';
 import { audit, canAccessEntity, controlAccount, loadEntity } from '../../ledger/entities.js';
 import { isoDate, JournalBody, type JournalHooks, JournalsService } from '../../ledger/journals.service.js';
+import { CalculationOrchestratorService } from '../formulas/formulas.service.js';
 import { assertWithinLimit } from '../platform/billing-rules.js';
 import { recordUsage } from '../platform/metering.js';
 import { type AutoMapResult, autoMap } from './automap.js';
@@ -118,8 +120,24 @@ function inferSubtype(code: string, name: string, rawSubtype?: string): { subtyp
 
 @Injectable()
 export class StatementsService implements JournalHooks {
-  constructor(@Inject(DB) private db: Db, @Inject(CalcClient) private calc: CalcClient, @Inject(JournalsService) private journals: JournalsService) {
+  constructor(
+    @Inject(DB) private db: Db,
+    @Inject(CalcClient) private calc: CalcClient,
+    @Inject(JournalsService) private journals: JournalsService,
+    @Optional() @Inject(ModuleRef) private moduleRef?: ModuleRef,
+  ) {
     journals.hooks.push(this);
+  }
+
+  private async triggerFormulaRecalculation(actor: Actor, entityId: string, uploadId: string) {
+    try {
+      const orchestrator = this.moduleRef?.get(CalculationOrchestratorService, { strict: false });
+      if (orchestrator) {
+        await orchestrator.onStatementsPosted(actor, entityId, uploadId);
+      }
+    } catch {
+      // Non-fatal so statement posting succeeds even if calc service is cold or partial
+    }
   }
 
   async options(actor: Actor) {
@@ -1046,6 +1064,7 @@ export class StatementsService implements JournalHooks {
     }
     const { journals } = await this.submit(actor, id, false);
     for (const journalId of journals) await this.journals.postWithoutApproval(actor, journalId, 'Uploaded statements; the organisation does not require approval of uploads');
+    await this.triggerFormulaRecalculation(actor, upload.entity_id, id);
     return { status: 'POSTED', posted: journals.length, period_ends: ends, approval_required: false };
   }
 
@@ -1064,6 +1083,7 @@ export class StatementsService implements JournalHooks {
       if (row.status === 'PENDING_APPROVAL') await this.journals.approve(actor, row.id);
       if (row.status !== 'POSTED') await this.journals.post(actor, row.id);
     }
+    await this.triggerFormulaRecalculation(actor, upload.entity_id, id);
     return this.get(actor, id);
   }
 

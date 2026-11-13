@@ -823,6 +823,49 @@ export class TreasuryService implements JournalHooks {
     return { ok: true };
   }
 
+  async surplusAnalysis(actor: Actor, q: z.infer<typeof PeriodScope>) {
+    const { entity, period } = await this.analysis.scope(actor, q.entityId, q.periodId);
+    const [report, [assump]] = await Promise.all([
+      this.analysis.ratioReport(actor, entity, period, 'ltm', 'year'),
+      this.db.query('SELECT * FROM entity_financial_assumptions WHERE entity_id = ?', [entity.id]),
+    ]);
+    const m = report.measures ?? {};
+    const cmp = report.comparative_measures ?? {};
+    const cogs = m.cogs ?? '0';
+    const opex = m.opex ?? '0';
+    const interest = m.finance_cost ?? '0';
+    const tax = m.tax ?? '0';
+    const pbt = m.profit_before_tax != null ? Number(m.profit_before_tax) : 0;
+    const curDebt = m.total_debt != null ? Number(m.total_debt) : 0;
+    const prevDebt = cmp.total_debt != null ? Number(cmp.total_debt) : null;
+    const avgDebt = prevDebt != null ? (curDebt + prevDebt) / 2 : curDebt;
+    const taxRate = pbt > 0 ? String(Number(tax) / pbt) : null;
+    const effectiveInterestRate = avgDebt > 0 ? String(Number(interest) / avgDebt) : null;
+    const daysInYear = assump?.days_in_year != null ? Number(assump.days_in_year) : 365;
+    const result = await this.calc.call('/v1/treasury/surplus-analysis', {
+      cogs,
+      opex,
+      interest_expense: interest,
+      tax_expense: tax,
+      cash: m.cash ?? '0',
+      short_term_investments: m.short_term_investments ?? '0',
+      total_debt: m.total_debt ?? '0',
+      days_in_year: daysInYear,
+      min_cash_days: assump?.min_operating_cash_days != null ? String(assump.min_operating_cash_days) : null,
+      effective_interest_rate: effectiveInterestRate,
+      sti_market_yield: assump?.sti_market_yield != null ? String(assump.sti_market_yield) : null,
+      tax_rate: taxRate,
+    });
+    return {
+      entity: entity.name,
+      currency: entity.functional_currency,
+      period: period.name,
+      period_end: period.end_date,
+      days_in_year: daysInYear,
+      ...result,
+    };
+  }
+
   async onPosted(tx: Queryable, actor: Actor, journal: any) {
     await tx.run(`UPDATE debt_transactions SET status = 'POSTED' WHERE journal_id = ? AND status = 'SUBMITTED'`, [journal.id]);
     await tx.run(`UPDATE investment_holdings SET status = 'ACTIVE' WHERE journal_id = ? AND status = 'PENDING'`, [journal.id]);
@@ -1013,6 +1056,12 @@ export class TreasuryController {
   @RequirePermission('reports.read')
   previewAccrual(@CurrentActor() actor: Actor, @Param('id') id: string, @Query('periodId') periodId: string) {
     return this.treasury.previewAccrual(actor, id, periodId);
+  }
+
+  @Get('surplus-analysis')
+  @RequirePermission('reports.read')
+  surplusAnalysis(@CurrentActor() actor: Actor, @Query() query: unknown) {
+    return this.treasury.surplusAnalysis(actor, parse(PeriodScope, query));
   }
 
   @Post('facilities/:id/rate')

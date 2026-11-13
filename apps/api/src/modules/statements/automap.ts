@@ -35,10 +35,10 @@ export async function autoMap(db: Queryable, actor: Actor, upload: { id: string;
   if (!kind?.statement) return result;
   const [lines, saved, rules, patterns, accounts, controls] = await Promise.all([
     db.query('SELECT line_key, label FROM statement_import_lines WHERE import_id = ? AND kind_code = ? ORDER BY line_no', [upload.id, kindCode]),
-    db.query('SELECT line_key FROM statement_line_maps WHERE entity_id = ? AND kind_code = ?', [upload.entity_id, kindCode]),
+    db.query('SELECT line_key, account_id FROM statement_line_maps WHERE entity_id = ? AND kind_code = ?', [upload.entity_id, kindCode]),
     db.query('SELECT phrase, subtype_code, control_role FROM statement_line_rules ORDER BY priority, LENGTH(phrase) DESC'),
     db.query('SELECT pattern FROM statement_total_patterns'),
-    db.query(`SELECT a.id, a.code, a.name, a.subtype, s.statement, s.default_cash_flow_tag FROM accounts a JOIN account_subtypes s ON s.code = a.subtype WHERE a.tenant_id = ? AND a.is_active = 1`, [actor.tenantId]),
+    db.query(`SELECT a.id, a.code, a.name, a.subtype, s.statement, a.cash_flow_tag, s.default_cash_flow_tag FROM accounts a JOIN account_subtypes s ON s.code = a.subtype WHERE a.tenant_id = ? AND a.is_active = 1 ORDER BY a.code`, [actor.tenantId]),
     db.query(`SELECT c.account_id, c.role_code, r.subledger_only FROM control_accounts c JOIN control_account_roles r ON r.code = c.role_code WHERE c.tenant_id = ?`, [actor.tenantId]),
   ]);
   const readMeaning = await meaningReader(db);

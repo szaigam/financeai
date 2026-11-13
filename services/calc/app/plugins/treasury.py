@@ -34,13 +34,14 @@ def _flows(movements: list[Row], extras: dict[str, Decimal]) -> dict[str, Decima
     profit = profit_measures(totals)
     flow = cash_flow(CashFlowRequest(movements=movements))
     ocf, cfi = Decimal(flow["operating"]), Decimal(flow["investing"])
+    principal = extras["principal_repaid"] if "principal_repaid" in extras else extras.get("scheduled_principal_repayment", ZERO)
     return {
         **profit,
         "cogs": totals.get("COGS", ZERO), "opex": totals.get("OPEX", ZERO),
         "depreciation": totals.get("DEPRECIATION", ZERO), "other_income": totals.get("OTHER_INCOME", ZERO),
         "finance_cost": totals.get("FINANCE_COST", ZERO), "tax": totals.get("TAX", ZERO),
         "operating_cash_flow": ocf, "free_cash_flow": ocf + cfi, "accruals": profit["net_income"] - ocf,
-        "debt_service": totals.get("FINANCE_COST", ZERO) + extras.get("principal_repaid", ZERO),
+        "debt_service": totals.get("FINANCE_COST", ZERO) + principal,
         # Costs before tax, for expense growth.
         "total_expenses": totals.get("COGS", ZERO) + totals.get("OPEX", ZERO) + totals.get("DEPRECIATION", ZERO) + totals.get("FINANCE_COST", ZERO),
         # Day-to-day costs paid in cash, for the defensive interval.
@@ -80,7 +81,7 @@ def _unavailable(flows: dict[str, Decimal], positions: dict[str, Decimal], extra
     out: dict[str, str] = {}
     if flows["profit_before_tax"] <= ZERO:
         out["nopat"] = "Profit before tax is not positive, so there is no effective tax rate to apply to operating profit."
-    if "principal_repaid" not in extras and positions["total_debt"] != ZERO:
+    if "principal_repaid" not in extras and "scheduled_principal_repayment" not in extras and positions["total_debt"] != ZERO:
         out["debt_service"] = "Principal repayments are not recorded for this company (record them under Treasury, debt), so debt service cannot be measured."
     if extras.get("opening_unknown"):
         reason = ("This range holds the first uploaded balance sheet and nothing is recorded before it, so its figures are balances, "
@@ -151,6 +152,7 @@ class RangeData(BaseModel):
     label: str = ""
     start: str
     end: str
+    days_in_year: int | None = None
     movements: list[Row]
     closing: list[Row]
     opening: list[Row] = []
@@ -158,31 +160,49 @@ class RangeData(BaseModel):
     extras: dict[str, Amount] = {}
 
 
-def _context(data: RangeData) -> dict:
+def _context(data: RangeData, days_in_year: int | None = None) -> dict:
     flows, positions = _flows(data.movements, data.extras), _positions(data.closing)
+    opening_pos = _positions(data.opening) if data.has_opening else None
+    if opening_pos is not None:
+        flows["purchases"] = flows["cogs"] + positions["inventory"] - opening_pos["inventory"]
+        purchases_basis = "COGS_PLUS_DELTA_INVENTORY"
+    else:
+        flows["purchases"] = flows["cogs"]
+        purchases_basis = "COGS_FALLBACK"
+    if "principal_repaid" in data.extras:
+        debt_service_basis = "ACTUAL_DEBT_TXN"
+    elif "scheduled_principal_repayment" in data.extras:
+        debt_service_basis = "ASSUMED_POLICY"
+    else:
+        debt_service_basis = "UNAVAILABLE" if positions["total_debt"] != ZERO else "NO_DEBT"
+    effective_days = days_in_year or data.days_in_year
+    calc_days = int(effective_days) if effective_days and effective_days > 0 else (date.fromisoformat(data.end) - date.fromisoformat(data.start)).days + 1
     return {
         "flows": flows, "positions": positions,
-        "opening": _positions(data.opening) if data.has_opening else None,
-        "days": (date.fromisoformat(data.end) - date.fromisoformat(data.start)).days + 1,
+        "opening": opening_pos,
+        "days": calc_days,
         "unavailable": _unavailable(flows, positions, data.extras),
+        "purchases_basis": purchases_basis,
+        "debt_service_basis": debt_service_basis,
     }
 
 
-def _measure(ctx: dict, key: str, average: bool) -> tuple[Decimal, bool]:
+def _measure(ctx: dict, key: str, average: bool, basis: str = "default") -> tuple[Decimal, bool]:
     if key in ctx["flows"]:
         return ctx["flows"][key], False
     closing = ctx["positions"][key]
-    if average and ctx["opening"] is not None:
+    effective_avg = False if basis == "closing" else (True if basis == "average" else average)
+    if effective_avg and ctx["opening"] is not None:
         return (ctx["opening"][key] + closing) / 2, True
     return closing, False
 
 
-def _ratio_value(d: RatioDefinition, ctx: dict) -> dict:
+def _ratio_value(d: RatioDefinition, ctx: dict, basis: str = "default") -> dict:
     missing = next((ctx["unavailable"][k] for k in (d.numerator_key, d.denominator_key) if k in ctx["unavailable"]), None)
     if missing:
         return {"numerator": None, "denominator": None, "averaged": False, "value": None, "reason": missing}
-    numerator, avg_n = _measure(ctx, d.numerator_key, d.use_average)
-    denominator, avg_d = _measure(ctx, d.denominator_key, d.use_average)
+    numerator, avg_n = _measure(ctx, d.numerator_key, d.use_average, basis)
+    denominator, avg_d = _measure(ctx, d.denominator_key, d.use_average, basis)
     averaged = avg_n or avg_d
     base = {"numerator": to_storage(numerator), "denominator": to_storage(denominator), "averaged": averaged}
     if denominator == ZERO:
@@ -196,8 +216,8 @@ def _ratio_value(d: RatioDefinition, ctx: dict) -> dict:
     return {**base, "value": quantize(value, RATIO_PLACES), "raw": value, "reason": None}
 
 
-def _all_ratios(defs: list[RatioDefinition], compositions: list[Composition], ctx: dict) -> dict[str, dict]:
-    results = {d.ratio_key: _ratio_value(d, ctx) for d in defs if d.numerator_key and d.denominator_key}
+def _all_ratios(defs: list[RatioDefinition], compositions: list[Composition], ctx: dict, basis: str = "default") -> dict[str, dict]:
+    results = {d.ratio_key: _ratio_value(d, ctx, basis) for d in defs if d.numerator_key and d.denominator_key}
     for d in defs:
         if d.ratio_key in results:
             continue
@@ -252,6 +272,50 @@ class RatiosRequest(BaseModel):
     comparative: RangeData
     peers: list[Peer] = []
     measure_rules: list[MeasureRule] = []
+    basis: str = "default"
+    days_in_year: int | None = None
+    share_price: Amount | None = None
+    shares_outstanding: Amount | None = None
+
+
+def _valuation_multiples(ctx: dict, share_price: Decimal | None, shares_outstanding: Decimal | None) -> dict:
+    if share_price is None or share_price <= ZERO or shares_outstanding is None or shares_outstanding <= ZERO:
+        return {
+            "status": "NOT_AVAILABLE",
+            "reason": "Set positive share price and shares outstanding assumptions to compute market valuation multiples.",
+        }
+    ni = ctx["flows"]["net_income"]
+    ebitda = ctx["flows"]["ebitda"]
+    rev = ctx["flows"]["revenue"]
+    eq = ctx["positions"]["total_equity"]
+    debt = ctx["positions"]["total_debt"]
+    cash = ctx["positions"]["cash"]
+    sti = ctx["positions"]["short_term_investments"]
+
+    eps = ni / shares_outstanding
+    bvps = eq / shares_outstanding
+    mcap = share_price * shares_outstanding
+    ev = mcap + debt - cash - sti
+    pe = share_price / eps if eps > ZERO else None
+    pb = share_price / bvps if bvps > ZERO else None
+    ey = (eps / share_price) * HUNDRED if share_price > ZERO else None
+    ev_ebitda = ev / ebitda if ebitda > ZERO else None
+    ev_rev = ev / rev if rev > ZERO else None
+    return {
+        "status": "AVAILABLE",
+        "reason": None,
+        "share_price": to_storage(share_price),
+        "shares_outstanding": to_storage(shares_outstanding),
+        "eps": _opt(quantize(eps, RATIO_PLACES)),
+        "bvps": _opt(quantize(bvps, RATIO_PLACES)),
+        "pe_ratio": _opt(quantize(pe, RATIO_PLACES)) if pe is not None else None,
+        "pb_ratio": _opt(quantize(pb, RATIO_PLACES)) if pb is not None else None,
+        "earnings_yield_pct": _opt(quantize(ey, RATIO_PLACES)) if ey is not None else None,
+        "market_cap": to_storage(mcap),
+        "enterprise_value": to_storage(ev),
+        "ev_to_ebitda": _opt(quantize(ev_ebitda, RATIO_PLACES)) if ev_ebitda is not None else None,
+        "ev_to_revenue": _opt(quantize(ev_rev, RATIO_PLACES)) if ev_rev is not None else None,
+    }
 
 
 def _span(data: RangeData) -> str:
@@ -334,17 +398,25 @@ def _insights(req: RatiosRequest, rows: list[dict], growth: dict) -> list[dict]:
 
 @router.post("/v1/analysis/ratios")
 def ratios(req: RatiosRequest) -> dict:
-    cur_ctx, cmp_ctx = _context(req.current), _context(req.comparative)
-    cur = _all_ratios(req.definitions, req.compositions, cur_ctx)
-    cmp_ = _all_ratios(req.definitions, req.compositions, cmp_ctx)
+    basis = req.basis if req.basis in ("default", "closing", "average") else "default"
+    cur_ctx = _context(req.current, req.days_in_year)
+    cmp_ctx = _context(req.comparative, req.days_in_year)
+    cur = _all_ratios(req.definitions, req.compositions, cur_ctx, basis)
+    cmp_ = _all_ratios(req.definitions, req.compositions, cmp_ctx, basis)
     rows = []
     for d in req.definitions:
         c, p = cur[d.ratio_key], cmp_[d.ratio_key]
         comparable = c["value"] is not None and p["value"] is not None
+        source_basis = None
+        if d.numerator_key == "debt_service" or d.denominator_key == "debt_service":
+            source_basis = cur_ctx["debt_service_basis"]
+        elif d.numerator_key == "purchases" or d.denominator_key == "purchases":
+            source_basis = cur_ctx["purchases_basis"]
         rows.append({
             "ratio_key": d.ratio_key, "category_code": d.category_code, "label": d.label, "formula": d.formula, "unit_code": d.unit_code,
             "suffix": d.suffix, "lower_is_better": d.lower_is_better, "numerator": c["numerator"], "denominator": c["denominator"],
             "averaged": c["averaged"], "status": "AVAILABLE" if c["value"] is not None else "NOT_AVAILABLE", "reason": c["reason"],
+            "source_basis": source_basis,
             "value": _opt(c["value"]), "comparative": _opt(p["value"]),
             "change": to_storage(c["value"] - p["value"]) if comparable else None,
             "review": _review(d, c["value"]),
@@ -370,6 +442,9 @@ def ratios(req: RatiosRequest) -> dict:
             "change_pct": None if before <= ZERO else format(quantize((now - before) / before * HUNDRED, 2), "f"),
         }
     return {
+        "basis_applied": basis,
+        "debt_service_basis": cur_ctx["debt_service_basis"],
+        "purchases_basis": cur_ctx["purchases_basis"],
         "growth": growth,
         "insights": _insights(req, rows, growth),
         "unavailable": cur_ctx["unavailable"],
@@ -381,6 +456,8 @@ def ratios(req: RatiosRequest) -> dict:
         "comparative_days": cmp_ctx["days"],
         "dupont": _dupont(req.dupont, cur_ctx),
         "dupont_comparative": _dupont(req.dupont, cmp_ctx),
+        "valuation_multiples": _valuation_multiples(cur_ctx, req.share_price, req.shares_outstanding),
+        "comparative_valuation_multiples": _valuation_multiples(cmp_ctx, req.share_price, req.shares_outstanding),
     }
 
 
@@ -1029,4 +1106,69 @@ def holdings(req: HoldingsRequest) -> dict:
         "market_value": to_storage(sum((r.market_value for r in valued), ZERO)),
         "valued_cost": to_storage(sum((r.cost for r in valued), ZERO)),
         "unvalued": len(req.rows) - len(valued),
+    }
+
+
+class SurplusAnalysisRequest(BaseModel):
+    cogs: Amount
+    opex: Amount
+    interest_expense: Amount = ZERO
+    tax_expense: Amount = ZERO
+    cash: Amount
+    short_term_investments: Amount = ZERO
+    total_debt: Amount = ZERO
+    days_in_year: int = 365
+    min_cash_days: Amount | None = None
+    effective_interest_rate: Amount | None = None
+    sti_market_yield: Amount | None = None
+    tax_rate: Amount | None = None
+
+
+@router.post("/v1/treasury/surplus-analysis")
+def surplus_analysis(req: SurplusAnalysisRequest) -> dict:
+    """Surplus cash deployment & minimum operating buffer analysis (F08)."""
+    missing = []
+    if req.min_cash_days is None:
+        missing.append("min_cash_days")
+    if req.sti_market_yield is None:
+        missing.append("sti_market_yield")
+    if req.effective_interest_rate is None and req.total_debt > ZERO:
+        missing.append("effective_interest_rate")
+    if req.tax_rate is None:
+        missing.append("tax_rate")
+    if missing or req.days_in_year <= 0:
+        return {
+            "status": "INCOMPLETE",
+            "missing_assumptions": missing,
+            "reason": f"Missing required treasury policy assumptions: {', '.join(missing)}" if missing else "days_in_year must be positive.",
+        }
+
+    eff_rate = req.effective_interest_rate if req.effective_interest_rate is not None else ZERO
+    cash_outflows = req.cogs + req.opex + req.interest_expense + req.tax_expense
+    daily_burn = cash_outflows / Decimal(req.days_in_year)
+    min_operating_cash = daily_burn * req.min_cash_days
+    total_liquidity = req.cash + req.short_term_investments
+    surplus_liquidity = total_liquidity - min_operating_cash
+    deployable = max(ZERO, min(surplus_liquidity, req.total_debt))
+    tax_shield = ONE - req.tax_rate
+    prepay_saving = deployable * eff_rate * tax_shield
+    invest_benefit = deployable * req.sti_market_yield * tax_shield
+    net_advantage = prepay_saving - invest_benefit
+    recommendation = "PREPAY_DEBT" if net_advantage > ZERO else ("INVEST_IN_STI" if net_advantage < ZERO else "INDIFFERENT")
+    return {
+        "status": "COMPLETE",
+        "reason": None,
+        "cash_operating_outflows": to_storage(cash_outflows),
+        "daily_operating_cash_burn": to_storage(daily_burn),
+        "minimum_operating_cash": to_storage(min_operating_cash),
+        "total_liquidity": to_storage(total_liquidity),
+        "surplus_liquidity": to_storage(surplus_liquidity),
+        "deployable_surplus_for_debt": to_storage(deployable),
+        "effective_interest_rate": format(quantize(eff_rate, 6), "f"),
+        "sti_market_yield": format(quantize(req.sti_market_yield, 6), "f"),
+        "tax_rate": format(quantize(req.tax_rate, 6), "f"),
+        "after_tax_debt_prepay_saving": to_storage(prepay_saving),
+        "after_tax_sti_investment_return": to_storage(invest_benefit),
+        "net_advantage_prepay_vs_invest": to_storage(net_advantage),
+        "recommendation": recommendation,
     }

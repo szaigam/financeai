@@ -1,5 +1,5 @@
 import {
-  Body, Controller, Delete, Get, Inject, Injectable, NotFoundException, Param, Post, Query, UnprocessableEntityException,
+  Body, Controller, Delete, Get, Inject, Injectable, NotFoundException, Param, Post, Put, Query, UnprocessableEntityException,
 } from '@nestjs/common';
 import { z } from 'zod';
 import { type Actor, CurrentActor, RequirePermission } from '../../auth/auth.js';
@@ -12,8 +12,31 @@ import { SubledgerService } from '../../subledger/subledger.service.js';
 
 const Base = z.object({ entityId: z.string().min(1), periodId: z.string().min(1) });
 export const View = z.enum(['period', 'ytd', 'ltm']);
-const Analysis = Base.extend({ view: View.default('ytd'), compare: z.enum(['previous', 'year']).default('year') });
-const Scores = Base.extend({ profile: z.string().min(1).max(24).optional() });
+const Analysis = Base.extend({
+  view: View.default('ytd'),
+  compare: z.enum(['previous', 'year']).default('year'),
+  basis: z.enum(['default', 'closing', 'average']).optional(),
+  includeAssumedDebtService: z.enum(['true', 'false']).optional(),
+});
+const Scores = Base.extend({
+  profile: z.string().min(1).max(24).optional(),
+  convention: z.enum(['strict', 'workbook']).optional(),
+  assetBasis: z.enum(['strict', 'closing_fallback']).optional(),
+});
+const KpiTargetItem = z.object({
+  kpi_key: z.string().min(1).max(48),
+  label: z.string().min(1).max(96),
+  target_value: z.number(),
+  tolerance_pct: z.number().min(0).max(500).default(10),
+  direction: z.enum(['HIGHER', 'LOWER']),
+  unit_code: z.enum(['PERCENT', 'TIMES', 'DAYS', 'AMOUNT', 'RATIO']).default('PERCENT'),
+  is_active: z.boolean().default(true),
+  sort_order: z.number().int().min(0).default(1),
+});
+const KpiScorecardBody = z.object({
+  entityId: z.string().min(1),
+  targets: z.array(KpiTargetItem).min(1),
+});
 const PeerBody = z.object({
   entityId: z.string().min(1),
   ratioKey: z.string().min(1),
@@ -126,10 +149,22 @@ export class AnalysisService {
     return { entity: entity.name, currency: entity.functional_currency, minor_units: entity.minor_units, period: period.name, current_range: current, comparative_range: comparative };
   }
 
+  private async loadAssumptions(entityId: string) {
+    const [row] = await this.db.query('SELECT * FROM entity_financial_assumptions WHERE entity_id = ?', [entityId]);
+    return row ?? null;
+  }
+
   /** Every ratio for one view of a period. Covenant tests read their values from here too, so a covenant can never disagree with this report. */
-  async ratioReport(actor: Actor, entity: any, period: any, view: string, compare: string) {
+  async ratioReport(
+    actor: Actor,
+    entity: any,
+    period: any,
+    view: string,
+    compare: string,
+    opts?: { basis?: string; includeAssumedDebtService?: string },
+  ) {
     const { current, comparative } = ranges(entity, period, view, compare);
-    const [{ definitions, compositions }, dupont, peers, cur, cmp, categories, bases, measureLabels] = await Promise.all([
+    const [{ definitions, compositions }, dupont, peers, cur, cmp, categories, bases, measureLabels, assumptions] = await Promise.all([
       this.definitions(), this.dupontModels(),
       this.db.query('SELECT id, ratio_key, peer_name, period_label, value, source_note FROM peer_benchmarks WHERE entity_id = ? ORDER BY created_at', [entity.id]),
       this.rangeData(actor, entity.id, current), this.rangeData(actor, entity.id, comparative),
@@ -137,17 +172,44 @@ export class AnalysisService {
       this.db.query('SELECT code, label, description FROM figure_bases ORDER BY sort_order'),
       // Labels, order and insight thresholds for the year-on-year table; which measures appear is set in the table, not in code.
       this.db.query('SELECT measure_key, label, in_growth, notable_growth_pct, rise_is_bad FROM analysis_measures ORDER BY sort_order'),
+      this.loadAssumptions(entity.id),
     ]);
+    const includeAssumed = opts?.includeAssumedDebtService !== 'false';
+    if (
+      includeAssumed
+      && assumptions?.scheduled_ltd_repayment !== null
+      && assumptions?.scheduled_ltd_repayment !== undefined
+      && Number(assumptions.scheduled_ltd_repayment) > 0
+    ) {
+      const sched = String(assumptions.scheduled_ltd_repayment);
+      if (cur.extras.principal_repaid === undefined) cur.extras.scheduled_principal_repayment = sched;
+      if (cmp.extras.principal_repaid === undefined) cmp.extras.scheduled_principal_repayment = sched;
+    }
+    const basis = opts?.basis ?? (assumptions?.ratio_basis ?? 'default');
     const measureRules = measureLabels.map((m: any) => ({ ...m, in_growth: Boolean(m.in_growth), rise_is_bad: Boolean(m.rise_is_bad) }));
     const result = await this.calc.call('/v1/analysis/ratios', {
       definitions, compositions, dupont, current: cur, comparative: cmp, peers, measure_rules: measureRules,
+      basis,
+      days_in_year: assumptions?.days_in_year != null ? Number(assumptions.days_in_year) : null,
+      share_price: assumptions?.share_price != null ? String(assumptions.share_price) : null,
+      shares_outstanding: assumptions?.shares_outstanding != null ? String(assumptions.shares_outstanding) : null,
     });
-    return { ...this.meta(entity, period, current, comparative), ...result, categories, bases, measure_labels: measureRules };
+    return {
+      ...this.meta(entity, period, current, comparative),
+      ...result,
+      categories,
+      bases,
+      measure_labels: measureRules,
+      assumptions_configured: Boolean(assumptions),
+    };
   }
 
   async ratios(actor: Actor, q: z.infer<typeof Analysis>) {
     const { entity, period } = await this.scope(actor, q.entityId, q.periodId);
-    return this.ratioReport(actor, entity, period, q.view, q.compare);
+    return this.ratioReport(actor, entity, period, q.view, q.compare, {
+      basis: q.basis,
+      includeAssumedDebtService: q.includeAssumedDebtService,
+    });
   }
 
   async statements(actor: Actor, q: z.infer<typeof Analysis>) {
@@ -169,7 +231,10 @@ export class AnalysisService {
   /** The cycle reads ledger balances; these checks show those balances agree to the open items behind them. */
   async workingCapital(actor: Actor, q: z.infer<typeof Analysis>) {
     const { entity, period } = await this.scope(actor, q.entityId, q.periodId);
-    const report = await this.ratioReport(actor, entity, period, q.view, q.compare);
+    const report = await this.ratioReport(actor, entity, period, q.view, q.compare, {
+      basis: q.basis,
+      includeAssumedDebtService: q.includeAssumedDebtService,
+    });
     const asOf = period.end_date;
     const [ar, ap, [arAcc], [apAcc]] = await Promise.all([
       this.subledger.reconciliation(actor, 'AR', q.entityId, asOf),
@@ -206,7 +271,7 @@ export class AnalysisService {
       const last = yearRanges[yearRanges.length - 1];
       yearRanges.push({ from: shiftYear(last.from, -1), to: shiftYear(last.to, -1) });
     }
-    const [models, components, zones, profiles, [history], retained, classes] = await Promise.all([
+    const [models, components, zones, profiles, [history], [importFirst], retained, classes, ppeNamed, rdNamed, assumptions] = await Promise.all([
       this.db.query('SELECT * FROM score_models WHERE is_active = 1 ORDER BY sort_order'),
       this.db.query('SELECT * FROM score_components ORDER BY model_code, sort_order'),
       this.db.query('SELECT * FROM score_zones ORDER BY model_code, sort_order'),
@@ -215,24 +280,69 @@ export class AnalysisService {
         `SELECT MIN(journal_date) AS first_date FROM journals WHERE tenant_id = ? AND entity_id = ? AND status IN ('POSTED','REVERSED')`,
         [actor.tenantId, entity.id],
       ),
+      this.db.query(
+        `SELECT MIN(j.journal_date) AS first_date
+         FROM journals j
+         JOIN statement_import_journals sj ON sj.journal_id = j.id
+         JOIN statement_imports si ON si.id = sj.import_id
+         WHERE j.tenant_id = ? AND j.entity_id = ? AND j.status IN ('POSTED','REVERSED')
+           AND j.source = 'STATEMENT_IMPORT' AND si.frequency_code = 'ANNUAL'
+           AND EXISTS (
+             SELECT 1 FROM journal_lines jl
+             JOIN accounts a ON a.id = jl.account_id
+             JOIN account_subtypes s ON s.code = a.subtype
+             WHERE jl.journal_id = j.id AND s.statement = 'PL'
+           )`,
+        [actor.tenantId, entity.id],
+      ),
       this.db.query(`SELECT account_id FROM control_accounts WHERE tenant_id = ? AND role_code = 'RETAINED_EARNINGS'`, [actor.tenantId]),
       this.db.query('SELECT cost_account_id, depreciation_account_id FROM asset_classes WHERE tenant_id = ?', [actor.tenantId]),
+      this.db.query(`SELECT id, name FROM accounts WHERE tenant_id = ? AND subtype = 'NON_CURRENT_ASSET' AND is_active = 1`, [actor.tenantId]),
+      this.db.query(`SELECT id, name FROM accounts WHERE tenant_id = ? AND subtype = 'OPEX' AND is_active = 1`, [actor.tenantId]),
+      this.loadAssumptions(entity.id),
     ]);
+    const rawFirst = history.first_date ? String(history.first_date).slice(0, 10) : null;
+    const importStart = importFirst?.first_date
+      ? fiscalYearStart(String(importFirst.first_date).slice(0, 10), entity.fiscal_year_start_month)
+      : null;
+    const historyStart = rawFirst && importStart ? (importStart < rawFirst ? importStart : rawFirst) : (rawFirst ?? importStart);
     const profile = q.profile ? profiles.find((p: any) => p.code === q.profile) : profiles.find((p: any) => p.is_default) ?? profiles[0];
     if (q.profile && !profile) throw new UnprocessableEntityException('This company profile is not available.');
     const years = [];
     // Only ranges the ledger reaches are read; earlier ones cannot add a full year.
     for (const range of yearRanges) {
-      if (years.length >= 2 && (!history.first_date || range.to < history.first_date)) break;
+      if (years.length >= 2 && (!historyStart || range.to < historyStart)) break;
       years.push(await this.rangeData(actor, entity.id, range, `${range.from} to ${range.to}`));
     }
-    const ppe = [...new Set(classes.flatMap((c: any) => [c.cost_account_id, c.depreciation_account_id]))];
+    const ppeNameRe = /(property|plant|equipment|building|land|machine|machinery|vehicle|furniture|fixture|leasehold|fixed asset|pp&e|accumulated dep)/i;
+    const nonPpeRe = /(software|licen|intangible|goodwill|patent|trademark|copyright|investment|deferred|loan)/i;
+    const landRe = /(^|\b)land(\b|$)/i;
+    const rdRe = /(r&d|research\s*&?\s*dev|research\s+and\s+development)/i;
+    const extraPpe = ppeNamed.filter((a: any) => ppeNameRe.test(a.name) && !nonPpeRe.test(a.name)).map((a: any) => a.id);
+    const ppe = [...new Set([...classes.flatMap((c: any) => [c.cost_account_id, c.depreciation_account_id]), ...extraPpe])];
+    const landAccounts = ppeNamed.filter((a: any) => landRe.test(a.name) && !nonPpeRe.test(a.name)).map((a: any) => a.id);
+    const rdAccounts = rdNamed.filter((a: any) => rdRe.test(a.name)).map((a: any) => a.id);
+    const convention = q.convention ?? assumptions?.score_convention ?? 'strict';
+    const allowClosingFallback = q.assetBasis ? q.assetBasis === 'closing_fallback' : convention === 'workbook';
+    const sharePrice = assumptions?.share_price != null && Number(assumptions.share_price) > 0 ? String(assumptions.share_price) : null;
+    const sharesOutstanding = assumptions?.shares_outstanding != null && Number(assumptions.shares_outstanding) > 0 ? String(assumptions.shares_outstanding) : null;
     const result = await this.calc.call('/v1/analysis/scores', {
-      models, components, zones, years, history_start: history.first_date ?? null,
-      retained_earnings_accounts: retained.map((r: any) => r.account_id), ppe_accounts: ppe, primary_model: profile?.model_code ?? null,
+      models, components, zones, years, history_start: historyStart,
+      retained_earnings_accounts: retained.map((r: any) => r.account_id),
+      ppe_accounts: ppe,
+      land_accounts: landAccounts,
+      rd_accounts: rdAccounts,
+      share_price: sharePrice,
+      shares_outstanding: sharesOutstanding,
+      convention,
+      allow_closing_assets_fallback: allowClosingFallback,
+      primary_model: profile?.model_code ?? null,
     });
     return {
       ...this.meta(entity, period, current, comparative), ...result,
+      convention,
+      asset_basis: allowClosingFallback ? 'closing_fallback' : 'strict',
+      assumptions_configured: Boolean(assumptions),
       profiles: profiles.map((p: any) => ({ code: p.code, label: p.label, description: p.description, model_code: p.model_code })),
       profile: profile ? { code: profile.code, label: profile.label, description: profile.description, model_code: profile.model_code } : null,
     };
@@ -262,6 +372,142 @@ export class AnalysisService {
     });
     return { ok: true };
   }
+
+  /** X03 KPI Monitoring Scorecard: compares configured entity targets against live ratio/measure actuals. */
+  async kpiScorecard(actor: Actor, q: z.infer<typeof Analysis>) {
+    const { entity, period } = await this.scope(actor, q.entityId, q.periodId);
+    const [report, targets] = await Promise.all([
+      this.ratioReport(actor, entity, period, q.view, q.compare, {
+        basis: q.basis,
+        includeAssumedDebtService: q.includeAssumedDebtService,
+      }),
+      this.db.query(
+        `SELECT id, kpi_key, label, target_value, tolerance_pct, direction, unit_code, is_active, sort_order, updated_at
+         FROM entity_kpi_targets
+         WHERE tenant_id = ? AND entity_id = ? AND is_active = 1
+         ORDER BY sort_order, kpi_key`,
+        [actor.tenantId, entity.id],
+      ),
+    ]);
+
+    const ratioMap = new Map<string, any>((report.ratios ?? []).map((r: any) => [r.ratio_key, r]));
+    const growthMap: Record<string, any> = report.growth ?? {};
+    const measuresMap: Record<string, any> = report.measures ?? {};
+    const cmpMeasuresMap: Record<string, any> = report.comparative_measures ?? {};
+
+    const resolveActual = (key: string): { actual: number | null; comparative: number | null; unit: string } => {
+      const r = ratioMap.get(key);
+      if (r) {
+        return {
+          actual: r.value !== null && r.value !== undefined ? Number(r.value) : null,
+          comparative: r.comparative !== null && r.comparative !== undefined ? Number(r.comparative) : null,
+          unit: r.unit_code ?? 'PERCENT',
+        };
+      }
+      if (key.endsWith('_growth')) {
+        const mk = key.slice(0, -'_growth'.length);
+        const g = growthMap[mk];
+        return {
+          actual: g?.change_pct != null ? Number(g.change_pct) : null,
+          comparative: null,
+          unit: 'PERCENT',
+        };
+      }
+      if (measuresMap[key] !== undefined) {
+        return {
+          actual: measuresMap[key] != null ? Number(measuresMap[key]) : null,
+          comparative: cmpMeasuresMap[key] != null ? Number(cmpMeasuresMap[key]) : null,
+          unit: 'AMOUNT',
+        };
+      }
+      return { actual: null, comparative: null, unit: 'PERCENT' };
+    };
+
+    const items = targets.map((t: any) => {
+      const targetVal = Number(t.target_value);
+      const tolPct = Number(t.tolerance_pct ?? 10);
+      const { actual, comparative } = resolveActual(t.kpi_key);
+      let variance: number | null = null;
+      let variancePct: number | null = null;
+      let status: 'ON_TRACK' | 'WATCH' | 'OFF_TRACK' | 'NOT_AVAILABLE' = 'NOT_AVAILABLE';
+      if (actual !== null && Number.isFinite(actual)) {
+        variance = Number((actual - targetVal).toFixed(4));
+        variancePct = targetVal !== 0 ? Number((((actual - targetVal) / Math.abs(targetVal)) * 100).toFixed(2)) : null;
+        const band = Math.max(Math.abs(targetVal) * (tolPct / 100), tolPct / 100);
+        if (t.direction === 'LOWER') {
+          status = actual <= targetVal ? 'ON_TRACK' : (actual - targetVal) <= band ? 'WATCH' : 'OFF_TRACK';
+        } else {
+          status = actual >= targetVal ? 'ON_TRACK' : (targetVal - actual) <= band ? 'WATCH' : 'OFF_TRACK';
+        }
+      }
+      return {
+        id: t.id,
+        kpi_key: t.kpi_key,
+        label: t.label,
+        target_value: targetVal,
+        tolerance_pct: tolPct,
+        direction: t.direction,
+        unit_code: t.unit_code,
+        actual_value: actual,
+        comparative_value: comparative,
+        variance,
+        variance_pct: variancePct,
+        status,
+      };
+    });
+
+    return {
+      ...this.meta(entity, period, report.current_range, report.comparative_range),
+      configured: targets.length > 0,
+      basis_applied: report.basis_applied,
+      summary: {
+        total: items.length,
+        on_track: items.filter((i: any) => i.status === 'ON_TRACK').length,
+        watch: items.filter((i: any) => i.status === 'WATCH').length,
+        off_track: items.filter((i: any) => i.status === 'OFF_TRACK').length,
+        not_available: items.filter((i: any) => i.status === 'NOT_AVAILABLE').length,
+      },
+      items,
+      available_kpis: (report.ratios ?? []).map((r: any) => ({
+        kpi_key: r.ratio_key,
+        label: r.label,
+        unit_code: r.unit_code,
+        direction: r.lower_is_better ? 'LOWER' : 'HIGHER',
+        current_value: r.value !== null ? Number(r.value) : null,
+      })),
+    };
+  }
+
+  async saveKpiScorecard(actor: Actor, body: unknown) {
+    const data = parse(KpiScorecardBody, body);
+    await loadEntity(this.db, actor, data.entityId);
+    const now = timestamp();
+    await this.db.tx(async (tx) => {
+      for (const item of data.targets) {
+        const [existing] = await tx.query(
+          'SELECT id FROM entity_kpi_targets WHERE entity_id = ? AND kpi_key = ?',
+          [data.entityId, item.kpi_key],
+        );
+        if (existing) {
+          await tx.run(
+            `UPDATE entity_kpi_targets
+             SET label = ?, target_value = ?, tolerance_pct = ?, direction = ?, unit_code = ?, is_active = ?, sort_order = ?, updated_by = ?, updated_at = ?
+             WHERE id = ?`,
+            [item.label, item.target_value, item.tolerance_pct, item.direction, item.unit_code, item.is_active ? 1 : 0, item.sort_order, actor.id, now, existing.id],
+          );
+        } else {
+          await tx.run(
+            `INSERT INTO entity_kpi_targets
+             (id, tenant_id, entity_id, kpi_key, label, target_value, tolerance_pct, direction, unit_code, is_active, sort_order, updated_by, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [crypto.randomUUID(), actor.tenantId, data.entityId, item.kpi_key, item.label, item.target_value, item.tolerance_pct, item.direction, item.unit_code, item.is_active ? 1 : 0, item.sort_order, actor.id, now],
+          );
+        }
+      }
+      await audit(tx, actor, 'analysis.kpi_targets_updated', 'entity_kpi_targets', data.entityId, { count: data.targets.length });
+    });
+    return { ok: true, count: data.targets.length };
+  }
 }
 
 @Controller('analysis')
@@ -290,6 +536,18 @@ export class AnalysisController {
   @RequirePermission('reports.read')
   scores(@CurrentActor() actor: Actor, @Query() query: unknown) {
     return this.analysis.scores(actor, parse(Scores, query));
+  }
+
+  @Get('kpi-scorecard')
+  @RequirePermission('reports.read')
+  kpiScorecard(@CurrentActor() actor: Actor, @Query() query: unknown) {
+    return this.analysis.kpiScorecard(actor, parse(Analysis, query));
+  }
+
+  @Put('kpi-scorecard')
+  @RequirePermission('treasury.manage')
+  saveKpiScorecard(@CurrentActor() actor: Actor, @Body() body: unknown) {
+    return this.analysis.saveKpiScorecard(actor, body);
   }
 
   @Post('peers')

@@ -1000,9 +1000,158 @@ def value_at_risk(i: Inputs) -> dict:
     )
 
 
+def cap_structure(i: Inputs) -> dict:
+    """Hamada beta unlevering/relevering & optimal WACC capital structure curve (C02)."""
+    debt = i.number("total_debt")
+    book_eq = i.number("book_equity")
+    mkt_eq = i.number("market_equity")
+    rf = i.rate("risk_free_rate")
+    beta_l = i.number("levered_beta")
+    erp = i.rate("equity_risk_premium")
+    size_prem = i.rate("size_premium", ZERO)
+    tax = i.rate("tax_rate")
+    if book_eq <= ZERO or mkt_eq <= ZERO or (debt + mkt_eq) <= ZERO:
+        raise ModelError("Book equity, market equity and total capital must be positive.")
+
+    mkt_dv = debt / (debt + mkt_eq)
+    mkt_de = debt / mkt_eq
+    book_dv = debt / (debt + book_eq)
+    book_de = debt / book_eq
+    beta_u = beta_l / (ONE + (ONE - tax) * mkt_de)
+
+    raw_sched = i.values.get("kd_schedule")
+    if isinstance(raw_sched, list) and raw_sched:
+        schedule = [(i.row_number(r, "debt_pct"), i.row_number(r, "kd") / HUNDRED) for r in raw_sched]
+    else:
+        schedule = [
+            (Decimal(0), Decimal("0.04")),
+            (Decimal(10), Decimal("0.045")),
+            (Decimal(20), Decimal("0.05")),
+            (Decimal(30), Decimal("0.0575")),
+            (Decimal(40), Decimal("0.07")),
+            (Decimal(50), Decimal("0.085")),
+            (Decimal(60), Decimal("0.105")),
+        ]
+
+    curve_rows: list[list[str | None]] = []
+    min_wacc: Decimal | None = None
+    optimal_dv = ZERO
+    for w_pct, kd in schedule:
+        wd = w_pct / HUNDRED
+        de = wd / (ONE - wd) if wd < ONE else ZERO
+        bl = beta_u * (ONE + (ONE - tax) * de)
+        ke = rf + bl * erp + size_prem
+        w_pt = (ONE - wd) * ke + wd * kd * (ONE - tax)
+        if min_wacc is None or w_pt < min_wacc:
+            min_wacc = w_pt
+            optimal_dv = wd
+        curve_rows.append([percent(wd), plain(de, 4), plain(bl, 4), percent(ke), percent(kd), percent(w_pt)])
+
+    rec = "Room to add leverage" if optimal_dv > mkt_dv else ("Reduce leverage" if optimal_dv < mkt_dv else "At optimal leverage")
+    return result(
+        [
+            figure("Book Debt / Equity", plain(book_de, 4), "multiple"),
+            figure("Book Debt / Capital", percent(book_dv), "percent"),
+            figure("Market Debt / Equity", plain(mkt_de, 4), "multiple"),
+            figure("Market Debt / Capital", percent(mkt_dv), "percent"),
+            figure("Unlevered beta (βU)", plain(beta_u, 4), "multiple"),
+            figure("Optimal Debt / Capital", percent(optimal_dv), "percent"),
+            figure("Minimum WACC", percent(min_wacc), "percent"),
+            figure("Recommendation", rec, "text"),
+        ],
+        [table("Capital structure WACC curve", ["Debt / Capital %", "D/E (x)", "Levered β", "Cost of equity", "Pre-tax Kd", "WACC"], curve_rows)],
+    )
+
+
+def debt_financing(i: Inputs) -> dict:
+    """Debt capacity headroom & Debt-vs-Equity EBIT-EPS indifference analysis (C05)."""
+    ebitda = i.number("ebitda")
+    cur_debt = i.number("total_debt")
+    max_mult = i.number("max_debt_ebitda")
+    new_cap = i.number("new_capital_needed")
+    new_kd = i.rate("new_debt_rate")
+    issue_price = i.number("equity_issue_price")
+    existing_ebit = i.number("existing_ebit")
+    roic_new = i.rate("return_on_new_capital")
+    existing_int = i.number("existing_interest")
+    existing_shares = i.number("existing_shares")
+    tax = i.rate("tax_rate")
+    if issue_price <= ZERO or existing_shares <= ZERO:
+        raise ModelError("Equity issue price and existing shares must be positive.")
+
+    capacity = max_mult * ebitda
+    headroom = capacity - cur_debt
+    expected_ebit = existing_ebit + roic_new * new_cap
+    int_debt = existing_int + new_cap * new_kd
+    new_shares = new_cap / issue_price
+    shares_equity = existing_shares + new_shares
+    eps_debt = (expected_ebit - int_debt) * (ONE - tax) / existing_shares
+    eps_equity = (expected_ebit - existing_int) * (ONE - tax) / shares_equity
+    indiff_ebit = (int_debt * shares_equity - existing_int * existing_shares) / (shares_equity - existing_shares)
+    pref = "Debt" if eps_debt >= eps_equity else "Equity"
+
+    grid_rows: list[list[str | None]] = []
+    for mult in (Decimal("0.25"), Decimal("0.5"), Decimal("0.75"), Decimal("1"), Decimal("1.25"), Decimal("1.5")):
+        ebit_pt = expected_ebit * mult
+        ed = (ebit_pt - int_debt) * (ONE - tax) / existing_shares
+        ee = (ebit_pt - existing_int) * (ONE - tax) / shares_equity
+        grid_rows.append([money(ebit_pt), plain(ed, 4), plain(ee, 4)])
+
+    return result(
+        [
+            figure("Debt capacity", money(capacity)),
+            figure("Incremental debt headroom", money(headroom)),
+            figure("Expected EBIT", money(expected_ebit)),
+            figure("EPS — Debt option", plain(eps_debt, 4), "multiple"),
+            figure("EPS — Equity option", plain(eps_equity, 4), "multiple"),
+            figure("Indifference EBIT", money(indiff_ebit)),
+            figure("Preferred option", pref, "text"),
+        ],
+        [table("EBIT-EPS indifference schedule", ["EBIT", "EPS (Debt)", "EPS (Equity)"], grid_rows)],
+    )
+
+
+def eva_analysis(i: Inputs) -> dict:
+    """Economic Value Added (EVA), ROIC vs WACC spread & Market Value Added (C06)."""
+    ebit = i.number("ebit")
+    tax = i.rate("tax_rate")
+    debt = i.number("total_debt")
+    book_eq = i.number("book_equity")
+    cash = i.number("cash")
+    sti = i.number("short_term_investments", ZERO)
+    wacc_rate = i.rate("wacc")
+    ni = i.number("net_income", ZERO)
+    ta = i.number("total_assets", ZERO)
+    mcap = i.number("market_cap", ZERO)
+
+    invested = debt + book_eq - cash - sti
+    if invested <= ZERO:
+        raise ModelError("Invested capital (Debt + Equity - Cash - STI) must be positive.")
+    nopat = ebit * (ONE - tax)
+    roic = nopat / invested
+    cap_charge = wacc_rate * invested
+    eva = nopat - cap_charge
+    spread = roic - wacc_rate
+    roe = ni / book_eq if book_eq > ZERO else None
+    roa = ni / ta if ta > ZERO else None
+    mva = mcap - book_eq if mcap > ZERO else None
+    return result([
+        figure("NOPAT", money(nopat)),
+        figure("Invested capital", money(invested)),
+        figure("ROIC", percent(roic), "percent"),
+        figure("Capital charge (WACC × IC)", money(cap_charge)),
+        figure("Economic value added (EVA)", money(eva)),
+        figure("Economic spread (ROIC − WACC)", percent(spread), "percent"),
+        figure("Return on equity", percent(roe), "percent"),
+        figure("Return on assets", percent(roa), "percent"),
+        figure("Market value added (MVA)", money(mva)),
+    ])
+
+
 MODELS = {
     "VAR": value_at_risk, "CAPITAL_BUDGET": capital_budget, "WACC": wacc, "DCF": dcf, "PEERS": peer_multiples, "LBO": lbo, "MERGER": merger, "SOTP": sotp, "EQUITY": equity_value,
     "PORTFOLIO": portfolio, "PROJECTION": projection, "EARNOUT": earnout, "PPA": purchase_price,
+    "CAPITAL_STRUCTURE": cap_structure, "DEBT_FINANCING": debt_financing, "EVA": eva_analysis,
 }
 
 

@@ -196,8 +196,84 @@ function Anomalies() {
           </Panel>
         </div>
       )}
+      {period?.id && <StatementMovementsSection entityId={entity.id} periodId={period.id} />}
       {reviewing && f && <Review journal={reviewing} statuses={f.statuses} ruleName={ruleName} manage={can('risk.manage')} onClose={() => setReviewing(null)} />}
     </>
+  );
+}
+
+function StatementMovementsSection({ entityId, periodId }: { entityId: string; periodId: string }) {
+  const q = useQuery<any>({
+    queryKey: ['anomalies-statement-movements', entityId, periodId],
+    queryFn: () => api(`/anomalies/statement-movements?entityId=${entityId}&periodId=${periodId}`),
+  });
+  const d = q.data;
+  if (q.error) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
+  if (!d) return <Skeleton rows={4} />;
+  return (
+    <div className="mt-4">
+      <Panel title="YoY Statement Movements & Consistency Checks" icon={Sigma}>
+        <div className="space-y-4 text-[13px]">
+          <div className="flex flex-wrap items-center gap-3 text-ink-2">
+            <span>Period: <strong className="text-ink">{d.period}</strong></span>
+            <span>Currency: <strong className="text-ink">{d.currency}</strong></span>
+            <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-[12px] font-medium text-amber-800 border border-amber-200">
+              Flagged fluctuations: {d.flagged_count ?? 0}
+            </span>
+          </div>
+          {Array.isArray(d.consistency_checks) && d.consistency_checks.length > 0 && (
+            <div className="grid gap-3 md:grid-cols-3">
+              {d.consistency_checks.map((c: any, idx: number) => (
+                <div key={c.key ?? idx} className="rounded-xl border border-line bg-subtle/40 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-ink">{c.label ?? c.key}</span>
+                    <Pill tone={c.status === 'OK' ? 'bg-positive-soft text-positive' : 'bg-warning-soft text-warning'}>
+                      {c.status}
+                    </Pill>
+                  </div>
+                  {(c.detail ?? c.message) && <p className="mt-1 text-[12px] text-ink-2">{c.detail ?? c.message}</p>}
+                  {(c.variance !== undefined || c.difference !== undefined) && (
+                    <p className="mt-1 font-mono text-[12px] text-ink">Variance: {c.variance ?? c.difference}</p>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="overflow-auto">
+            <table className="fin-table">
+              <thead>
+                <tr>
+                  <th>Statement Line</th>
+                  <th>Statement</th>
+                  <th className="num">Prior</th>
+                  <th className="num">Current</th>
+                  <th className="num">Change</th>
+                  <th className="num">Change %</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(d.movements ?? []).map((m: any) => (
+                  <tr key={m.key}>
+                    <td className="font-medium text-ink">{m.label ?? m.key}</td>
+                    <td className="text-ink-2">{m.statement}</td>
+                    <td className="num font-mono">{m.prior}</td>
+                    <td className="num font-mono">{m.current}</td>
+                    <td className="num font-mono">{m.change ?? m.diff ?? '—'}</td>
+                    <td className="num font-mono">{m.pct_change !== null && m.pct_change !== undefined ? `${Number(m.pct_change).toFixed(2)}%` : '—'}</td>
+                    <td>
+                      <Pill tone={m.status === 'Investigate' ? 'bg-warning-soft text-warning' : 'bg-positive-soft text-positive'}>
+                        {m.status}
+                      </Pill>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </Panel>
+    </div>
   );
 }
 

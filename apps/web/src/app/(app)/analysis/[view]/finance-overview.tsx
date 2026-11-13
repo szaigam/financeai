@@ -13,6 +13,7 @@ import {
   Download,
   FileText,
   Grid3X3,
+  Info,
   Layers,
   LayoutDashboard,
   LineChart as LineIcon,
@@ -36,6 +37,7 @@ import { BalanceSheetAndCashFlow } from '@/components/overview/balance-sheet-cas
 import { BudgetForecastVariance } from '@/components/overview/budget-forecast-variance';
 import { ExportModal } from '@/components/overview/export-modal';
 import { KpiCardGrid } from '@/components/overview/kpi-card-grid';
+import { KpiScorecardPanel } from '@/components/overview/kpi-scorecard-panel';
 import { PerformanceAnalytics } from '@/components/overview/performance-analytics';
 import { RiskAndDataQuality } from '@/components/overview/risk-data-quality';
 import { WorkingCapitalAndRatios } from '@/components/overview/working-capital-ratios';
@@ -794,6 +796,17 @@ export function FinanceOverview({ range = 'MTD', onRangeChange }: FinanceOvervie
 
   return (
     <div className="space-y-6 pb-12">
+      {(o.current as any)?.data_basis === 'ANNUAL_LUMP_SUM' && (
+        <div
+          role="note"
+          className="no-print flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50/90 px-4 py-2.5 text-[12.5px] text-amber-900"
+        >
+          <Info size={16} className="mt-0.5 shrink-0 text-amber-700" aria-hidden />
+          <div>
+            <span className="font-semibold">Annual statement basis detected:</span> Income Statement balances for this period were imported as an annual total ({(o.current as any)?.period_days ?? 365}-day fiscal period). Monthly figures without underlying monthly transactions represent the annual posting rather than actual monthly activity.
+          </div>
+        </div>
+      )}
       {/* Top Executive Controls Bar */}
       <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-white px-4 py-2.5 shadow-sm">
         <div className="flex items-center gap-2">
@@ -928,6 +941,11 @@ export function FinanceOverview({ range = 'MTD', onRangeChange }: FinanceOvervie
           {/* Section 6: Financial Movement & Statement Summary */}
           <section aria-label="Financial Movement and Statement Summary">
             <SummaryTable data={o} />
+          </section>
+
+          {/* Section 6B: Target-vs-Actual KPI Scorecard */}
+          <section aria-label="KPI Target Scorecard">
+            <KpiScorecardPanel periodId={period.id} />
           </section>
 
           {/* Section 7: Risk, Governance & Accounting Data Quality */}

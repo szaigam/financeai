@@ -9,6 +9,7 @@ import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import { Chart, SERIES_COLORS } from '@/components/chart';
 import { Change, Panel, Segmented, StatCard, useMenuItems, useMoney } from '@/components/finance';
+import { FpaModelingSuite } from '@/components/planning/fpa-modeling-suite';
 import { Card, EmptyState, ErrorState, FormError, Money, Skeleton } from '@/components/ui';
 import { api } from '@/lib/api';
 import { useWorkspace } from '@/lib/context';
@@ -324,6 +325,8 @@ export function FpaDashboard() {
           {show('drivers') && <Drivers data={d} />}
         </div>
       )}
+
+      <FpaModelingSuite periodId={period.id} />
 
       {show('shortcuts') && <Shortcuts />}
 

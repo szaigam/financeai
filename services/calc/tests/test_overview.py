@@ -168,3 +168,17 @@ def test_working_capital_details_and_ratios():
     assert "net_debt" in wc
     assert "cash_conversion_cycle" in wc
 
+
+def test_net_debt_subtracts_short_term_investments_and_allows_net_cash():
+    p = period("2026-04", "200", "100", "600")
+    p["closing"].extend([
+        {**row("1270", "SHORT_TERM_INVESTMENT", "DEBIT", debit="900", tag="INVESTING"), "section": "CURRENT_ASSET"},
+        {**row("2410", "SHORT_TERM_DEBT", "CREDIT", credit="89.25", tag="FINANCING"), "section": "CURRENT_LIABILITY", "is_debt": True},
+        {**row("2500", "LONG_TERM_DEBT", "CREDIT", credit="900", tag="FINANCING"), "section": "NON_CURRENT_LIABILITY", "is_debt": True},
+    ])
+    r = overview(request(current=p))
+    # 989.25 debt - 600 cash - 900 short-term investments = -510.75 (net cash position)
+    assert r["kpis"]["net_debt"]["value"] == "-510.7500"
+    assert r["working_capital_details"]["net_debt"] == "-510.7500"
+
+

@@ -349,10 +349,14 @@ def peer_multiples(i: Inputs) -> dict:
             multiples_of[code] = top / bottom if top is not None and bottom is not None and bottom > ZERO and top > ZERO else None
             if multiples_of[code] is not None:
                 values[code].append(multiples_of[code])
-        margin = figures["ebitda"] / figures["revenue"] if figures["ebitda"] is not None and figures["revenue"] and figures["revenue"] > ZERO else None
+        has_revenue = figures["revenue"] is not None and figures["revenue"] > ZERO
+        margin = figures["ebitda"] / figures["revenue"] if figures["ebitda"] is not None and has_revenue else None
+        # Net margin only where both figures were given; a missing net income is not a zero margin.
+        net_margin = figures["net_income"] / figures["revenue"] if figures["net_income"] is not None and has_revenue else None
         peers.append({
             "name": name, **{k: str(row.get(k) or "") for k in ("ticker", "acquirer", "date", "deal_type", "sector", "region")},
-            **{k: money(v) for k, v in figures.items()}, **{k: plain(v) for k, v in multiples_of.items()}, "ebitda_margin": percent(margin),
+            **{k: money(v) for k, v in figures.items()}, **{k: plain(v) for k, v in multiples_of.items()},
+            "ebitda_margin": percent(margin), "net_margin": percent(net_margin),
         })
     if not peers:
         raise ModelError("Add at least one peer with a name.")
@@ -669,6 +673,10 @@ def lbo(i: Inputs) -> dict:
         "exit": {"ebitda": money(case["exit_ebitda"]), "multiple": plain(exit_multiple), "enterprise_value": money(case["exit_ev"]), "net_debt": money(case["net_debt"]),
                  "equity": money(case["exit_equity"]), "moic": x(case["moic"]), "irr": percent(case["irr"]), "years": years, "ebitda_cagr": percent(cagr),
                  "distributions": money(case["distributions"]), "total_returned": money(case["exit_equity"] + case["distributions"]), "payback": plain(back),
+                 # Cash generated over the hold, and how much of the EBITDA it represents (levered FCF ÷ EBITDA, summed).
+                 "total_levered_fcf": money(sum((r["levered_fcf"] for r in rows), ZERO)),
+                 "fcf_conversion": percent(sum((r["levered_fcf"] for r in rows), ZERO) / sum((r["ebitda"] for r in rows), ZERO))
+                 if sum((r["ebitda"] for r in rows), ZERO) > ZERO else None,
                  "revenue": money(revenues[-1]) if revenues[-1] is not None else None},
         "years": [{
             "year": r["year"], "growth": percent(r["growth"]), "ebitda": money(r["ebitda"]), "da": money(r["da"]), "ebit": money(r["ebit"]), "interest": money(r["interest"]),

@@ -272,9 +272,6 @@ function OperatingModel({ view }: { view: ModelView }) {
   const d = view.result.detail;
   const years = d.years as any[];
   const yearLabels = years.map((y) => `Year ${y.year}`);
-  const fcfTotal = years.reduce((sum, y) => sum + Number(y.levered_fcf || 0), 0);
-  const avgEbitda = years.reduce((sum, y) => sum + Number(y.ebitda || 0), 0) / (years.length || 1);
-  const conversionRate = avgEbitda > 0 ? (fcfTotal / (avgEbitda * years.length)) * 100 : 0;
 
   return (
     <div className="space-y-4">
@@ -282,8 +279,8 @@ function OperatingModel({ view }: { view: ModelView }) {
         <Metric label="LTM Entry EBITDA" icon={BarChart3} tint="bg-blue-50 text-blue-600" value={money.compact(Number(d.entry.ebitda))} title={money.full(d.entry.ebitda)} />
         <Metric label="Forecast EBITDA CAGR" icon={TrendingUp} tint="bg-emerald-50 text-emerald-600" value={pct(d.exit.ebitda_cagr)} />
         <Metric label="Exit EBITDA" icon={Target} tint="bg-purple-50 text-purple-600" value={money.compact(Number(d.exit.ebitda))} title={money.full(d.exit.ebitda)} />
-        <Metric label="Total FCF Generated" icon={Coins} tint="bg-teal-50 text-teal-600" value={money.compact(fcfTotal)} title={money.full(String(fcfTotal))} />
-        <Metric label="Avg FCF Conversion" icon={Percent} tint="bg-amber-50 text-amber-600" value={`${conversionRate.toFixed(1)}%`} sub="FCF / EBITDA" />
+        <Metric label="Total FCF Generated" icon={Coins} tint="bg-teal-50 text-teal-600" value={d.exit.total_levered_fcf === null || d.exit.total_levered_fcf === undefined ? 'Not available' : money.compact(Number(d.exit.total_levered_fcf))} title={money.full(d.exit.total_levered_fcf ?? null)} />
+        <Metric label="Avg FCF Conversion" icon={Percent} tint="bg-amber-50 text-amber-600" value={pct(d.exit.fcf_conversion)} sub="Levered FCF ÷ EBITDA over the hold" />
       </div>
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">

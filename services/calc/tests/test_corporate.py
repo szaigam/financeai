@@ -402,3 +402,20 @@ def test_bad_input_is_a_clear_message_not_a_fault():
     assert run("WACC")["valid"] is False
     assert run("NOPE")["valid"] is False
     assert run("CAPITAL_BUDGET", cash_flows="-100,abc", discount_rate="10")["valid"] is False
+
+
+def test_lbo_reports_cash_generated_and_its_conversion():
+    # The hand case above: levered FCF 70 + 88 = 158 against EBITDA 110 + 121 = 231, so 158 / 231 = 68.40%.
+    exit_ = lbo()["detail"]["exit"]
+    assert exit_["total_levered_fcf"] == "158.00"
+    assert exit_["fcf_conversion"] == "68.40"
+
+
+def test_peer_net_margin_only_where_both_figures_are_given():
+    out = run("PEERS", peers=[
+        {"name": "A", "enterprise_value": "1000", "revenue": "400", "ebitda": "100", "net_income": "40"},
+        {"name": "B", "enterprise_value": "900", "revenue": "300", "ebitda": "90"},
+    ], target_revenue="200", target_ebitda="50")
+    a, b = out["detail"]["peers"]
+    assert a["net_margin"] == "10.00"
+    assert b["net_margin"] is None, "a missing net income is not a zero margin"

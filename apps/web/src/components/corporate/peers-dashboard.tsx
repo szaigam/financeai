@@ -400,9 +400,6 @@ function Comps({ view, tab = 'summary' }: { view: ModelView; tab?: string }) {
               </thead>
               <tbody>
                 {all.map((p, i) => {
-                  const rev = Number(p.revenue || 0);
-                  const net = Number(p.net_income || 0);
-                  const netMargin = rev > 0 ? (net / rev) * 100 : null;
                   return (
                     <tr key={i}>
                       <td className="font-semibold text-slate-800">{p.name}</td>
@@ -411,7 +408,7 @@ function Comps({ view, tab = 'summary' }: { view: ModelView; tab?: string }) {
                       <td className="num tabular font-medium">{p.ebitda ? money.compact(Number(p.ebitda)) : '—'}</td>
                       <td className="num tabular font-semibold text-emerald-600">{pct(p.ebitda_margin)}</td>
                       <td className="num tabular">{p.net_income ? money.compact(Number(p.net_income)) : '—'}</td>
-                      <td className="num tabular font-medium">{netMargin !== null ? `${netMargin.toFixed(1)}%` : '—'}</td>
+                      <td className="num tabular font-medium">{pct(p.net_margin)}</td>
                     </tr>
                   );
                 })}

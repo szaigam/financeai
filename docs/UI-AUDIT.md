@@ -169,5 +169,7 @@ Own API calls exclude shared ones (context, periods, exchange-rate lookup, accou
 | U10 | Done | Replaced by an AI commentary panel that asks the copilot. Answers are labelled AI commentary, name the provider and the tools read, and flag figures no tool returned. Calculated findings stay in their own panel. |
 | Traceability (§22) | Ratios | `CalculationTraceDrawer` shows the result on both bases, the engine formula and inputs, the registry formula with its version and policies, upstream and downstream formulas, and the latest recorded run. |
 | Data-source labels (§21) | Component | `DataSourceBadge`: Actual, Derived, Assumed, Forecast, Estimated, Missing input, Not available. Used in the register and the drawer. |
-| U4, U6, U9 | Open | Next foundation step: move U4's calculations to the engine, and record calculation runs. |
+| U4 | Done | The engine now gives LBO cash generated and FCF conversion, peer net margin (none where net income is missing, not 0%), and the holdings gain and return on valued holdings only. Unvalued holdings were counted at cost; they are now left out and said so. |
+| U6 | Done | `CalculationRunStatus` shows when the registry last calculated the company and period, and its Recalculate button records a real run (`POST /formulas/execute`) and refreshes the page. Runs are also recorded when statements post or assumptions change. It is on the ratios page and goes into every redesigned page's header. |
+| U9 | Accepted | Display shares (bar widths, % of a total) stay in components as presentation. |
 

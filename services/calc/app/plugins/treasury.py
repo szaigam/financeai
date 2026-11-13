@@ -1113,11 +1113,16 @@ class HoldingsRequest(BaseModel):
 @router.post("/v1/treasury/holdings")
 def holdings(req: HoldingsRequest) -> dict:
     valued = [r for r in req.rows if r.market_value is not None]
+    valued_cost = sum((r.cost for r in valued), ZERO)
+    market = sum((r.market_value for r in valued), ZERO)
+    # Gains and the return are measured on valued holdings only: one without a valuation is unknown, not at cost.
     return {
         "rows": [{"id": r.id, "unrealised": None if r.market_value is None else to_storage(r.market_value - r.cost)} for r in req.rows],
         "cost": to_storage(sum((r.cost for r in req.rows), ZERO)),
-        "market_value": to_storage(sum((r.market_value for r in valued), ZERO)),
-        "valued_cost": to_storage(sum((r.cost for r in valued), ZERO)),
+        "market_value": to_storage(market),
+        "valued_cost": to_storage(valued_cost),
+        "unrealised": to_storage(market - valued_cost) if valued else None,
+        "return_pct": format(quantize((market - valued_cost) / valued_cost * 100, 2), "f") if valued and valued_cost > ZERO else None,
         "unvalued": len(req.rows) - len(valued),
     }
 

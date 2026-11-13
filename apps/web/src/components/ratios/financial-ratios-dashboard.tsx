@@ -46,6 +46,7 @@ import { RatioDetailDrawer } from './ratio-detail-drawer';
 import { RatioExportModal } from './ratio-export-modal';
 import { RatioGrowthTable } from './ratio-growth-table';
 import { RatioInsightsPanel } from './ratio-insights-panel';
+import { CalculationRunStatus } from '@/components/financial/calculation-run-status';
 import { RatioKpiGrid } from './ratio-kpi-grid';
 import { RatioRegisterTable } from './ratio-register-table';
 import { RatioTrendCharts } from './ratio-trend-charts';
@@ -310,18 +311,7 @@ export function FinancialRatiosDashboard({
 
         {/* Action Buttons */}
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            onClick={() => {
-              ratiosQuery.refetch();
-              overviewQuery.refetch();
-            }}
-            disabled={ratiosQuery.isFetching}
-            className="btn btn-sm inline-flex items-center gap-1.5 text-slate-700 hover:text-indigo-600"
-            title="Refresh ratio calculations"
-          >
-            <RefreshCw size={13} className={ratiosQuery.isFetching ? 'animate-spin' : ''} />
-            <span>Recalculate</span>
-          </button>
+          <CalculationRunStatus refresh={[['analysis-ratios'], ['reports-overview-ratios'], ['analysis-working-capital']]} />
 
           <button
             onClick={() => setIsExportOpen(true)}

@@ -1131,41 +1131,41 @@ function Holdings() {
   return (
     <Load query={data}>{(d) => {
       const rows: any[] = d.rows || [];
-      const totalCost = rows.reduce((acc, h) => acc + Number(h.cost || 0), 0);
-      const totalMarketValue = rows.reduce((acc, h) => acc + Number(h.market_value || h.cost || 0), 0);
-      const totalUnrealised = totalMarketValue - totalCost;
-      const portfolioReturnPct = totalCost > 0 ? ((totalUnrealised / totalCost) * 100).toFixed(2) : '0.00';
+      // Totals are the engine's: cost of active holdings, and value, gain and return on the valued ones only.
+      const unrealised = d.unrealised === null || d.unrealised === undefined ? null : Number(d.unrealised);
+      const unvalued = Number(d.unvalued ?? 0);
+      const valuedNote = unvalued ? `${unvalued} holding${unvalued === 1 ? '' : 's'} without a valuation ${unvalued === 1 ? 'is' : 'are'} left out` : null;
 
       return (
         <>
           <div className="mb-4 grid gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
             <ExecutiveTile
               label="Total Cost Basis"
-              value={<Money value={String(totalCost)} />}
+              value={<Money value={d.cost ?? null} />}
               icon={Wallet}
               theme="blue"
-              subtitle="Acquisition cost of all holdings"
+              subtitle="Acquisition cost of active holdings"
             />
             <ExecutiveTile
               label="Current Market Value"
-              value={<Money value={String(totalMarketValue)} />}
+              value={unvalued && d.market_value === '0.0000' ? 'Not valued' : <Money value={d.market_value ?? null} />}
               icon={Coins}
               theme="emerald"
-              subtitle="Substantiated mark-to-market"
+              subtitle={valuedNote ?? 'Latest recorded valuation of each holding'}
             />
             <ExecutiveTile
               label="Unrealized Gain / Loss"
-              value={<Money value={String(totalUnrealised)} />}
-              icon={totalUnrealised >= 0 ? TrendingUp : TrendingDown}
-              theme={totalUnrealised >= 0 ? 'emerald' : 'rose'}
-              subtitle="Mark-to-market balance sheet impact"
+              value={unrealised === null ? 'Not valued' : <Money value={d.unrealised} />}
+              icon={unrealised !== null && unrealised < 0 ? TrendingDown : TrendingUp}
+              theme={unrealised !== null && unrealised < 0 ? 'rose' : 'emerald'}
+              subtitle={valuedNote ? `Valued holdings only; ${valuedNote.toLowerCase()}` : 'Market value less cost'}
             />
             <ExecutiveTile
               label="Portfolio Return"
-              value={`${totalUnrealised >= 0 ? '+' : ''}${portfolioReturnPct}%`}
+              value={d.return_pct === null || d.return_pct === undefined ? 'Not valued' : `${Number(d.return_pct) > 0 ? '+' : ''}${d.return_pct}%`}
               icon={Percent}
-              theme={Number(portfolioReturnPct) >= 0 ? 'purple' : 'rose'}
-              subtitle="Unrealized return on cost"
+              theme={d.return_pct !== null && Number(d.return_pct) < 0 ? 'rose' : 'purple'}
+              subtitle="Unrealized return on the cost of valued holdings"
             />
           </div>
 

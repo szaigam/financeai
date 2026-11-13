@@ -455,3 +455,12 @@ def test_engine_rejects_floats():
         t.AccrualRequest.model_validate({
             "opening_balance": 1.5, "movements": [], "date_from": "2026-01-01", "date_to": "2026-01-31", "annual_rate_percent": "1", "day_count": "ACT_365", "functional_minor_units": 2,
         })
+
+
+def test_holdings_gain_and_return_count_valued_holdings_only():
+    # a: cost 100 valued at 110; b: cost 50, never valued. Gain 10 on a valued cost of 100 is 10.00%;
+    # b is left out rather than counted at cost.
+    r = t.holdings(t.HoldingsRequest.model_validate({"rows": [{"id": "a", "cost": "100", "market_value": "110"}, {"id": "b", "cost": "50"}]}))
+    assert r["unrealised"] == "10.0000" and r["return_pct"] == "10.00"
+    none_valued = t.holdings(t.HoldingsRequest.model_validate({"rows": [{"id": "b", "cost": "50"}]}))
+    assert none_valued["unrealised"] is None and none_valued["return_pct"] is None

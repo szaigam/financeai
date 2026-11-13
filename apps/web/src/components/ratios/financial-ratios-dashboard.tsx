@@ -47,6 +47,7 @@ import { RatioExportModal } from './ratio-export-modal';
 import { RatioGrowthTable } from './ratio-growth-table';
 import { RatioInsightsPanel } from './ratio-insights-panel';
 import { CalculationRunStatus } from '@/components/financial/calculation-run-status';
+import { ReportControls } from '@/components/financial/report-controls';
 import { RatioKpiGrid } from './ratio-kpi-grid';
 import { RatioRegisterTable } from './ratio-register-table';
 import { RatioTrendCharts } from './ratio-trend-charts';
@@ -87,13 +88,14 @@ export function FinancialRatiosDashboard({
   onBasisChange,
   onCompareChange,
 }: FinancialRatiosDashboardProps) {
-  const { entity, period, periods, setPeriodId } = useWorkspace();
+  const { entity, period, periods, setPeriodId, basis } = useWorkspace();
   const money = useMoney();
 
   const [activeTab, setActiveTab] = useState<RatioSubTab>('overview');
   const [selectedRatioKey, setSelectedRatioKey] = useState<string | null>(null);
   const [isExportOpen, setIsExportOpen] = useState(false);
-  const [basisMode, setBasisMode] = useState<'entity' | 'average' | 'closing'>('entity');
+  // 'default' sends no basis, so the API applies the company's setting; closing or average override it.
+  const basisMode = basis === 'default' ? 'entity' : basis;
 
   // 1. Primary Ratios API
   const ratiosQuery = useQuery<any>({
@@ -261,46 +263,8 @@ export function FinancialRatiosDashboard({
 
           <div className="h-4 w-px bg-slate-200" />
 
-          {/* Basis selector */}
-          <div className="flex items-center gap-1.5 text-[12px]">
-            <span className="text-slate-500 font-medium">Reporting Basis:</span>
-            <select
-              value={view}
-              onChange={(e) => onBasisChange?.(e.target.value)}
-              className="h-7 px-2 rounded-md border border-slate-200 bg-slate-50 text-[12px] font-medium text-slate-800 outline-none focus:border-indigo-500"
-            >
-              <option value="period">This Period</option>
-              <option value="ytd">Fiscal Year to Date (YTD)</option>
-              <option value="ltm">Last Twelve Months (LTM)</option>
-            </select>
-          </div>
-
-          {/* Compare selector */}
-          <div className="flex items-center gap-1.5 text-[12px]">
-            <span className="text-slate-500 font-medium">Compare:</span>
-            <select
-              value={compare}
-              onChange={(e) => onCompareChange?.(e.target.value)}
-              className="h-7 px-2 rounded-md border border-slate-200 bg-slate-50 text-[12px] font-medium text-slate-800 outline-none focus:border-indigo-500"
-            >
-              <option value="year">Prior Year</option>
-              <option value="previous">Prior Period</option>
-            </select>
-          </div>
-
-          {/* Denominator basis selector */}
-          <div className="flex items-center gap-1.5 text-[12px]">
-            <span className="text-slate-500 font-medium">Denominator:</span>
-            <select
-              value={basisMode}
-              onChange={(e) => setBasisMode(e.target.value as 'entity' | 'average' | 'closing')}
-              className="h-7 px-2 rounded-md border border-slate-200 bg-slate-50 text-[12px] font-medium text-slate-800 outline-none focus:border-indigo-500"
-            >
-              <option value="entity">Entity Default ({rData.basis_applied ?? 'average'})</option>
-              <option value="average">Average Balance</option>
-              <option value="closing">Closing Balance (Workbook)</option>
-            </select>
-          </div>
+          {/* Range, comparison and ratio basis: the workspace's, shared with every analysis screen. */}
+          <ReportControls showBasis />
 
           {rData.debt_service_basis === 'ASSUMED_POLICY' && (
             <span className="rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-[11px] font-medium text-amber-800" title="Debt Service uses scheduled LTD repayment from Entity Assumptions">
@@ -360,6 +324,9 @@ export function FinancialRatiosDashboard({
           selectedRatioKey={selectedRatioKey || undefined}
           onSelectRatio={(key) => setSelectedRatioKey(key)}
           targets={rData.kpi_targets ?? []}
+          annual={trendMonths.some((m: any) => m.data_basis === 'ANNUAL_LUMP_SUM') && rData.comparative_range && rData.current_range
+            ? { previousLabel: rData.comparative_range.to.slice(0, 4), currentLabel: rData.current_range.to.slice(0, 4) }
+            : null}
         />
       </section>
 

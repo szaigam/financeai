@@ -6,10 +6,11 @@ import { DB, type Db, getSetting } from '../db/db.js';
 import { parse } from '../http.js';
 import { ledgerBalances } from '../ledger/balances.js';
 import { loadEntity } from '../ledger/entities.js';
+import { ranges as sharedRanges } from '../modules/treasury/analysis.js';
 
 const Base = z.object({ entityId: z.string().min(1), periodId: z.string().min(1) });
 const Statement = Base.extend({
-  view: z.enum(['period', 'ytd']).default('period'),
+  view: z.enum(['period', 'ytd', 'ltm']).default('period'),
   compare: z.enum(['previous', 'year']).default('year'),
 });
 const Dashboard = Base.extend({ months: z.coerce.number().int().min(2).max(36).optional() });
@@ -119,14 +120,9 @@ export class ReportsService {
     };
   }
 
+  /** The same ranges as the analysis reports (period, year to date, last twelve months), so the screens agree. */
   private ranges(entity: any, period: any, view: string, compare: string) {
-    const from = view === 'ytd' ? fiscalYearStart(period.start_date, entity.fiscal_year_start_month) : period.start_date;
-    const current = { from, to: period.end_date };
-    if (compare === 'year' || view === 'ytd') {
-      return { current, comparative: { from: shiftYear(from, -1), to: shiftYear(period.end_date, -1) } };
-    }
-    const end = dayBefore(period.start_date);
-    return { current, comparative: { from: `${end.slice(0, 7)}-01`, to: end } };
+    return sharedRanges(entity, period, view, compare);
   }
 
   async incomeStatement(actor: Actor, q: z.infer<typeof Statement>) {

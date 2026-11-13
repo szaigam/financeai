@@ -14,7 +14,7 @@ import {
   CashFlowWaterfall,
 } from '@/components/financial-ui';
 import { api, formatDate } from '@/lib/api';
-import { useWorkspace } from '@/lib/context';
+import { type Comparison, type ReportRange, useWorkspace } from '@/lib/context';
 import { downloadCsv } from '@/lib/csv';
 
 type Tab = 'income-statement' | 'balance-sheet' | 'cash-flow' | 'equity-changes';
@@ -156,10 +156,9 @@ function CashFlow({ data }: { data: any }) {
 }
 
 export default function StatementsPage() {
-  const { entity, period, user, can } = useWorkspace();
+  // Range and comparison are the workspace's, shared with the analysis screens and kept across pages.
+  const { entity, period, user, can, range: view, setRange, comparison: compare, setComparison } = useWorkspace();
   const [tab, setTab] = useState<Tab>('income-statement');
-  const [view, setView] = useState('ytd');
-  const [compare, setCompare] = useState('year');
   const [showVisual, setShowVisual] = useState(true);
   const [editingAccount, setEditingAccount] = useState<any | null | undefined>(undefined);
   const query = useQuery({
@@ -313,13 +312,14 @@ export default function StatementsPage() {
           ))}
         </div>
         {tab !== 'balance-sheet' && (
-          <select className="field" aria-label="Range" value={view} onChange={(e) => setView(e.target.value)}>
+          <select className="field" aria-label="Range" value={view} onChange={(e) => setRange(e.target.value as ReportRange)}>
             <option value="period">Period</option>
             <option value="ytd">Fiscal year to date</option>
+            <option value="ltm">Last twelve months</option>
           </select>
         )}
         {tab === 'income-statement' && view === 'period' && (
-          <select className="field" aria-label="Compare with" value={compare} onChange={(e) => setCompare(e.target.value)}>
+          <select className="field" aria-label="Compare with" value={compare} onChange={(e) => setComparison(e.target.value as Comparison)}>
             <option value="year">Compare with same period last year</option>
             <option value="previous">Compare with previous period</option>
           </select>

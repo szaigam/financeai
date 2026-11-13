@@ -160,6 +160,11 @@ interface RatioKpiGridProps {
   onSelectRatio: (ratioKey: string) => void;
   /** The company's KPI targets from the ratio report; a card shows a benchmark only when one is set. */
   targets?: { kpi_key: string; target_value: string | null; direction: string }[];
+  /**
+   * The figures were posted as annual statements: months in between hold no activity, so a monthly line would invent
+   * movement. The cards then plot the two annual values (comparative and current) instead.
+   */
+  annual?: { previousLabel: string; currentLabel: string } | null;
 }
 
 export function RatioKpiGrid({
@@ -169,6 +174,7 @@ export function RatioKpiGrid({
   selectedRatioKey,
   onSelectRatio,
   targets = [],
+  annual = null,
 }: RatioKpiGridProps) {
   const [formulaModalData, setFormulaModalData] = React.useState<FormulaTransparencyData | null>(null);
   const ratioMap = React.useMemo(() => {
@@ -193,7 +199,7 @@ export function RatioKpiGrid({
       <KeyMetricsHeader
         title="Key Ratio Intelligence"
         subtitle="Multi-period trend analysis across 12 core financial performance ratios"
-        periodLabel={trendMonths.length >= 2 ? `Last ${trendMonths.length} Months` : 'Active Financial Period'}
+        periodLabel={annual ? 'Annual statements: prior and current year' : trendMonths.length >= 2 ? `Last ${trendMonths.length} Months` : 'Active Financial Period'}
       />
 
       <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-6">
@@ -211,10 +217,12 @@ export function RatioKpiGrid({
           const numChange = changeStr !== null && changeStr !== undefined ? Number(changeStr) : null;
 
           // Sparkline series from trendMonths
-          const sparklineValues: (number | null)[] = trendMonths.map((m) => {
-            const raw = m[meta.key];
-            return raw !== null && raw !== undefined ? Number(raw) : null;
-          });
+          const sparklineValues: (number | null)[] = annual
+            ? [numPrev, numVal]
+            : trendMonths.map((m) => {
+              const raw = m[meta.key];
+              return raw !== null && raw !== undefined ? Number(raw) : null;
+            });
 
           // Variance direction
           const isUp = numChange !== null && numChange > 0;
@@ -252,7 +260,7 @@ export function RatioKpiGrid({
               changePct={relativeChangePct}
               varianceDirection={varDir}
               sparkline={sparklineValues}
-              sparklineLabels={monthLabels}
+              sparklineLabels={annual ? [annual.previousLabel, annual.currentLabel] : monthLabels}
               comparativeLabel={`vs. ${previousLabel}`}
               formula={formula}
               explanation={meta.interpretation}

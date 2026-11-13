@@ -39,7 +39,7 @@ const Section = ({ icon: Icon, title, children }: { icon: typeof Calculator; tit
 export function CalculationTraceDrawer({ ratio, currentLabel, comparativeLabel, onClose }: {
   ratio: TracedRatio; currentLabel: string; comparativeLabel: string; onClose: () => void;
 }) {
-  const { entity, period } = useWorkspace();
+  const { entity, period, user } = useWorkspace();
   const f = useFinancialFormat();
   const trace = useQuery<any>({
     queryKey: ['formula-trace', ratio.formula_id, entity.id, period?.id],
@@ -87,8 +87,8 @@ export function CalculationTraceDrawer({ ratio, currentLabel, comparativeLabel, 
                 <Row label="Formula">{def.formula_id}, version {def.formula_version}</Row>
                 <Row label="Name">{def.name}</Row>
                 <Row label="Basis">{def.basis_mode?.toLowerCase()}</Row>
-                <Row label="Missing input">{def.missing_input_policy?.replaceAll('_', ' ').toLowerCase()}</Row>
-                <Row label="Zero denominator">{def.zero_denominator_policy?.replaceAll('_', ' ').toLowerCase()}</Row>
+                <Row label="If an input is missing">{def.missing_input_policy?.replaceAll('_', ' ').toLowerCase()}</Row>
+                <Row label="If the denominator is zero">{def.zero_denominator_policy?.replaceAll('_', ' ').toLowerCase()}</Row>
               </dl>
               <p className="rounded-[10px] bg-canvas p-3 font-mono text-[12px]">{def.formula_expression}</p>
               {def.conflict_note && <p className="text-[12px] text-warning">Note: {def.conflict_note}</p>}
@@ -110,7 +110,7 @@ export function CalculationTraceDrawer({ ratio, currentLabel, comparativeLabel, 
             ) : (
               <dl>
                 <Row label="Latest result">{latest.result_value ?? latest.result_text ?? NOT_AVAILABLE} ({latest.status?.toLowerCase()})</Row>
-                <Row label="Calculated">{formatDate(latest.calculated_at)}</Row>
+                <Row label="Calculated">{formatDate(latest.calculated_at, user.locale, user.timeZone)}</Row>
                 <Row label="Period">{latest.period_name}</Row>
                 <Row label="Formula version">{latest.formula_version}</Row>
                 {latest.missing_dependencies?.length > 0 && <Row label="Missing inputs">{latest.missing_dependencies.join(', ')}</Row>}

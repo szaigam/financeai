@@ -10,7 +10,8 @@ import { Card, CheckBadge, EmptyState, ErrorState, FinancialContext, Money, Page
 import { api } from '@/lib/api';
 import { downloadCsv } from '@/lib/csv';
 import { canonical } from '@/lib/routes';
-import { useWorkspace } from '@/lib/context';
+import { type Comparison, type ReportRange, useWorkspace } from '@/lib/context';
+import { ReportControls } from '@/components/financial/report-controls';
 import { FinancialRatiosDashboard } from '@/components/ratios/financial-ratios-dashboard';
 import { WorkingCapitalDashboard } from '@/components/working-capital/working-capital-dashboard';
 import { FinanceOverview, RANGES, type Range, summaryCsv, useFinanceOverview } from './finance-overview';
@@ -142,8 +143,8 @@ function OverviewExport({ range }: { range: Range }) {
 
 export default function AnalysisPage({ params }: { params: Promise<{ view: string }> }) {
   const { view } = use(params);
-  const [basis, setBasis] = useState('ytd');
-  const [compare, setCompare] = useState('year');
+  // Range and comparison are the workspace's, shared by every analysis screen and kept across pages.
+  const { range: basis, setRange: setBasis, comparison: compare, setComparison: setCompare } = useWorkspace();
   const [range, setRange] = useState<Range>('YTD');
   const tab = TABS.find(([key]) => key === view);
   if (!tab) notFound();
@@ -177,8 +178,7 @@ export default function AnalysisPage({ params }: { params: Promise<{ view: strin
           </>
         ) : (
           <>
-            <select aria-label="Range" className="field" value={basis} onChange={(e) => setBasis(e.target.value)}><option value="period">This period</option><option value="ytd">Year to date</option><option value="ltm">Last twelve months</option></select>
-            <select aria-label="Comparison" className="field" value={compare} onChange={(e) => setCompare(e.target.value)}><option value="year">Prior year</option><option value="previous">Prior period</option></select>
+            <ReportControls />
           </>
         )}
       />
@@ -192,16 +192,16 @@ export default function AnalysisPage({ params }: { params: Promise<{ view: strin
         <FinancialRatiosDashboard
           view={basis}
           compare={compare}
-          onBasisChange={setBasis}
-          onCompareChange={setCompare}
+          onBasisChange={(v) => setBasis(v as ReportRange)}
+          onCompareChange={(v) => setCompare(v as Comparison)}
         />
       )}
       {view === 'working-capital' && (
         <WorkingCapitalDashboard
           view={basis}
           compare={compare}
-          onBasisChange={setBasis}
-          onCompareChange={setCompare}
+          onBasisChange={(v) => setBasis(v as ReportRange)}
+          onCompareChange={(v) => setCompare(v as Comparison)}
         />
       )}
       {view === 'scores' && <Scores />}

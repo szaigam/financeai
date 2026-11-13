@@ -13,7 +13,7 @@ import { useWorkspace } from '@/lib/context';
 export function CalculationRunStatus({ refresh = [] }: { refresh?: unknown[][] }) {
   const { entity, period, user } = useWorkspace();
   const client = useQueryClient();
-  const runs = useQuery<any[]>({
+  const runs = useQuery<{ runs: any[] }>({
     queryKey: ['calculation-runs', entity.id, period?.id],
     enabled: Boolean(period),
     queryFn: ({ signal }) => api(`/formulas/runs?entityId=${entity.id}&periodId=${period!.id}`, { signal }),
@@ -29,8 +29,8 @@ export function CalculationRunStatus({ refresh = [] }: { refresh?: unknown[][] }
       ]);
     },
   });
-  const latest = runs.data?.[0];
-  const when = latest ? formatDate(String(latest.completed_at ?? latest.started_at), user.locale) : null;
+  const latest = runs.data?.runs?.[0];
+  const when = latest ? formatDate(String(latest.completed_at ?? latest.started_at), user.locale, user.timeZone) : null;
   const complete = latest ? Number(latest.complete_count ?? 0) : 0;
   const incomplete = latest ? Number(latest.incomplete_count ?? 0) : 0;
 

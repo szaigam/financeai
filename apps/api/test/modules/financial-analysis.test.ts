@@ -275,5 +275,11 @@ describe('financial analysis from uploaded statements', () => {
     ok(await admin.put(`/companies/${entityId}/assumptions`, { reporting_scale: 'lakhs' }));
     assert.equal(ok(await admin.get('/context')).entities.find((e: any) => e.id === entityId).reporting_scale, 'LAKHS');
     assert.equal((await admin.put(`/companies/${entityId}/assumptions`, { reporting_scale: 'BOGUS' })).status, 422);
+
+    // The statements accept the twelve months to the period end, with the same ranges as the analysis reports.
+    const ltm = ok(await admin.get(`/reports/income-statement?entityId=${entityId}&periodId=${period.id}&view=ltm&compare=year`));
+    const ratiosLtm = ok(await admin.get(`/analysis/ratios?entityId=${entityId}&periodId=${period.id}&view=ltm&compare=year`));
+    assert.deepEqual([ltm.current_range, ltm.comparative_range], [ratiosLtm.current_range, ratiosLtm.comparative_range]);
+    assert.deepEqual([ltm.current_range.from, ltm.current_range.to], ['2015-01-01', '2015-12-31']);
   });
 });

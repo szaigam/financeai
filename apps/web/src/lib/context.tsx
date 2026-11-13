@@ -53,12 +53,22 @@ interface ContextData {
   /** Units to billions, with lakhs and crores: divisor (decimal string) and suffix for each. */
   reportingScales?: { code: string; label: string; divisor: string; suffix: string }[];
 }
+/** The range a report covers, what it is compared with, and which balances balance-based ratios use. */
+export type ReportRange = 'period' | 'ytd' | 'ltm';
+export type Comparison = 'year' | 'previous';
+export type CalculationBasis = 'default' | 'closing' | 'average';
+
 interface Workspace extends ContextData {
   entity: Entity;
   period: Period | null;
   periods: Period[];
   setEntityId: (id: string) => void;
   setPeriodId: (id: string) => void;
+  /** One choice for every analysis screen, kept across pages and visits. */
+  range: ReportRange; setRange: (r: ReportRange) => void;
+  comparison: Comparison; setComparison: (c: Comparison) => void;
+  /** 'default': the company's chosen basis (else each ratio's own); 'closing' or 'average' override it. */
+  basis: CalculationBasis; setBasis: (b: CalculationBasis) => void;
   /** Whether the user may do this in the company being viewed. */
   can: (permission: string) => boolean;
 }
@@ -80,6 +90,13 @@ export function WorkspaceProvider({ children, loading, failed }: {
   const context = useQuery({ queryKey: ['context'], queryFn: () => api<ContextData>('/context') });
   const [entityId, setEntityId] = useState<string | null>(null);
   const [periodId, setPeriodId] = useState<string | null>(null);
+  const pick = <T extends string>(key: string, allowed: readonly T[], fallback: T): T => {
+    const v = remembered(key);
+    return v && (allowed as readonly string[]).includes(v) ? (v as T) : fallback;
+  };
+  const [range, setRange] = useState<ReportRange>(() => pick('workspace.range', ['period', 'ytd', 'ltm'] as const, 'ytd'));
+  const [comparison, setComparison] = useState<Comparison>(() => pick('workspace.comparison', ['year', 'previous'] as const, 'year'));
+  const [basis, setBasis] = useState<CalculationBasis>(() => pick('workspace.basis', ['default', 'closing', 'average'] as const, 'default'));
 
   const entity = useMemo(() => {
     const entities = context.data?.entities ?? [];
@@ -145,6 +162,9 @@ export function WorkspaceProvider({ children, loading, failed }: {
       window.localStorage.setItem(`workspace.period.${entity.id}`, id);
       setPeriodId(id);
     },
+    range, setRange: (r) => { window.localStorage.setItem('workspace.range', r); setRange(r); },
+    comparison, setComparison: (c) => { window.localStorage.setItem('workspace.comparison', c); setComparison(c); },
+    basis, setBasis: (b) => { window.localStorage.setItem('workspace.basis', b); setBasis(b); },
     /** Whether the user may do this in the company being viewed. */
     can: (permission) => holds(permission, entity.id),
   };

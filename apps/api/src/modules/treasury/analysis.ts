@@ -63,7 +63,8 @@ function fiscalYearStart(date: string, startMonth: number): string {
   return `${year}-${String(startMonth).padStart(2, '0')}-01`;
 }
 
-function ranges(entity: any, period: any, view: string, compare: string): { current: Range; comparative: Range } {
+/** The current and comparative ranges for a period: the period, its financial year to date, or the twelve months to its end. Shared by the analysis and statement reports. */
+export function ranges(entity: any, period: any, view: string, compare: string): { current: Range; comparative: Range } {
   const to = period.end_date;
   const from = view === 'ytd' ? fiscalYearStart(period.start_date, entity.fiscal_year_start_month)
     : view === 'ltm' ? nextDay(shiftYear(to, -1)) : period.start_date;

@@ -182,3 +182,36 @@ def test_net_debt_subtracts_short_term_investments_and_allows_net_cash():
     assert r["working_capital_details"]["net_debt"] == "-510.7500"
 
 
+
+
+RULES = [
+    {"metric": "revenue", "title": "Revenue", "kind": "CHANGE", "rise_is_bad": False, "threshold_pct": "5", "calculation": "change"},
+    {"metric": "opex", "title": "Operating expenses", "kind": "CHANGE", "rise_is_bad": True, "threshold_pct": "5", "calculation": "change"},
+    {"metric": "operating_cash_flow", "title": "Operating cash flow", "kind": "NEGATIVE", "rise_is_bad": False, "threshold_pct": "0", "calculation": "cash"},
+]
+
+
+def test_observations_compare_the_same_ranges_as_the_cards():
+    # Revenue 200 against 150 is +33.33%; operating expenses 100 against 90 is +11.11%, unfavourable.
+    r = overview(request(rules=RULES))
+    found = {o["metric"]: o for o in r["observations"]}
+    assert found["revenue"]["title"] == "Revenue rose 33.33% in 2026-04 against 2026-03"
+    assert found["revenue"]["severity"] == "positive"
+    assert found["opex"]["change_pct"] == "11.11" and found["opex"]["severity"] == "warning"
+
+
+def test_no_cash_flow_for_a_first_uploaded_position():
+    current = period("2026-04", "200", "100", "1210", payables="300")
+    current["opening_unknown"] = True
+    r = overview(request(current=current, rules=RULES))
+    assert r["current"]["operating_cash_flow"] is None and r["current"]["net_cash_flow"] is None
+    assert not any(o["metric"] == "operating_cash_flow" for o in r["observations"]), "no finding on a figure that does not exist"
+
+
+def test_annual_statements_group_years_from_every_month_and_give_no_monthly_runway():
+    months = [period("2026-01", "100", "60", "1000"), period("2026-02", "120", "70", "1050"), period("2026-03", "150", "90", "1110"),
+              {**period("2026-04", "200", "100", "1210"), "data_basis": "ANNUAL_LUMP_SUM"}]
+    r = overview(request(months=months, months_shown=2))
+    assert [m["label"] for m in r["trend"]["monthly"]] == ["2026-03", "2026-04"], "the monthly views show the latest months"
+    assert r["trend"]["yearly"][0]["revenue"] == "570.0000", "years add up every month sent"
+    assert r["runway"]["status"] == "ANNUAL_DATA" and r["runway"]["months"] is None

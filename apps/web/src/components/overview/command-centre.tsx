@@ -103,7 +103,9 @@ function Kpi({ label, icon: Icon, tint, value, pct, goodWhenUp, trend, trendColo
 function TrendTile({ trend }: { trend: any }) {
   const { entity } = useWorkspace();
   const money = useMoney();
-  const [grain, setGrain] = useState<'monthly' | 'quarterly' | 'yearly'>('monthly');
+  // Annual statements put each year's figures in its last month, so such a company starts on years.
+  const annual = (trend?.monthly ?? []).some((m: any) => m.data_basis === 'ANNUAL_LUMP_SUM');
+  const [grain, setGrain] = useState<'monthly' | 'quarterly' | 'yearly'>(annual ? 'yearly' : 'monthly');
   const rows: any[] = trend?.[grain]?.length ? trend[grain] : trend?.monthly ?? [];
   const keys = [['Revenue', 'revenue', 'bar'], ['Expenses', 'expenses', 'bar'], ['Gross profit', 'gross_profit', 'line']] as const;
   const series = useMemo<ChartSeries[]>(() => keys.map(([name, key, type], i) => ({
@@ -117,6 +119,9 @@ function TrendTile({ trend }: { trend: any }) {
       info="Posted journals by month, quarter or financial year. Gross profit is revenue less cost of sales."
       actions={<Segmented label="Grouping" value={grain} onChange={setGrain} options={[{ id: 'monthly', label: 'Months' }, { id: 'quarterly', label: 'Quarters' }, { id: 'yearly', label: 'Years' }]} />}
     >
+      {annual && grain !== 'yearly' && (
+        <p role="note" className="mb-2 rounded-[8px] bg-warning-soft px-3 py-1.5 text-[12px] text-warning">These figures come from annual statements, so each year sits in its last month; the months between hold no separate activity. Years show the movement.</p>
+      )}
       {rows.length ? <Chart labels={labels} series={series} height={260} summary={`Revenue, expenses and gross profit by ${grain.replace('ly', '')}.`} format={money.compact} tooltipValue={tooltip} />
         : <EmptyState title="No months with postings yet" />}
     </Tile>
@@ -482,9 +487,9 @@ function InsightsTile({ observations, previousLabel }: { observations: any[]; pr
   const ask = useMenuItems(['ai-cfo'])[0];
   return (
     <Tile title="Finance & Accounts Insights" icon={Sparkles}
-      info="Rule-based observations calculated from the ledger: movements of 5% or more against the month before. No AI is involved in these."
+      info={`Calculated from posted journals with the observation rules: movements past each rule's threshold against ${previousLabel}, the same comparison as the figures above. No AI is involved.`}
       actions={can('copilot.use') && ask?.route ? <Link href={ask.route} className="btn btn-primary h-8 text-[12px]">Ask a finance question <ArrowRight size={13} aria-hidden /></Link> : null}>
-      {!observations.length ? <p className="text-[13px] text-ink-2">No movement of 5% or more against {previousLabel}.</p> : (
+      {!observations.length ? <p className="text-[13px] text-ink-2">No figure moved past its rule's threshold against {previousLabel}.</p> : (
         <ul className="space-y-2.5">
           {observations.slice(0, 5).map((o) => (
             <li key={o.title} className="flex gap-2.5 text-[13px]">
@@ -502,7 +507,10 @@ export function CommandCentre({ o, ops, observations, range }: { o: any; ops: an
   const { period } = useWorkspace();
   const route = useRoute();
   const months: any[] = o.trend?.monthly ?? [];
-  const series = (key: string) => months.map((m) => n(m[key]));
+  // Figures from annual statements sit in one month a year; the sparklines then show financial years, not empty months.
+  const annual = months.some((m) => m.data_basis === 'ANNUAL_LUMP_SUM');
+  const points: any[] = annual && (o.trend?.yearly?.length ?? 0) > 1 ? o.trend.yearly : months;
+  const series = (key: string) => points.map((m) => n(m[key]));
   const prev = o.previous?.label ?? 'previous period';
   const k = o.kpis ?? {};
   const statements = route('statements');

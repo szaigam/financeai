@@ -240,13 +240,17 @@ export class ReportsService {
         this.balances(actor, q.entityId, { to: dayBefore(r.from) }, q.dimensionId),
       ]);
       const dataBasis = hasAnnualInRange(r) && q.range !== 'YTD' ? 'ANNUAL_LUMP_SUM' : 'ACTUAL_MOVEMENT';
-      return { label, start: r.from, end: r.to, days_in_year: daysInYear, data_basis: dataBasis, movements, closing, opening };
+      // Nothing recorded before an uploaded statement in the range: its figures are balances, so no cash flow is derived.
+      const openingUnknown = opening.length === 0 && hasAnnualInRange(r);
+      return { label, start: r.from, end: r.to, days_in_year: daysInYear, data_basis: dataBasis, movements, closing, opening, opening_unknown: openingUnknown };
     };
     const label = (r: { from: string; to: string }) => (r.from.slice(0, 7) === r.to.slice(0, 7) ? r.from.slice(0, 7) : `${r.from.slice(0, 7)} to ${r.to.slice(0, 7)}`);
     const count = await getSetting(this.db, 'dashboard_months');
+    // Annual statements put a year in one month, so the trend groups three financial years; the monthly views still show the usual months.
+    const loadCount = annualDates.length ? Math.max(count, 36) : count;
     const periods = (await this.db.query(
       `SELECT * FROM accounting_periods WHERE tenant_id = ? AND entity_id = ? AND start_date <= ? ORDER BY start_date DESC LIMIT ?`,
-      [actor.tenantId, q.entityId, period.start_date, count],
+      [actor.tenantId, q.entityId, period.start_date, loadCount],
     )).reverse();
     const [current, previous, months, rules, bands, summaryLines] = await Promise.all([
       load(ranges.current, label(ranges.current)), load(ranges.previous, label(ranges.previous)),
@@ -268,8 +272,12 @@ export class ReportsService {
       this.db.query('SELECT measure, label, rise_is_good FROM finance_summary_lines ORDER BY sort_order'),
     ]);
     const fsm = entity.fiscal_year_start_month;
+    // Observations compare the same two ranges as the cards, so the insights and the figures above them agree.
+    const observationRules = await this.db.query('SELECT metric, title, kind, rise_is_bad, threshold_pct, calculation FROM observation_rules ORDER BY sort_order');
     const result = await this.calc.call('/v1/dashboard/overview', {
       current, previous, months,
+      rules: observationRules.map((r: any) => ({ ...r, rise_is_bad: Boolean(r.rise_is_bad) })),
+      months_shown: count,
       quarter_starts: periods.filter((p) => (Number(p.start_date.slice(5, 7)) - fsm + 12) % 3 === 0).map((p) => p.start_date),
       year_starts: periods.filter((p) => Number(p.start_date.slice(5, 7)) === fsm).map((p) => p.start_date),
       health_rules: rules.map((r) => ({ ...r, higher_is_better: Boolean(r.higher_is_better) })), health_bands: bands,

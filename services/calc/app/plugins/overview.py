@@ -10,6 +10,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel
 
 from ..money import ZERO, Amount, fmt, pct_change, quantize, ratio, to_storage
+from ..statements import ObservationRule
 from ..statements import (
     AccountAmount, CashFlowRequest, MonthData, _cash_total, _month_metrics, accumulated_results, by_section, cash_flow,
     position_measures, profit_measures, signed,
@@ -33,6 +34,9 @@ class RangeData(BaseModel):
     movements: list[AccountAmount]
     closing: list[AccountAmount]
     opening: list[AccountAmount] = []
+    # The range holds the first uploaded balance sheet and nothing before it: its figures are balances, not
+    # movements, so no cash flow can be derived for it.
+    opening_unknown: bool = False
 
 
 class HealthRule(BaseModel):
@@ -61,6 +65,11 @@ class OverviewRequest(BaseModel):
     health_bands: list[HealthBand] = []
     # Measures to compare line by line, chosen by the caller (the statement summary's lines are data).
     summary_measures: list[str] = []
+    # Observation rules (observation_rules table), applied to the current range against the comparative one.
+    rules: list[ObservationRule] = []
+    # How many of the latest months the monthly views show. More months may be sent so years can be grouped (for
+    # companies whose figures come from annual statements); None shows them all.
+    months_shown: int | None = None
 
 
 # The 24 core executive KPIs required for the CFO command centre
@@ -179,10 +188,10 @@ def _measures(r: RangeData) -> dict[str, Decimal | None]:
         "total_debt": debt,
         "net_debt": net_debt,
         "cash": cash,
-        "operating_cash_flow": Decimal(flow["operating"]),
-        "investing_cash_flow": Decimal(flow["investing"]),
-        "financing_cash_flow": Decimal(flow["financing"]),
-        "net_cash_flow": Decimal(flow["net_change"]),
+        "operating_cash_flow": None if r.opening_unknown else Decimal(flow["operating"]),
+        "investing_cash_flow": None if r.opening_unknown else Decimal(flow["investing"]),
+        "financing_cash_flow": None if r.opening_unknown else Decimal(flow["financing"]),
+        "net_cash_flow": None if r.opening_unknown else Decimal(flow["net_change"]),
         "current_assets": current_assets,
         "current_liabilities": current_liabilities,
         "inventory": inventory,
@@ -205,7 +214,7 @@ def _measures(r: RangeData) -> dict[str, Decimal | None]:
         "interest_cover": ratio(ebit, finance_cost),
         "gross_margin": None if revenue == ZERO else quantize(gross_profit / revenue * HUNDRED, 2),
         "net_margin": None if revenue == ZERO else quantize(net_income / revenue * HUNDRED, 2),
-        "ocf_margin": None if revenue == ZERO else quantize(Decimal(flow["operating"]) / revenue * HUNDRED, 2),
+        "ocf_margin": None if revenue == ZERO or r.opening_unknown else quantize(Decimal(flow["operating"]) / revenue * HUNDRED, 2),
         "return_on_assets": None if total_assets == ZERO else quantize(net_income / total_assets * HUNDRED, 2),
         "return_on_equity": None if total_equity == ZERO else quantize(net_income / total_equity * HUNDRED, 2),
         "asset_turnover": ratio(revenue, total_assets),
@@ -299,6 +308,39 @@ def _score(rules: list[HealthRule], bands: list[HealthBand], values: dict[str, D
     return {"score": fmt(score), "band": band.label if band else None, "tone": band.tone if band else None, "components": parts, "measured_weight": fmt(possible), "total_weight": fmt(total), "reason": None}
 
 
+# Rule metrics named differently in the overview's measures.
+OBSERVATION_ALIASES = {"opex": "operating_expenses"}
+
+
+def _range_observations(rules: list[ObservationRule], cur: dict, prev: dict, label: str, prev_label: str) -> list[dict]:
+    """The observation rules applied to the current range against the comparative range: the same two ranges the
+    overview's cards compare. A rule is skipped when a figure it needs is missing; a change from zero has no
+    percentage, so it is not reported as one."""
+    found = []
+    for rule in rules:
+        key = OBSERVATION_ALIASES.get(rule.metric, rule.metric)
+        current, previous = cur.get(key), prev.get(key)
+        if rule.kind == "NEGATIVE":
+            if current is not None and current < ZERO:
+                found.append({"severity": "warning", "title": f"{rule.title} was negative in {label}", "metric": rule.metric,
+                              "current": to_storage(current), "previous": None if previous is None else to_storage(previous),
+                              "calculation": rule.calculation, "source": f"Posted journals, {label}"})
+            continue
+        if current is None or previous is None:
+            continue
+        change = pct_change(current, previous)
+        if change is None or abs(change) < rule.threshold_pct:
+            continue
+        rising = change > ZERO
+        found.append({
+            "severity": "warning" if rising == rule.rise_is_bad else "positive", "metric": rule.metric,
+            "title": f"{rule.title} {'rose' if rising else 'fell'} {abs(change)}% in {label} against {prev_label}",
+            "current": to_storage(current), "previous": to_storage(previous), "change_pct": format(change, "f"),
+            "calculation": rule.calculation, "source": f"Posted journals, {prev_label} and {label}",
+        })
+    return found
+
+
 @router.post("/v1/dashboard/overview")
 def overview(req: OverviewRequest) -> dict:
     cur, prev = _measures(req.current), _measures(req.previous)
@@ -323,24 +365,29 @@ def overview(req: OverviewRequest) -> dict:
         c, p = cur.get(key), prev.get(key)
         margins[key] = {"value": fmt(c) if c is not None else None, "previous": fmt(p) if p is not None else None, "change_pp": fmt(c - p) if c is not None and p is not None else None}
 
-    monthly = []
+    all_months = []
     for m in req.months:
         raw = _month_metrics(m)
-        monthly.append({
-            "label": m.label, "start": m.start, "end": m.end, "_raw": raw,
+        all_months.append({
+            "label": m.label, "start": m.start, "end": m.end, "_raw": raw, "_annual": m.data_basis == "ANNUAL_LUMP_SUM",
             **{k: None if v is None else (to_storage(v) if isinstance(v, Decimal) else v) for k, v in raw.items()},
         })
+    monthly = all_months[-req.months_shown:] if req.months_shown else all_months
     changes = []
     for i, m in enumerate(monthly):
         if i:
             changes.append(m["_raw"]["cash"] - monthly[i - 1]["_raw"]["cash"])
     recent = changes[-3:]
     average = sum(recent, ZERO) / len(recent) if recent else None
+    # Cash recorded once a year from annual statements gives no monthly burn rate: one month would carry a year's change.
+    annual_cash = any(m["_annual"] for m in monthly[-4:])
+    if annual_cash:
+        average = None
     runway = {
-        "status": "NO_HISTORY" if average is None else "BURNING" if average < ZERO else "GENERATING",
+        "status": "ANNUAL_DATA" if annual_cash else "NO_HISTORY" if average is None else "BURNING" if average < ZERO else "GENERATING",
         "average_monthly_change": None if average is None else to_storage(average),
         "months": None if average is None or average >= ZERO else fmt(quantize(cur["cash"] / -average, 1)),
-        "basis": "Average change in cash over the last three months",
+        "basis": "Cash is recorded once a year from annual statements, so a monthly burn rate cannot be measured" if annual_cash else "Average change in cash over the last three months",
     }
     wc_previous_month = monthly[-2]["_raw"]["working_capital"] if len(monthly) > 1 else None
 
@@ -432,11 +479,12 @@ def overview(req: OverviewRequest) -> dict:
     }
 
     return {
+        "observations": _range_observations(req.rules, cur, prev, req.current.label, req.previous.label),
         "current": {"label": req.current.label, "start": req.current.start, "end": req.current.end, "data_basis": req.current.data_basis, **_out(cur)},
         "previous": {"label": req.previous.label, "start": req.previous.start, "end": req.previous.end, "data_basis": req.previous.data_basis, **_out(prev)},
         "kpis": kpis,
         "margins": margins,
-        "cash_bridge": {k: to_storage(cur[f"{k}_cash_flow"]) for k in ("operating", "investing", "financing", "net")},
+        "cash_bridge": {k: None if cur[f"{k}_cash_flow"] is None else to_storage(cur[f"{k}_cash_flow"]) for k in ("operating", "investing", "financing", "net")},
         "working_capital_change_pct": fmt(pct_change(cur["working_capital"], wc_previous_month)) if wc_previous_month is not None else None,
         "working_capital_details": working_capital_details,
         "balance_sheet_summary": balance_sheet_summary,
@@ -455,9 +503,9 @@ def overview(req: OverviewRequest) -> dict:
             "top_accounts": top_expenses,
         },
         "trend": {
-            "monthly": [{k: v for k, v in m.items() if k != "_raw"} for m in monthly],
+            "monthly": [{k: v for k, v in m.items() if k not in ("_raw", "_annual")} for m in monthly],
             "quarterly": _grouped(monthly, req.quarter_starts) if req.quarter_starts else [],
-            "yearly": _grouped(monthly, req.year_starts) if req.year_starts else [],
+            "yearly": _grouped(all_months, req.year_starts) if req.year_starts else [],
         },
         "runway": runway,
         "health": _score(req.health_rules, req.health_bands, cur),

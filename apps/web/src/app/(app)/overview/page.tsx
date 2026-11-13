@@ -666,7 +666,7 @@ export default function OverviewPage() {
       />
 
       {viewMode === 'command' ? (
-        <CommandCentre o={o} ops={ops.data} observations={dashboard.data?.observations ?? []} range={filters.range} />
+        <CommandCentre o={o} ops={ops.data} observations={o.observations ?? []} range={filters.range} />
       ) : viewMode === 'detailed' ? (
         /* ================= MASTER COMMAND CENTRE SECTIONS ================= */
         <div className="space-y-6">

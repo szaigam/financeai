@@ -69,7 +69,7 @@ function EntityForm({ entity, onClose }: { entity: Entity | null; onClose: () =>
 }
 
 function AssumptionsDrawer({ entity, onClose }: { entity: Entity; onClose: () => void }) {
-  const { currencies } = useWorkspace();
+  const { currencies, reportingScales } = useWorkspace();
   const client = useQueryClient();
   const query = useQuery<any>({
     queryKey: ['entity-assumptions', entity.id],
@@ -135,13 +135,15 @@ function AssumptionsDrawer({ entity, onClose }: { entity: Entity; onClose: () =>
         ratio_basis: (form.ratio_basis || 'average') as 'average' | 'closing',
         score_convention: (form.score_convention || 'strict') as 'strict' | 'workbook',
         reporting_currency: form.reporting_currency || entity.functional_currency,
-        reporting_scale: (form.reporting_scale || 'UNITS') as 'UNITS' | 'THOUSANDS' | 'MILLIONS',
+        reporting_scale: form.reporting_scale || 'UNITS',
         assumption_source: (form.assumption_source || 'USER') as 'USER' | 'WORKBOOK_IMPORT' | 'SYSTEM_DEFAULT' | 'API',
         validation_status: (form.validation_status || 'VALID') as 'VALID' | 'PENDING_REVIEW' | 'STALE',
       },
     }),
     onSuccess: () => {
       client.invalidateQueries({ queryKey: ['entity-assumptions', entity.id] });
+      // The reporting scale and ratio basis live in the workspace context, so every screen picks them up at once.
+      client.invalidateQueries({ queryKey: ['context'] });
       client.invalidateQueries({ queryKey: ['entity-assumptions-history', entity.id] });
       client.invalidateQueries({ queryKey: ['analysis-ratios'] });
       client.invalidateQueries({ queryKey: ['analysis', 'scores'] });
@@ -237,9 +239,7 @@ function AssumptionsDrawer({ entity, onClose }: { entity: Entity; onClose: () =>
             </Field>
             <Field label="Reporting scale">
               <select className="field w-full" value={form.reporting_scale ?? 'UNITS'} onChange={(e) => setForm({ ...form, reporting_scale: e.target.value })}>
-                <option value="UNITS">Exact units (1x)</option>
-                <option value="THOUSANDS">Thousands (000s)</option>
-                <option value="MILLIONS">Millions (M)</option>
+                {(reportingScales ?? []).map((sc) => <option key={sc.code} value={sc.code}>{sc.label}{sc.suffix ? ` (${sc.suffix})` : ''}</option>)}
               </select>
             </Field>
             <Field label="Assumption source">

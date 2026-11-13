@@ -162,18 +162,19 @@ export function PerformanceAnalytics({
     ].filter((g) => g.value > 0);
   }, [expenseAnalytics, expenseCategories, comp]);
 
-  // Sankey nodes and links derived from actual statement steps
+  // The revenue flow, drawn only from the engine's own figures. A Sankey can only draw positive flows, so a period
+  // with a missing figure, a loss or a negative step is explained instead of drawn with invented values.
   const sankeyConfig = useMemo(() => {
-    const rev = Number(current.revenue ?? current.net_revenue ?? 1000);
-    const cogs = Number(comp.cogs ?? 0);
-    const gp = Number(current.gross_profit ?? (rev - cogs));
-    const opex = Number(comp.operating_expenses ?? 0);
-    const ebitda = Number(current.ebitda ?? (gp - opex));
-    const da = Number(comp.depreciation ?? 0);
-    const ebit = Number(current.ebit ?? (ebitda - da));
-    const fin = Number(comp.finance_cost ?? 0);
-    const tax = Number(comp.income_tax ?? 0);
-    const net = Number(current.net_income ?? (ebit - fin - tax));
+    const figure = (v: unknown) => (v === null || v === undefined || v === '' ? null : Number(v));
+    const steps = {
+      revenue: figure(current.revenue), cogs: figure(comp.cogs), gp: figure(current.gross_profit), opex: figure(comp.operating_expenses),
+      ebitda: figure(current.ebitda), da: figure(comp.depreciation), ebit: figure(current.ebit), fin: figure(comp.finance_cost),
+      tax: figure(comp.income_tax), net: figure(current.net_income),
+    };
+    const missing = Object.entries(steps).filter(([, v]) => v === null).map(([k]) => k);
+    if (missing.length) return { available: false as const, reason: `Not drawn: the engine returned no figure for ${missing.join(', ')} in this period.`, nodes: [], links: [] };
+    const negative = Object.entries(steps).filter(([, v]) => (v as number) < 0).map(([k]) => k);
+    if (negative.length) return { available: false as const, reason: `Not drawn: ${negative.join(', ')} is negative in this period, which a flow diagram cannot show truthfully. The waterfall view shows it.`, nodes: [], links: [] };
 
     const nodes = [
       { name: 'Net Revenue', itemStyle: { color: '#2563EB' } },
@@ -187,20 +188,20 @@ export function PerformanceAnalytics({
       { name: 'Income Tax', itemStyle: { color: '#E11D48' } },
       { name: 'Net Profit', itemStyle: { color: '#16A34A' } },
     ];
-
+    const s = steps as Record<keyof typeof steps, number>;
     const links = [
-      { source: 'Net Revenue', target: 'Cost of Goods Sold', value: Math.max(cogs, 1) },
-      { source: 'Net Revenue', target: 'Gross Profit', value: Math.max(gp, 1) },
-      { source: 'Gross Profit', target: 'Operating Expenses', value: Math.max(opex, 1) },
-      { source: 'Gross Profit', target: 'EBITDA', value: Math.max(ebitda, 1) },
-      { source: 'EBITDA', target: 'Depreciation & Amort.', value: Math.max(da, 1) },
-      { source: 'EBITDA', target: 'Operating Profit (EBIT)', value: Math.max(ebit, 1) },
-      { source: 'Operating Profit (EBIT)', target: 'Finance Costs', value: Math.max(fin, 1) },
-      { source: 'Operating Profit (EBIT)', target: 'Income Tax', value: Math.max(tax, 1) },
-      { source: 'Operating Profit (EBIT)', target: 'Net Profit', value: Math.max(net, 1) },
-    ];
-
-    return { nodes, links };
+      { source: 'Net Revenue', target: 'Cost of Goods Sold', value: s.cogs },
+      { source: 'Net Revenue', target: 'Gross Profit', value: s.gp },
+      { source: 'Gross Profit', target: 'Operating Expenses', value: s.opex },
+      { source: 'Gross Profit', target: 'EBITDA', value: s.ebitda },
+      { source: 'EBITDA', target: 'Depreciation & Amort.', value: s.da },
+      { source: 'EBITDA', target: 'Operating Profit (EBIT)', value: s.ebit },
+      { source: 'Operating Profit (EBIT)', target: 'Finance Costs', value: s.fin },
+      { source: 'Operating Profit (EBIT)', target: 'Income Tax', value: s.tax },
+      { source: 'Operating Profit (EBIT)', target: 'Net Profit', value: s.net },
+    ].filter((l) => l.value > 0); // A zero flow is left out, not drawn as a sliver.
+    const used = new Set(links.flatMap((l) => [l.source, l.target]));
+    return { available: true as const, reason: null, nodes: nodes.filter((n) => used.has(n.name)), links };
   }, [current, comp]);
 
   return (
@@ -324,11 +325,11 @@ export function PerformanceAnalytics({
           </div>
         ) : profitabilityView === 'sankey' ? (
           <div>
-            <SankeyChart
-              nodes={sankeyConfig.nodes}
-              links={sankeyConfig.links}
-              height={230}
-            />
+            {sankeyConfig.available ? (
+              <SankeyChart nodes={sankeyConfig.nodes} links={sankeyConfig.links} height={230} />
+            ) : (
+              <p className="flex h-[230px] items-center justify-center px-6 text-center text-[13px] text-ink-2">{sankeyConfig.reason}</p>
+            )}
           </div>
         ) : (
           /* Margins Summary View */

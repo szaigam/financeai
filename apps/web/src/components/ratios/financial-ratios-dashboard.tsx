@@ -369,6 +369,7 @@ export function FinancialRatiosDashboard({
           previousLabel={prevLabel}
           selectedRatioKey={selectedRatioKey || undefined}
           onSelectRatio={(key) => setSelectedRatioKey(key)}
+          targets={rData.kpi_targets ?? []}
         />
       </section>
 
@@ -839,6 +840,8 @@ export function FinancialRatiosDashboard({
         ratioKey={selectedRatioKey}
         ratios={ratios}
         measures={measures}
+        currentLabel={rData.current_range ? `${rData.current_range.from} to ${rData.current_range.to}` : 'Current'}
+        comparativeLabel={prevLabel}
         onClose={() => setSelectedRatioKey(null)}
       />
 

@@ -164,7 +164,7 @@ export class AnalysisService {
     opts?: { basis?: string; includeAssumedDebtService?: string },
   ) {
     const { current, comparative } = ranges(entity, period, view, compare);
-    const [{ definitions, compositions }, dupont, peers, cur, cmp, categories, bases, measureLabels, assumptions] = await Promise.all([
+    const [{ definitions, compositions }, dupont, peers, cur, cmp, categories, bases, measureLabels, assumptions, kpiTargets] = await Promise.all([
       this.definitions(), this.dupontModels(),
       this.db.query('SELECT id, ratio_key, peer_name, period_label, value, source_note FROM peer_benchmarks WHERE entity_id = ? ORDER BY created_at', [entity.id]),
       this.rangeData(actor, entity.id, current), this.rangeData(actor, entity.id, comparative),
@@ -173,6 +173,8 @@ export class AnalysisService {
       // Labels, order and insight thresholds for the year-on-year table; which measures appear is set in the table, not in code.
       this.db.query('SELECT measure_key, label, in_growth, notable_growth_pct, rise_is_bad FROM analysis_measures ORDER BY sort_order'),
       this.loadAssumptions(entity.id),
+      // The company's own targets, so a ratio shows a benchmark only where one was set, never an invented one.
+      this.db.query('SELECT kpi_key, label, target_value, tolerance_pct, direction, unit_code FROM entity_kpi_targets WHERE entity_id = ? AND is_active = 1 ORDER BY sort_order', [entity.id]),
     ]);
     const includeAssumed = opts?.includeAssumedDebtService !== 'false';
     if (
@@ -201,6 +203,9 @@ export class AnalysisService {
       bases,
       measure_labels: measureRules,
       assumptions_configured: Boolean(assumptions),
+      kpi_targets: kpiTargets.map((t: any) => ({
+        ...t, target_value: t.target_value === null ? null : String(t.target_value), tolerance_pct: t.tolerance_pct === null ? null : String(t.tolerance_pct),
+      })),
     };
   }
 

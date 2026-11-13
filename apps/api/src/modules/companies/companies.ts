@@ -1,4 +1,4 @@
-import { Body, ConflictException, Controller, Get, HttpCode, Inject, Injectable, Optional, Param, Post, Put } from '@nestjs/common';
+import { Body, ConflictException, Controller, Get, HttpCode, Inject, Injectable, Optional, Param, Post, Put, UnprocessableEntityException } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { z } from 'zod';
 import { type Actor, CurrentActor, holdsIn, RequirePermission } from '../../auth/auth.js';
@@ -30,7 +30,8 @@ const AssumptionsBody = z.object({
   ratio_basis: z.enum(['average', 'closing']).optional(),
   score_convention: z.enum(['strict', 'workbook']).optional(),
   reporting_currency: z.string().trim().length(3).toUpperCase().nullable().optional(),
-  reporting_scale: z.enum(['UNITS', 'THOUSANDS', 'MILLIONS']).optional(),
+  /** A code from reporting_scales (units, thousands, lakhs, millions, crores, billions); checked when saved. */
+  reporting_scale: z.string().trim().toUpperCase().min(1).max(16).optional(),
   effective_period_id: z.string().uuid().nullable().optional(),
   assumption_source: z.enum(['USER', 'WORKBOOK_IMPORT', 'SYSTEM_DEFAULT', 'API']).optional(),
   validation_status: z.enum(['VALID', 'PENDING_REVIEW', 'STALE']).optional(),
@@ -256,6 +257,10 @@ export class CompaniesService {
   async putAssumptions(actor: Actor, id: string, body: unknown) {
     const data = parse(AssumptionsBody, body);
     const entity = await loadEntity(this.db, actor, id);
+    if (data.reporting_scale !== undefined) {
+      const [scale] = await this.db.query('SELECT code FROM reporting_scales WHERE code = ?', [data.reporting_scale]);
+      if (!scale) throw new UnprocessableEntityException(`Unknown reporting scale ${data.reporting_scale}.`);
+    }
     const current = await this.getAssumptions(actor, id);
     const next = {
       share_price: data.share_price !== undefined ? data.share_price : current.share_price,

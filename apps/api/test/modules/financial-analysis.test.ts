@@ -257,4 +257,23 @@ describe('financial analysis from uploaded statements', () => {
     const preview = ok(await admin.get(`/statement-imports/${impId}/preview`));
     assert.deepEqual(preview.problems, []);
   });
+  it('shows each ratio on both bases, links it to the formula registry, and serves reporting scales (UI foundation)', async () => {
+    const admin = w.sessions.admin;
+    const [period] = await w.db.query(`SELECT id FROM accounting_periods WHERE entity_id = ? AND end_date = '2015-12-31'`, [entityId]);
+    const r = ok(await admin.get(`/analysis/ratios?entityId=${entityId}&periodId=${period.id}&view=ytd&compare=year&basis=default`));
+    const ratio = (k: string) => r.ratios.find((x: any) => x.ratio_key === k);
+    // Receivables turnover: 1,520,500 / 230,000 closing; / average of 180,000 and 230,000.
+    assert.deepEqual([ratio('receivables_turnover').value_closing, ratio('receivables_turnover').value_average], ['6.6109', '7.4171']);
+    assert.equal(ratio('gross_margin').value_average, null, 'a ratio of flows has no average basis');
+    assert.equal(ratio('current_ratio').formula_id, 'RAT-LIQ-01');
+    assert.equal(ratio('return_on_equity').formula_id, 'RAT-PRF-07', 'linked across the two names');
+    assert.deepEqual(r.kpi_targets, [], 'no target is invented where the company set none');
+
+    const scales = ok(await admin.get('/context')).reportingScales;
+    assert.deepEqual(scales.map((s: any) => s.code), ['UNITS', 'THOUSANDS', 'LAKHS', 'MILLIONS', 'CRORES', 'BILLIONS']);
+    assert.equal(scales.find((s: any) => s.code === 'CRORES').divisor, '10000000');
+    ok(await admin.put(`/companies/${entityId}/assumptions`, { reporting_scale: 'lakhs' }));
+    assert.equal(ok(await admin.get('/context')).entities.find((e: any) => e.id === entityId).reporting_scale, 'LAKHS');
+    assert.equal((await admin.put(`/companies/${entityId}/assumptions`, { reporting_scale: 'BOGUS' })).status, 422);
+  });
 });

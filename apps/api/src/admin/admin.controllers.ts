@@ -456,13 +456,15 @@ export class ContextController {
   @Get('context')
   async context(@CurrentActor() actor: Actor) {
     const [tenant] = await this.db.query('SELECT id, name FROM tenants WHERE id = ?', [actor.tenantId]);
-    const [entities, currencies, jurisdictions, standards, subtypes, cashFlowTags, dimensionTypes, roles, permissions, rolePermissions, modules, subledgers, documentTypes, taxTypes, filingFrequencies, depreciationMethods, costingMethods, itemTypes, stockTypes] = await Promise.all([
+    const [entities, currencies, jurisdictions, standards, subtypes, cashFlowTags, dimensionTypes, roles, permissions, rolePermissions, modules, subledgers, documentTypes, taxTypes, filingFrequencies, depreciationMethods, costingMethods, itemTypes, stockTypes, reportingScales] = await Promise.all([
       this.db.query(
         `SELECT e.id, e.name, e.legal_name, e.registration_number, e.jurisdiction_code, e.functional_currency, e.fiscal_year_start_month, e.standard_code,
-           e.status_code, s.name AS accounting_standard, c.minor_units
+           e.status_code, s.name AS accounting_standard, c.minor_units,
+           COALESCE(a.reporting_scale, 'UNITS') AS reporting_scale, a.ratio_basis
          FROM legal_entities e
          JOIN currencies c ON c.code = e.functional_currency
          JOIN accounting_standards s ON s.code = e.standard_code
+         LEFT JOIN entity_financial_assumptions a ON a.entity_id = e.id
          WHERE e.tenant_id = ? ORDER BY e.status_code = 'ARCHIVED', e.name`,
         [actor.tenantId],
       ),
@@ -494,6 +496,8 @@ export class ContextController {
       this.db.query('SELECT code, label FROM costing_methods ORDER BY sort_order'),
       this.db.query('SELECT code, label FROM item_types ORDER BY sort_order'),
       this.db.query('SELECT code, label, flow, needs_offset FROM stock_document_types WHERE is_system = 0 ORDER BY sort_order'),
+      // How a company's amounts can be shown (units to billions, with lakhs and crores); screens format with these.
+      this.db.query('SELECT code, label, divisor, suffix FROM reporting_scales ORDER BY sort_order'),
     ]);
     return {
       tenant,
@@ -502,6 +506,7 @@ export class ContextController {
       currencies, jurisdictions, standards, subtypes, cashFlowTags, dimensionTypes, permissions, rolePermissions,
       roles: roles.map((r) => ({ ...r, is_custom: Boolean(Number(r.is_custom)) })),
       taxTypes, filingFrequencies, depreciationMethods, costingMethods, itemTypes, stockTypes,
+      reportingScales: reportingScales.map((r: any) => ({ ...r, divisor: String(r.divisor) })),
       subledgers, documentTypes: documentTypes.map((t) => ({ ...t, is_system: Boolean(t.is_system) })),
       // Unbuilt modules have no route and stay listed; built ones are removed when the user lacks permission.
       modules: modules.filter((m) => !m.permission_code || holdsAnywhere(actor, m.permission_code)),

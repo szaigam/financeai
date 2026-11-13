@@ -17,6 +17,8 @@ import {
 } from 'lucide-react';
 import React, { useMemo, useState } from 'react';
 import { Change } from '@/components/finance';
+import { DataSourceBadge, ratioSource } from '@/components/financial/data-source-badge';
+import { useFinancialFormat } from '@/lib/financial-format';
 
 interface RatioRegisterTableProps {
   ratios: any[];
@@ -25,6 +27,7 @@ interface RatioRegisterTableProps {
 }
 
 export function RatioRegisterTable({ ratios, categories = [], onSelectRatio }: RatioRegisterTableProps) {
+  const fmt = useFinancialFormat();
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
   const [showFormulas, setShowFormulas] = useState(true);
@@ -178,7 +181,9 @@ export function RatioRegisterTable({ ratios, categories = [], onSelectRatio }: R
                     {sortCol === 'change' && (sortAsc ? <ArrowUp size={12} /> : <ArrowDown size={12} />)}
                   </div>
                 </th>
-                <th>Status</th>
+                <th className="num" title="Every balance taken at the period end">On closing balances</th>
+                <th className="num" title="Balances averaged over opening and closing, where an opening exists">On average balances</th>
+                <th>Source</th>
                 {showFormulas && <th>Calculation Formula</th>}
                 <th className="text-end">Actions</th>
               </tr>
@@ -188,7 +193,7 @@ export function RatioRegisterTable({ ratios, categories = [], onSelectRatio }: R
                 <React.Fragment key={group.code}>
                   {selectedCategory === 'ALL' && sortCol === 'label' && (
                     <tr className="bg-slate-50/80 font-semibold text-[12px] text-slate-800">
-                      <td colSpan={showFormulas ? 7 : 6} className="py-2 px-4 uppercase tracking-wider text-slate-500">
+                      <td colSpan={showFormulas ? 9 : 8} className="py-2 px-4 uppercase tracking-wider text-slate-500">
                         {group.label} ({group.items.length})
                       </td>
                     </tr>
@@ -219,11 +224,11 @@ export function RatioRegisterTable({ ratios, categories = [], onSelectRatio }: R
                         </td>
 
                         <td className="num font-mono font-bold text-slate-900">
-                          {isAvail ? `${numVal.toFixed(2)}${suffix}` : <span className="text-slate-400 font-normal">n/a</span>}
+                          {isAvail ? fmt.unit(r.value, r.unit_code) : <span className="text-slate-400 font-normal">Not available</span>}
                         </td>
 
                         <td className="num font-mono text-slate-600">
-                          {compVal !== null ? `${compVal.toFixed(2)}${suffix}` : <span className="text-slate-400">—</span>}
+                          {compVal !== null ? fmt.unit(r.comparative, r.unit_code) : <span className="text-slate-400">—</span>}
                         </td>
 
                         <td className="num font-mono">
@@ -234,16 +239,13 @@ export function RatioRegisterTable({ ratios, categories = [], onSelectRatio }: R
                           )}
                         </td>
 
+                        <td className="num font-mono text-slate-700">{r.value_closing ? fmt.unit(r.value_closing, r.unit_code) : <span className="text-slate-400">—</span>}</td>
+                        <td className="num font-mono text-slate-700" title={r.value_average ? undefined : 'No opening balance, or the ratio uses flows only'}>
+                          {r.value_average ? fmt.unit(r.value_average, r.unit_code) : <span className="text-slate-400">—</span>}
+                        </td>
                         <td>
-                          {isAvail ? (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
-                              <CheckCircle2 size={11} /> Verified
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-500" title={r.reason}>
-                              {r.reason || 'Insufficient Data'}
-                            </span>
-                          )}
+                          <DataSourceBadge type={ratioSource(r)} title={r.reason ?? undefined} />
+                          {!isAvail && r.reason && <span className="mt-0.5 block max-w-[220px] truncate text-[11px] text-slate-500" title={r.reason}>{r.reason}</span>}
                         </td>
 
                         {showFormulas && (
@@ -273,7 +275,7 @@ export function RatioRegisterTable({ ratios, categories = [], onSelectRatio }: R
 
               {filteredRatios.length === 0 && (
                 <tr>
-                  <td colSpan={showFormulas ? 7 : 6} className="py-8 text-center text-slate-400 text-[13px]">
+                  <td colSpan={showFormulas ? 9 : 8} className="py-8 text-center text-slate-400 text-[13px]">
                     No ratios matched your search criteria.
                   </td>
                 </tr>

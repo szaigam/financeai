@@ -38,7 +38,6 @@ export const EXECUTIVE_RATIO_METAS: RatioCardMeta[] = [
     icon: Scale,
     formula: 'Current Assets / Current Liabilities',
     unit: 'x',
-    benchmark: '> 1.50x',
     interpretation: 'Measures short-term debt-paying ability with short-term assets.',
   },
   {
@@ -48,7 +47,6 @@ export const EXECUTIVE_RATIO_METAS: RatioCardMeta[] = [
     icon: Scale,
     formula: '(Current Assets - Inventory) / Current Liabilities',
     unit: 'x',
-    benchmark: '> 1.00x',
     interpretation: 'Strict liquidity measure excluding illiquid inventories.',
   },
   {
@@ -58,7 +56,6 @@ export const EXECUTIVE_RATIO_METAS: RatioCardMeta[] = [
     icon: Wallet,
     formula: 'Cash & Cash Equivalents / Current Liabilities',
     unit: 'x',
-    benchmark: '> 0.50x',
     interpretation: 'Immediate liquid cash coverage of short-term obligations.',
   },
   {
@@ -69,7 +66,6 @@ export const EXECUTIVE_RATIO_METAS: RatioCardMeta[] = [
     formula: 'Total Debt / Total Shareholders Equity',
     unit: 'x',
     lowerIsBetter: true,
-    benchmark: '< 1.50x',
     interpretation: 'Financial leverage and proportion of debt financing against equity.',
   },
   {
@@ -80,7 +76,6 @@ export const EXECUTIVE_RATIO_METAS: RatioCardMeta[] = [
     formula: 'Total Debt / Total Assets',
     unit: 'x',
     lowerIsBetter: true,
-    benchmark: '< 0.50x',
     interpretation: 'Percentage of assets funded through debt obligations.',
   },
   {
@@ -90,7 +85,6 @@ export const EXECUTIVE_RATIO_METAS: RatioCardMeta[] = [
     icon: Percent,
     formula: '(Gross Profit / Revenue) * 100',
     unit: '%',
-    benchmark: '> 40.0%',
     interpretation: 'Pricing power and direct production cost efficiency.',
   },
   {
@@ -100,7 +94,6 @@ export const EXECUTIVE_RATIO_METAS: RatioCardMeta[] = [
     icon: Coins,
     formula: '(EBITDA / Revenue) * 100',
     unit: '%',
-    benchmark: '> 20.0%',
     interpretation: 'Core operating cash earnings generation before capital structure.',
   },
   {
@@ -110,7 +103,6 @@ export const EXECUTIVE_RATIO_METAS: RatioCardMeta[] = [
     icon: BarChart3,
     formula: '(EBIT / Revenue) * 100',
     unit: '%',
-    benchmark: '> 15.0%',
     interpretation: 'Operational efficiency after depreciation and amortisation.',
   },
   {
@@ -120,7 +112,6 @@ export const EXECUTIVE_RATIO_METAS: RatioCardMeta[] = [
     icon: Coins,
     formula: '(Net Income / Revenue) * 100',
     unit: '%',
-    benchmark: '> 10.0%',
     interpretation: 'Bottom-line percentage retained as profit for equity holders.',
   },
   {
@@ -130,7 +121,6 @@ export const EXECUTIVE_RATIO_METAS: RatioCardMeta[] = [
     icon: TrendingUp,
     formula: '(Net Income / Total Assets) * 100',
     unit: '%',
-    benchmark: '> 8.0%',
     interpretation: 'How effectively management employs all corporate assets to generate earnings.',
   },
   {
@@ -140,7 +130,6 @@ export const EXECUTIVE_RATIO_METAS: RatioCardMeta[] = [
     icon: TrendingUp,
     formula: '(Net Income / Total Equity) * 100',
     unit: '%',
-    benchmark: '> 15.0%',
     interpretation: 'Return generated on shareholders invested capital.',
   },
   {
@@ -150,7 +139,6 @@ export const EXECUTIVE_RATIO_METAS: RatioCardMeta[] = [
     icon: Gauge,
     formula: 'Revenue / Total Assets',
     unit: 'x',
-    benchmark: '> 1.00x',
     interpretation: 'Revenue dollars generated per dollar of asset investment.',
   },
 ];
@@ -170,6 +158,8 @@ interface RatioKpiGridProps {
   previousLabel?: string;
   selectedRatioKey?: string;
   onSelectRatio: (ratioKey: string) => void;
+  /** The company's KPI targets from the ratio report; a card shows a benchmark only when one is set. */
+  targets?: { kpi_key: string; target_value: string | null; direction: string }[];
 }
 
 export function RatioKpiGrid({
@@ -178,6 +168,7 @@ export function RatioKpiGrid({
   previousLabel = 'prior period',
   selectedRatioKey,
   onSelectRatio,
+  targets = [],
 }: RatioKpiGridProps) {
   const [formulaModalData, setFormulaModalData] = React.useState<FormulaTransparencyData | null>(null);
   const ratioMap = React.useMemo(() => {
@@ -208,6 +199,9 @@ export function RatioKpiGrid({
       <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-6">
         {EXECUTIVE_RATIO_METAS.map((meta, idx) => {
           const item = ratioMap.get(meta.key);
+          const formula = item?.formula ?? meta.formula;
+          const target = targets.find((t) => t.kpi_key === meta.key && t.target_value !== null);
+          const benchmark = target ? `Company target ${target.direction === 'LOWER' ? '≤' : '≥'} ${Number(target.target_value)}${meta.unit === '%' ? '%' : meta.unit}` : undefined;
           const valStr = item?.value;
           const prevStr = item?.comparative;
           const changeStr = item?.change;
@@ -260,7 +254,7 @@ export function RatioKpiGrid({
               sparkline={sparklineValues}
               sparklineLabels={monthLabels}
               comparativeLabel={`vs. ${previousLabel}`}
-              formula={meta.formula}
+              formula={formula}
               explanation={meta.interpretation}
               isLowerBetter={meta.lowerIsBetter}
               accentTheme={themeName}
@@ -274,10 +268,9 @@ export function RatioKpiGrid({
                   previousValue: numPrev,
                   changePct: relativeChangePct,
                   unit: meta.unit,
-                  formula: meta.formula,
+                  formula,
                   explanation: meta.interpretation,
-                  benchmark: meta.benchmark,
-                  standard: 'Ind AS / IFRS',
+                  benchmark,
                 });
               }}
               onClick={() => {
@@ -290,10 +283,9 @@ export function RatioKpiGrid({
                   previousValue: numPrev,
                   changePct: relativeChangePct,
                   unit: meta.unit,
-                  formula: meta.formula,
+                  formula,
                   explanation: meta.interpretation,
-                  benchmark: meta.benchmark,
-                  standard: 'Ind AS / IFRS',
+                  benchmark,
                 });
               }}
             />

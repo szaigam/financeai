@@ -9,6 +9,8 @@ export interface Entity {
   id: string; name: string; jurisdiction_code: string; functional_currency: string;
   fiscal_year_start_month: number; standard_code: string; accounting_standard: string; minor_units: number;
   legal_name?: string | null; registration_number?: string | null; status_code?: string;
+  /** How amounts are shown: a code from reportingScales; ratio basis the company chose (null: each ratio's own). */
+  reporting_scale?: string; ratio_basis?: string | null;
 }
 export interface Period { id: string; name: string; start_date: string; end_date: string; status: string; has_postings?: boolean }
 interface Coded { code: string; name: string }
@@ -48,6 +50,8 @@ interface ContextData {
   costingMethods: { code: string; label: string }[];
   itemTypes: { code: string; label: string }[];
   stockTypes: { code: string; label: string; flow: string; needs_offset: number }[];
+  /** Units to billions, with lakhs and crores: divisor (decimal string) and suffix for each. */
+  reportingScales?: { code: string; label: string; divisor: string; suffix: string }[];
 }
 interface Workspace extends ContextData {
   entity: Entity;

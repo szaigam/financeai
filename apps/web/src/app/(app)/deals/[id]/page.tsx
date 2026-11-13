@@ -120,7 +120,9 @@ export default function DealPage({ params }: { params: Promise<{ id: string }> }
   const totalTasks = (d.tasks || []).length;
   const doneTasks = (d.tasks || []).filter((t: any) => t.is_done).length;
   const readinessPct = totalTasks > 0 ? Math.round((doneTasks / totalTasks) * 100) : 0;
-  const winProb = d.probability ?? currentStageObj?.win_probability ?? 50;
+  // The deal's own probability, else its stage's; with neither, none is shown rather than an assumed one.
+  const stated = d.probability ?? currentStageObj?.win_probability;
+  const winProb = stated === null || stated === undefined ? null : Number(stated);
 
   return (
     <>
@@ -186,10 +188,10 @@ export default function DealPage({ params }: { params: Promise<{ id: string }> }
         />
         <ExecutiveTile
           label="Win Probability"
-          value={`${winProb}%`}
+          value={winProb === null ? 'Not set' : `${winProb}%`}
           icon={TrendingUp}
-          theme={winProb >= 70 ? 'emerald' : winProb >= 40 ? 'amber' : 'purple'}
-          subtitle={`Probability weighted stage factor`}
+          theme={winProb === null ? 'blue' : winProb >= 70 ? 'emerald' : winProb >= 40 ? 'amber' : 'purple'}
+          subtitle={d.probability != null ? 'Set on the deal' : winProb !== null ? 'From the deal stage' : 'Set a probability on the deal or its stage'}
         />
         <ExecutiveTile
           label="Target Close Date"

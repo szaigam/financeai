@@ -93,6 +93,7 @@ def _unavailable(flows: dict[str, Decimal], positions: dict[str, Decimal], extra
 
 class RatioDefinition(BaseModel):
     ratio_key: str
+    formula_id: str | None = None
     category_code: str = ""
     label: str = ""
     formula: str = ""
@@ -403,6 +404,17 @@ def ratios(req: RatiosRequest) -> dict:
     cmp_ctx = _context(req.comparative, req.days_in_year)
     cur = _all_ratios(req.definitions, req.compositions, cur_ctx, basis)
     cmp_ = _all_ratios(req.definitions, req.compositions, cmp_ctx, basis)
+    # Every ratio on both bases, so a reader can compare them. An average exists only where an opening balance does
+    # and the ratio uses one; otherwise it is left empty rather than repeating the closing value.
+    on_closing = _all_ratios(req.definitions, req.compositions, cur_ctx, "closing")
+    on_average = _all_ratios(req.definitions, req.compositions, cur_ctx, "average")
+
+    def average_of(key: str) -> str | None:
+        a, c = on_average[key], on_closing[key]
+        if a["value"] is None or not (a["averaged"] or a["value"] != c["value"]):
+            return None
+        return _opt(a["value"])
+
     rows = []
     for d in req.definitions:
         c, p = cur[d.ratio_key], cmp_[d.ratio_key]
@@ -413,7 +425,8 @@ def ratios(req: RatiosRequest) -> dict:
         elif d.numerator_key == "purchases" or d.denominator_key == "purchases":
             source_basis = cur_ctx["purchases_basis"]
         rows.append({
-            "ratio_key": d.ratio_key, "category_code": d.category_code, "label": d.label, "formula": d.formula, "unit_code": d.unit_code,
+            "ratio_key": d.ratio_key, "formula_id": d.formula_id, "category_code": d.category_code,
+            "value_closing": _opt(on_closing[d.ratio_key]["value"]), "value_average": average_of(d.ratio_key), "label": d.label, "formula": d.formula, "unit_code": d.unit_code,
             "suffix": d.suffix, "lower_is_better": d.lower_is_better, "numerator": c["numerator"], "denominator": c["denominator"],
             "averaged": c["averaged"], "status": "AVAILABLE" if c["value"] is not None else "NOT_AVAILABLE", "reason": c["reason"],
             "source_basis": source_basis,

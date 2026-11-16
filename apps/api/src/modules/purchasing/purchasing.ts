@@ -53,9 +53,16 @@ export class PurchasingService {
        WHERE b.po_id = ? AND d.status NOT IN ${VOID} AND d.id <> ?`, [order.id, excludeBill ?? ''],
     );
     const [currency] = await this.db.query('SELECT minor_units FROM currencies WHERE code = ?', [order.currency]);
+    // Both tolerances are configured settings (migration 085 adds the amount at 0). Nothing is assumed when one is missing.
+    const tolerancePercent = String(await getSetting(this.db, 'three_way_match_tolerance_percent'));
+    const toleranceAmount = String(await getSetting(this.db, 'three_way_match_tolerance_amount'));
     const result = await this.calc.call('/v1/purchasing/match', {
       lines: lines.map((l) => ({ id: l.id, quantity: l.quantity, received: l.received, unit_price: l.unit_price })),
-      billed_before: billed.total, this_bill: thisBill, tolerance_percent: String(await getSetting(this.db, 'three_way_match_tolerance_percent')), minor_units: currency.minor_units,
+      billed_before: billed.total,
+      this_bill: thisBill,
+      tolerance_percent: tolerancePercent,
+      tolerance_amount: toleranceAmount,
+      minor_units: currency.minor_units,
     });
     return { lines: lines.map((l) => ({ ...l, ...result.lines.find((r: any) => r.id === l.id) })), match: result };
   }

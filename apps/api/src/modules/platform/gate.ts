@@ -79,10 +79,52 @@ export class PlatformGate implements BeforeApplicationShutdown {
         return parseCookies(req, res, () => this.handle(req, res).then((go) => { if (go) next(); }, next));
       };
       const url = String(req.originalUrl ?? req.url);
-      if (req.method === 'POST' && url.startsWith('/api/billing/webhook/')) return capture(req, res, proceed, false);
+      if (req.method === 'POST' && (url.startsWith('/api/billing/webhook/') || url.startsWith('/api/webhooks/'))) return capture(req, res, proceed, false);
       if (req.method === 'POST' && url.split('?')[0] === '/api/auth/login') return capture(req, res, proceed, true);
       return proceed();
     });
+  }
+
+  /**
+   * A support session opened by a platform operator. It lives only while its request is ACTIVE, unrevoked and unexpired,
+   * so revoking the request (one or all) ends a session already in use. It never writes: posting, approving, paying or
+   * deleting as a customer would defeat their maker-checker and audit trail, so every scope is read-only. Every request
+   * is written to impersonation_audit_log. A token without a request id comes from before this rule and is refused.
+   */
+  private async impersonation(req: any, res: any, claims: jwt.JwtPayload, hash: string, path: string) {
+    const end = async (message: string, code: string) => {
+      await this.db.run('UPDATE user_sessions SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL', [timestamp(), hash]);
+      res.clearCookie(SESSION_COOKIE, { path: '/' });
+      deny(res, 401, message, code);
+      return false;
+    };
+    const [request] = claims.imp
+      ? await this.db.query('SELECT id, operator_id, tenant_id, status, revoked_at, expires_at FROM impersonation_requests WHERE id = ?', [claims.imp])
+      : [];
+    const log = (action: string) => this.db.run(
+      `INSERT INTO impersonation_audit_log (id, impersonation_id, operator_id, tenant_id, action, endpoint, method, details_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
+      [crypto.randomUUID(), request.id, request.operator_id, request.tenant_id, action, path.slice(0, 255), String(req.method).slice(0, 16), timestamp()],
+    );
+    if (!request || request.operator_id !== claims.impersonated_by) return end('This support session is not recognised.', 'IMPERSONATION_INVALID');
+    const expired = Date.parse(`${String(request.expires_at).replace(' ', 'T')}Z`) <= Date.now();
+    if (request.status !== 'ACTIVE' || request.revoked_at || expired) {
+      await log(request.revoked_at || request.status === 'REVOKED' ? 'REFUSED_REVOKED' : 'REFUSED_EXPIRED');
+      return end('This support session has ended.', 'IMPERSONATION_ENDED');
+    }
+    if (req.method === 'POST' && path === '/api/auth/exit-impersonation') {
+      // Ending the request, not only this cookie's session row, so no copy of the token works afterwards.
+      await this.db.run(`UPDATE impersonation_requests SET status = 'EXPIRED', revoked_at = ? WHERE id = ? AND revoked_at IS NULL`, [timestamp(), request.id]);
+      await log('SESSION_ENDED');
+      return true;
+    }
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && path !== '/api/auth/logout') {
+      await log('WRITE_REFUSED');
+      deny(res, 403, 'A support session can read but not change this organisation’s data.', 'IMPERSONATION_READ_ONLY');
+      return false;
+    }
+    await log('REQUEST');
+    return true;
   }
 
   private async passwordRoute(req: any, res: any) {
@@ -152,7 +194,8 @@ export class PlatformGate implements BeforeApplicationShutdown {
       return true; // AuthGuard answers this.
     }
     const hash = sha256(token);
-    if (req.method === 'POST' && path === '/api/auth/logout') {
+    if (claims.is_impersonated && !(await this.impersonation(req, res, claims, hash, path))) return false;
+    if (req.method === 'POST' && (path === '/api/auth/logout' || path === '/api/auth/exit-impersonation')) {
       await this.db.run('UPDATE user_sessions SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL', [timestamp(), hash]);
       return true;
     }

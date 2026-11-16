@@ -22,6 +22,7 @@ class MatchRequest(BaseModel):
     billed_before: Amount
     this_bill: Amount
     tolerance_percent: Amount
+    tolerance_amount: Amount = ZERO
     minor_units: int
 
 
@@ -31,7 +32,7 @@ def match(req: MatchRequest) -> dict:
     ordered = sum((l.quantity * l.unit_price for l in req.lines), ZERO)
     received = sum((l.received * l.unit_price for l in req.lines), ZERO)
     billed = req.billed_before + req.this_bill
-    limit = quantize(received * (1 + req.tolerance_percent / HUNDRED), req.minor_units)
+    limit = quantize(received * (1 + req.tolerance_percent / HUNDRED) + req.tolerance_amount, req.minor_units)
     lines = [{
         "id": l.id, "ordered_value": to_storage(l.quantity * l.unit_price), "received_value": to_storage(l.received * l.unit_price),
         "to_receive": to_storage(max(l.quantity - l.received, ZERO)), "to_bill_quantity": to_storage(l.received),

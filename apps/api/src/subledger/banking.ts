@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { type Actor, CurrentActor, RequirePermission } from '../auth/auth.js';
 import { CalcClient } from '../calc.js';
 import { DB, type Db, getSetting, type Queryable, timestamp } from '../db/db.js';
-import { parse } from '../http.js';
+import { parse, providerNotConfigured } from '../http.js';
 import { audit, canAccessEntity, loadEntity } from '../ledger/entities.js';
 import { isoDate, JournalBody, type JournalHooks, JournalsService, rate } from '../ledger/journals.service.js';
 
@@ -259,6 +259,20 @@ export class BankingService implements JournalHooks {
     );
     if (Number(matched.total) > 0) throw new ConflictException('Unmatch this entry from the bank statement before reversing it.');
   }
+
+  /**
+   * Bank feeds (Plaid, Salt Edge, Tink, Yodlee) need a licensed provider and its keys; none is configured. Nothing is
+   * imported or marked linked until one is. Statements are loaded through importStatement (CSV/Excel upload).
+   */
+  async syncFeed(actor: Actor, bankAccountId: string): Promise<never> {
+    await this.load(actor, bankAccountId);
+    providerNotConfigured('The bank feed', 'Import the bank statement file for this account instead.');
+  }
+
+  async connectFeed(actor: Actor, bankAccountId: string): Promise<never> {
+    await this.load(actor, bankAccountId);
+    providerNotConfigured('The bank feed', 'Import the bank statement file for this account instead.');
+  }
 }
 
 const AsOf = z.object({ asOf: isoDate });
@@ -323,5 +337,19 @@ export class BankingController {
   @RequirePermission('bank.manage')
   createJournal(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() body: unknown) {
     return this.banking.createJournal(actor, id, parse(LineJournalBody, body));
+  }
+
+  @Post('bank-accounts/:id/feed/sync')
+  @HttpCode(200)
+  @RequirePermission('bank.manage')
+  syncFeed(@CurrentActor() actor: Actor, @Param('id') id: string) {
+    return this.banking.syncFeed(actor, id);
+  }
+
+  @Post('bank-accounts/:id/feed/connect')
+  @HttpCode(200)
+  @RequirePermission('bank.manage')
+  connectFeed(@CurrentActor() actor: Actor, @Param('id') id: string) {
+    return this.banking.connectFeed(actor, id);
   }
 }

@@ -34,13 +34,19 @@ export async function nextSequence(tx: Queryable, entityId: string, key: string,
   return `${prefix}-${String(value).padStart(6, '0')}`;
 }
 
+/** In a support session the audit trail names the operator acting, not only the customer whose session it is. */
+function actorLabel(actor: Pick<Actor, 'name'> & { impersonation?: Actor['impersonation'] }) {
+  const op = actor.impersonation?.isImpersonated ? actor.impersonation.operatorName : null;
+  return (op ? `${actor.name} (support session by operator ${op})` : actor.name).slice(0, 160);
+}
+
 export async function audit(
   db: Queryable, actor: Pick<Actor, 'id' | 'tenantId' | 'name'>, action: string, subjectType: string, subjectId: string, detail?: unknown,
 ) {
   await db.run(
     `INSERT INTO audit_log (id, tenant_id, actor_id, actor_name, action, subject_type, subject_id, detail, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [crypto.randomUUID(), actor.tenantId, actor.id, actor.name, action, subjectType, subjectId,
+    [crypto.randomUUID(), actor.tenantId, actor.id, actorLabel(actor), action, subjectType, subjectId,
       detail === undefined ? null : JSON.stringify(detail), timestamp()],
   );
 }

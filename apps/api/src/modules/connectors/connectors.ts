@@ -37,7 +37,7 @@ const FeedQuery = z.object({
 });
 
 const AMOUNT_COLUMNS = new Set(['debit', 'credit', 'close']);
-type Trigger = 'MANUAL' | 'SCHEDULE' | 'RETRY' | 'INITIAL' | 'UPLOAD' | 'TEST' | 'FEED';
+type Trigger = 'MANUAL' | 'SCHEDULE' | 'RETRY' | 'INITIAL' | 'UPLOAD' | 'TEST' | 'FEED' | 'WEBHOOK';
 
 /** Formats a value for its column without changing what it is: dates to YYYY-MM-DD, amounts without separators. */
 function normalise(column: string, value: string) {
@@ -489,7 +489,7 @@ export class ConnectorsService {
     const mode = incremental ? 'INCREMENTAL' : 'FULL';
     const cursor = incremental ? dataset.cursor_value : null;
     const realTrigger: Trigger = !dataset.initial_done && trigger === 'MANUAL' ? 'INITIAL' : trigger;
-    const run = await this.startRun(c, code, realTrigger, mode, trigger === 'SCHEDULE' || trigger === 'RETRY' ? null : actor.id, attempt, retryOf, cursor);
+    const run = await this.startRun(c, code, realTrigger, mode, trigger === 'SCHEDULE' || trigger === 'RETRY' || trigger === 'WEBHOOK' ? null : actor.id, attempt, retryOf, cursor);
     const counts = { read: 0, created: 0, skipped: 0, failed: 0 };
     let batchId: string | null = null;
     let status: 'SUCCEEDED' | 'FAILED' | 'PARTIAL' = 'SUCCEEDED';
@@ -697,6 +697,21 @@ export class ConnectorsService {
       return;
     }
     await this.execute(actor!, c, type, code, trigger, null, undefined, null, attempt, retryOf);
+  }
+
+  /** The webhook queue's way in: one sync of a dataset, run as scheduled work is (same checks, same engine). */
+  async syncFromWebhook(connectionId: string, code: string) {
+    const since = timestamp();
+    await this.background(connectionId, code, 'WEBHOOK', 1, null);
+    const [run] = await this.db.query(
+      `SELECT id, status, error FROM sync_runs WHERE connection_id = ? AND dataset_code = ? AND trigger_code = 'WEBHOOK' AND started_at >= ? ORDER BY started_at DESC LIMIT 1`,
+      [connectionId, code, since],
+    );
+    return run as { id: string; status: string; error: string | null } | undefined;
+  }
+
+  async assertVisible(actor: Actor, id: string) {
+    await this.load(actor, id);
   }
 
   // ---------------------------------------------------------------- outbound feed

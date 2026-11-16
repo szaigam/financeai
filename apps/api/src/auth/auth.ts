@@ -10,6 +10,7 @@ import { z } from 'zod';
 import { config } from '../config.js';
 import { DB, type Db, getSetting } from '../db/db.js';
 import { parse } from '../http.js';
+import { operatorKey } from '../modules/platform/crypto.js';
 
 const scryptAsync = promisify(scrypt) as (password: string, salt: Buffer, keylen: number) => Promise<Buffer>;
 const COOKIE = 'fin_session';
@@ -35,6 +36,14 @@ export interface Actor {
   entityPermissions: Record<string, string[]>;
   /** Roles held for one company, by company. */
   entityRoles: Record<string, string[]>;
+  isOperator?: boolean;
+  impersonation?: {
+    isImpersonated: boolean;
+    operatorId: string;
+    operatorName: string;
+    scope: string;
+    expiresAt: number | null;
+  } | null;
 }
 
 /** The roles a user holds in a company: organisation roles where their company access reaches, and that company's roles. */
@@ -150,14 +159,39 @@ export class AuthGuard implements CanActivate {
     const token = req.cookies?.[COOKIE];
     if (!token) throw new UnauthorizedException('Sign in to continue.');
     let userId: string;
+    let decoded: any;
     try {
-      userId = (jwt.verify(token, config.jwtSecret, { algorithms: ['HS256'] }) as jwt.JwtPayload).sub as string;
+      decoded = jwt.verify(token, config.jwtSecret, { algorithms: ['HS256'] }) as jwt.JwtPayload;
+      userId = decoded.sub as string;
     } catch {
       throw new UnauthorizedException('Your session has expired.');
     }
 
     const actor = await loadActor(this.db, userId);
     if (!actor) throw new UnauthorizedException('Your session has expired.');
+
+    if (decoded?.is_impersonated) {
+      actor.impersonation = {
+        isImpersonated: true,
+        operatorId: decoded.impersonated_by,
+        operatorName: decoded.operator_name,
+        scope: decoded.scope,
+        expiresAt: decoded.exp ? decoded.exp * 1000 : null,
+      };
+    }
+
+    const opToken = req.cookies?.['fin_operator'];
+    if (opToken) {
+      try {
+        jwt.verify(opToken, operatorKey(), { algorithms: ['HS256'], audience: 'platform-operator' });
+        actor.isOperator = true;
+      } catch {
+        actor.isOperator = false;
+      }
+    } else {
+      actor.isOperator = actor.roles.includes('SUPER_ADMIN');
+    }
+
     req.actor = actor;
 
     const required = this.reflector.getAllAndOverride<string>('permission', targets);
@@ -216,6 +250,14 @@ export class AuthController {
   @Post('logout')
   @HttpCode(200)
   logout(@Res({ passthrough: true }) res: any) {
+    res.clearCookie(COOKIE, { path: '/' });
+    return { ok: true };
+  }
+
+  @Public()
+  @Post('exit-impersonation')
+  @HttpCode(200)
+  exitImpersonation(@Res({ passthrough: true }) res: any) {
     res.clearCookie(COOKIE, { path: '/' });
     return { ok: true };
   }

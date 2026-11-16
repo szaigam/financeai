@@ -13,6 +13,8 @@ import { operatorAudit } from './billing-rules.js';
 import { seal, sha256, unseal } from './crypto.js';
 import { type Operator, OperatorArea, OperatorGuard } from './operator.js';
 
+const RevokeAllBody = z.object({ tenantId: z.string().uuid().optional() });
+
 const ImpersonationRequestBody = z.object({
   tenantId: z.string().uuid(),
   targetUserId: z.string().uuid().nullable().optional(),
@@ -160,10 +162,31 @@ export class PlatformGovernanceService {
     return { ok: true };
   }
 
+  /** Emergency stop: every live support session, for one organisation or the whole platform, ends on its next request. */
+  async revokeAllImpersonation(operator: Operator, tenantId?: string) {
+    const now = timestamp();
+    const live = await this.db.query(
+      `SELECT id, tenant_id FROM impersonation_requests WHERE status = 'ACTIVE' AND revoked_at IS NULL ${tenantId ? 'AND tenant_id = ?' : ''}`,
+      tenantId ? [tenantId] : [],
+    );
+    await this.db.tx(async (tx) => {
+      for (const r of live) {
+        await tx.run(`UPDATE impersonation_requests SET status = 'REVOKED', revoked_at = ? WHERE id = ? AND revoked_at IS NULL`, [now, r.id]);
+        await tx.run(
+          `INSERT INTO impersonation_audit_log (id, impersonation_id, operator_id, tenant_id, action, endpoint, method, details_json, created_at)
+           VALUES (?, ?, ?, ?, 'SESSION_REVOKED', '/platform/impersonation/revoke-all', 'POST', ?, ?)`,
+          [randomUUID(), r.id, operator.id, r.tenant_id, JSON.stringify({ revokedBy: operator.name, emergency: true }), now],
+        );
+      }
+      await operatorAudit(tx, operator, 'impersonation.revoke_all', 'tenant', tenantId ?? '*', { count: live.length });
+    });
+    return { ok: true, revoked: live.length };
+  }
+
   async startImpersonationSession(operator: Operator, id: string, res: any) {
     const [req] = await this.db.query('SELECT * FROM impersonation_requests WHERE id = ?', [id]);
     if (!req) throw new NotFoundException('Impersonation request not found.');
-    if (req.status !== 'ACTIVE' || req.revoked_at || new Date(req.expires_at).getTime() < Date.now()) {
+    if (req.status !== 'ACTIVE' || req.revoked_at || Date.parse(`${String(req.expires_at).replace(" ", "T")}Z`) < Date.now()) {
       throw new ForbiddenException('This impersonation session has expired or been revoked.');
     }
 
@@ -171,9 +194,9 @@ export class PlatformGovernanceService {
     const [user] = await this.db.query('SELECT id, name, email FROM users WHERE id = ?', [userId]);
     if (!user) throw new NotFoundException('Impersonated user account not found.');
 
-    const minutesRemaining = Math.max(1, Math.round((new Date(req.expires_at).getTime() - Date.now()) / 60_000));
+    const minutesRemaining = Math.max(1, Math.round((Date.parse(`${String(req.expires_at).replace(" ", "T")}Z`) - Date.now()) / 60_000));
     const token = jwt.sign(
-      { is_impersonated: true, impersonated_by: operator.id, operator_name: operator.name, scope: req.scope },
+      { is_impersonated: true, imp: req.id, impersonated_by: operator.id, operator_name: operator.name, scope: req.scope },
       config.jwtSecret,
       { subject: userId, expiresIn: `${minutesRemaining}m`, algorithm: 'HS256' }
     );
@@ -603,6 +626,9 @@ export class PlatformGovernanceController {
   // Impersonation (Protected by OperatorArea: 'support')
   @OperatorArea('support') @Post('impersonation/request') requestImpersonation(@Req() r: any, @Body() b: unknown) { return this.gov.requestImpersonation(r.operator, parse(ImpersonationRequestBody, b)); }
   @OperatorArea('support') @Get('impersonation/sessions') impersonationSessions() { return this.gov.impersonationSessions(); }
+  @OperatorArea('support') @Post('impersonation/revoke-all') @HttpCode(200) revokeAllImpersonation(@Req() r: any, @Body() b: unknown) {
+    return this.gov.revokeAllImpersonation(r.operator, parse(RevokeAllBody, b ?? {}).tenantId);
+  }
   @OperatorArea('support') @Post('impersonation/:id/revoke') @HttpCode(200) revokeImpersonation(@Req() r: any, @Param('id') id: string) { return this.gov.revokeImpersonation(r.operator, id); }
   @OperatorArea('support') @Post('impersonation/:id/start') @HttpCode(200) startImpersonation(@Req() r: any, @Param('id') id: string, @Res({ passthrough: true }) res: any) { return this.gov.startImpersonationSession(r.operator, id, res); }
   @OperatorArea('support') @Get('impersonation/audit') impersonationAudit(@Query('impersonationId') id?: string) { return this.gov.impersonationAuditLogs(id); }

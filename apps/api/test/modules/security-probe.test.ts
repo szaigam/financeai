@@ -39,7 +39,7 @@ function routesOf(app: any): Route[] {
 // Deliberately reachable without a tenant session: sign-in, sign-up, health, invitation acceptance, provider callbacks
 // and webhooks (which authenticate by signature), and the Super Admin area (which has its own operator session).
 const PUBLIC = [
-  /^\/api\/(health|ready)$/, /^\/api\/auth\/(login|logout)$/, /^\/api\/onboarding/, /^\/api\/security\/(login|invitations|oidc)/,
+  /^\/api\/(health|ready)$/, /^\/api\/auth\/(login|logout|exit-impersonation)$/, /^\/api\/webhooks\//, /^\/api\/onboarding/, /^\/api\/security\/(login|invitations|oidc)/,
   /^\/api\/billing\/webhook\//, /^\/api\/connections\/oauth\/callback$/, /^\/api\/feeds\//, /^\/api\/platform\//, /^\/api\/openapi/,
 ];
 

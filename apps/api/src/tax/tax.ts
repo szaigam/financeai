@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { type Actor, CurrentActor, RequirePermission } from '../auth/auth.js';
 import { CalcClient } from '../calc.js';
 import { DB, type Db, getSetting, type Queryable, timestamp } from '../db/db.js';
-import { parse } from '../http.js';
+import { parse, providerNotConfigured } from '../http.js';
 import { audit, controlAccount, loadEntity } from '../ledger/entities.js';
 import { isoDate, JournalBody, type JournalHooks, JournalsService } from '../ledger/journals.service.js';
 import { fillForm } from './form-engine.js';
@@ -382,6 +382,25 @@ export class TaxService implements JournalHooks {
     );
     if (Number(used.total) > 0) throw new ConflictException('This document is on a tax return. Raise a credit note instead.');
   }
+
+  /**
+   * US sales tax by address needs a rate provider (Avalara, Vertex, TaxJar); none is configured, so no rate is invented.
+   * Document tax is still worked out from the organisation's own tax codes.
+   */
+  async calculateSalesTax(actor: Actor, input: { entityId?: string }): Promise<never> {
+    await loadEntity(this.db, actor, String(input?.entityId ?? ''));
+    providerNotConfigured('Address-based sales tax', 'Tax is calculated from the tax codes on each document line.');
+  }
+
+  /**
+   * An IRN is issued only by the GST Invoice Registration Portal through a GSP with the taxpayer's credentials. None is
+   * configured, so no IRN or QR code is produced and the invoice is not marked registered.
+   */
+  async generateEInvoice(actor: Actor, documentId: string): Promise<never> {
+    const [doc] = await this.db.query('SELECT id FROM documents WHERE id = ? AND tenant_id = ?', [documentId, actor.tenantId]);
+    if (!doc) throw new NotFoundException('Document not found for e-invoicing.');
+    providerNotConfigured('E-invoicing (GST IRP)', 'Register the invoice on the e-invoice portal and record the IRN it returns.');
+  }
 }
 
 @Controller('tax')
@@ -473,5 +492,17 @@ export class TaxController {
   @RequirePermission('tax.manage')
   file(@CurrentActor() actor: Actor, @Body() body: unknown) {
     return this.tax.fileReturn(actor, parse(ReturnBody, body));
+  }
+
+  @Post('calculate-sales-tax')
+  @RequirePermission('ledger.read')
+  calculateSalesTax(@CurrentActor() actor: Actor, @Body() body: any) {
+    return this.tax.calculateSalesTax(actor, body);
+  }
+
+  @Post('einvoice/generate')
+  @RequirePermission('tax.manage')
+  generateEInvoice(@CurrentActor() actor: Actor, @Body() body: any) {
+    return this.tax.generateEInvoice(actor, String(body?.documentId ?? ''));
   }
 }

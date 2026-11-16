@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { type Actor, CurrentActor, RequirePermission } from '../../auth/auth.js';
 import { CalcClient } from '../../calc.js';
 import { DB, type Db, getSetting, type Queryable, timestamp } from '../../db/db.js';
-import { parse, patchOf } from '../../http.js';
+import { parse, patchOf, providerNotConfigured } from '../../http.js';
 import { audit, canAccessEntity, loadEntity } from '../../ledger/entities.js';
 import { amount, isoDate } from '../../ledger/journals.service.js';
 import { featureProblem, moduleAccess } from '../platform/billing-rules.js';
@@ -642,6 +642,18 @@ export class CorporateService {
     });
     return { ok: true };
   }
+
+  /**
+   * Risk-free rates, betas, equity risk premiums and peer multiples must come from a licensed provider with source,
+   * effective date and currency recorded. None is configured, so nothing is returned: models use their approved assumptions.
+   */
+  async marketRates(): Promise<never> {
+    providerNotConfigured('Market data (risk-free rates)', 'Enter the risk-free rate as an approved assumption on the model, with its source.');
+  }
+
+  async marketPeers(): Promise<never> {
+    providerNotConfigured('Market data (peer multiples)', 'Enter peer companies and multiples on the comparable-company analysis, with their source.');
+  }
 }
 
 @Controller('corporate')
@@ -649,6 +661,8 @@ export class CorporateController {
   constructor(@Inject(CorporateService) private corporate: CorporateService) {}
 
   @Get('kinds') @RequirePermission('corporate.read') kinds(@CurrentActor() a: Actor) { return this.corporate.kinds(a); }
+  @Get('market/rates') @RequirePermission('corporate.read') marketRates() { return this.corporate.marketRates(); }
+  @Get('market/peers') @RequirePermission('corporate.read') marketPeers() { return this.corporate.marketPeers(); }
   @Post('calculate') @HttpCode(200) @RequirePermission('corporate.read') calculate(@CurrentActor() a: Actor, @Body() b: unknown) { return this.corporate.calculate(a, parse(CalcBody, b)); }
   @Get('capital-structure') @RequirePermission('corporate.read') structure(@CurrentActor() a: Actor, @Query() q: unknown) { return this.corporate.capitalStructure(a, parse(StructureQuery, q)); }
   @Get('football-field') @RequirePermission('corporate.read') football(@CurrentActor() a: Actor, @Query('entityId') e: string) { return this.corporate.footballField(a, e); }

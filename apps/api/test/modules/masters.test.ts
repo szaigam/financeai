@@ -133,22 +133,22 @@ describe('plan entitlements', () => {
   });
 
   it('locks a group outside the plan in the API as well as the sidebar', async () => {
-    ok(await setPlan(['accounts', 'automation', 'banking', 'copilot', 'corporate', 'risk']));
+    ok(await setPlan(['accounting', 'automation', 'investment-banking', 'intelligence', 'corporate-finance', 'risk']));
     const res = await admin.get(`/planning/versions?entityId=${w.entityId}`);
     assert.equal(res.status, 403);
     assert.equal(res.body.code, 'PLAN_MODULE');
     const locked = ok(await admin.get('/org/status')).locked_modules;
-    assert.ok(locked.includes('finance') && locked.includes('budgeting') && locked.includes('treasury'));
+    assert.ok(locked.includes('fpa') && locked.includes('budgeting') && locked.includes('treasury'));
     assert.ok(!locked.includes('liquidity-risk'), 'liquidity risk is a Risk feature, so it stays open');
     assert.ok(!locked.includes('chart') && !locked.includes('journals'), 'core bookkeeping comes with every plan');
   });
 
   it('grants single features, in the API and in model types', async () => {
-    ok(await setPlan(['accounts', 'budgeting', 'dcf']));
+    ok(await setPlan(['accounting', 'budgeting', 'dcf']));
     assert.notEqual((await admin.get(`/planning/versions?entityId=${w.entityId}`)).status, 403, 'budgeting opens planning');
     assert.equal((await maker.get(`/treasury/position?entityId=${w.entityId}`)).status, 403, 'treasury stays closed');
     const locked = ok(await admin.get('/org/status')).locked_modules;
-    assert.ok(!locked.includes('finance'), 'a group with any open feature shows');
+    assert.ok(!locked.includes('fpa'), 'a group with any open feature shows');
     assert.ok(locked.includes('treasury') && !locked.includes('budgeting'));
     const kinds = ok(await w.sessions.cfo.get('/corporate/kinds'));
     assert.equal(kinds.find((k: any) => k.code === 'dcf').in_plan, true);
@@ -160,7 +160,7 @@ describe('plan entitlements', () => {
     assert.equal(lbo.body.code, 'PLAN_MODULE');
     const plan = ok(await operator.get('/platform/plans')).find((p: any) => p.code === 'GROWTH');
     assert.ok(plan.modules.some((m: any) => m.code === 'dcf') && !plan.modules.some((m: any) => m.code === 'lbo'));
-    ok(await setPlan(['accounts', 'automation', 'banking', 'copilot', 'corporate', 'risk']));
+    ok(await setPlan(['accounting', 'automation', 'investment-banking', 'intelligence', 'corporate-finance', 'risk']));
   });
 
   it('leaves other tenants and always-included groups alone', async () => {
@@ -175,16 +175,16 @@ describe('plan entitlements', () => {
   });
 
   it('lets the operator grant one organisation a group, with a recorded reason', async () => {
-    assert.equal((await operator.put(`/platform/tenants/${tenantId}/modules/finance`, { enabled: true })).status, 400);
+    assert.equal((await operator.put(`/platform/tenants/${tenantId}/modules/treasury`, { enabled: true })).status, 400);
     assert.equal((await operator.put(`/platform/tenants/${tenantId}/modules/admin`, { enabled: false, reason: 'No' })).status, 422);
-    ok(await operator.put(`/platform/tenants/${tenantId}/modules/finance`, { enabled: true, reason: 'Pilot' }));
+    ok(await operator.put(`/platform/tenants/${tenantId}/modules/treasury`, { enabled: true, reason: 'Pilot' }));
     assert.ok(!ok(await admin.get('/org/status')).locked_modules.includes('treasury'));
     assert.notEqual((await maker.get(`/treasury/position?entityId=${w.entityId}`)).status, 403);
-    const view = ok(await operator.get(`/platform/tenants/${tenantId}/workspace`)).modules.find((m: any) => m.code === 'finance');
+    const view = ok(await operator.get(`/platform/tenants/${tenantId}/workspace`)).modules.find((m: any) => m.code === 'treasury');
     assert.deepEqual([view.in_plan, view.override, view.enabled], [false, true, true]);
-    ok(await operator.put(`/platform/tenants/${tenantId}/modules/finance`, { enabled: null, reason: 'Pilot ended' }));
-    assert.ok(ok(await admin.get('/org/status')).locked_modules.includes('finance'));
-    ok(await setPlan(['accounts', 'analytics', 'automation', 'banking', 'connectors', 'copilot', 'corporate', 'finance', 'risk']));
+    ok(await operator.put(`/platform/tenants/${tenantId}/modules/treasury`, { enabled: null, reason: 'Pilot ended' }));
+    assert.ok(ok(await admin.get('/org/status')).locked_modules.includes('treasury'));
+    ok(await setPlan(['data', 'accounting', 'financial-statements', 'analysis', 'fpa', 'treasury', 'corporate-finance', 'investment-banking', 'risk', 'intelligence', 'automation']));
     assert.deepEqual(ok(await admin.get('/org/status')).locked_modules, []);
   });
 

@@ -80,21 +80,8 @@ export class CorporateService {
       if (a.new_debt_rate === undefined && a.debt_interest_rate !== undefined) a.new_debt_rate = a.debt_interest_rate;
       if (a.equity_issue_price === undefined && a.issue_price !== undefined) a.equity_issue_price = a.issue_price;
       if (a.existing_ebit === undefined && a.expected_ebit !== undefined) a.existing_ebit = a.expected_ebit;
-      if (a.return_on_new_capital === undefined) a.return_on_new_capital = '0';
-    } else if (engine === 'EVA') {
-      if (a.ebit === undefined && a.nopat !== undefined) {
-        const taxPct = Number(a.tax_rate ?? 0) / 100;
-        const nopatVal = Number(a.nopat);
-        a.tax_rate = a.tax_rate ?? '0';
-        a.ebit = taxPct < 1 ? String(nopatVal / (1 - taxPct)) : String(nopatVal);
-        if (a.total_debt === undefined && a.invested_capital !== undefined) {
-          const beq = Number(a.book_equity ?? 0);
-          a.total_debt = String(Number(a.invested_capital) - beq);
-          a.book_equity = a.book_equity ?? '0';
-          a.cash = a.cash ?? '0';
-        }
-      }
     }
+    // EVA takes nopat and invested_capital as they are; the engine reads them directly.
     return a;
   }
 
@@ -106,6 +93,11 @@ export class CorporateService {
     if (problem) throw new HttpException(problem, 403);
     const engine = kind.engine_code === 'CAP_STRUCTURE' ? 'CAPITAL_STRUCTURE' : kind.engine_code;
     const normalized = this.normalizeAssumptions(engine, assumptions);
+    // Valuation sensitivity steps are a platform setting (percent moves of the median multiple), never built into the engine.
+    const [shifts] = await this.db.query("SELECT value FROM platform_settings WHERE setting_key = 'valuation_sensitivity_shifts'");
+    if (shifts?.value) normalized.sensitivity_shifts = String(shifts.value).split(',');
+    const [grid] = await this.db.query("SELECT value FROM platform_settings WHERE setting_key = 'ebit_eps_grid_steps'");
+    if (grid?.value) normalized.ebit_grid_steps = String(grid.value).split(',');
     const result = await this.calc.call('/v1/corporate/model', { engine, assumptions: normalized });
     await recordUsage(this.db, actor.tenantId, 'MODEL_CALCULATIONS', 1, { userId: actor.id, subjectType: 'model_kind', subjectId: kindCode });
     if (!result.valid) throw new UnprocessableEntityException(result.message);
@@ -247,21 +239,22 @@ export class CorporateService {
     const comps = peers('comps');
     const precedents = peers('precedents');
     const target = comps?.target ?? precedents?.target ?? null;
+    const stat = (detail: any, code: string) => detail?.stats.find((s: any) => s.code === code) ?? null;
     const blend = methods.length ? await this.calc.call('/v1/corporate/blend', {
       methods: methods.map((m) => ({ key: m.id, ...m.result.valuation, weight: m.blend_weight })),
       offer: deal?.indicative_value ?? null,
       metrics: Object.fromEntries(['ebitda', 'revenue'].filter((k) => target?.[k]).map((k) => [k, target[k]])),
       shares: methods.map((m) => m.assumptions.shares_outstanding).find((v) => v && Number(v) > 0) ?? null,
+      peer_ebitda_median: stat(comps, 'ev_ebitda')?.median ?? null,
     }) : null;
     const dcf = methods.find((m) => m.kind_code === 'dcf');
-    const stat = (detail: any, code: string) => detail?.stats.find((s: any) => s.code === code) ?? null;
     return {
       entity: entity.name, currency: entity.functional_currency, deal,
       methods: methods.map((m, i) => ({
         id: m.id, name: m.name, kind_code: m.kind_code, method: m.method, version: m.version_no, saved_at: m.created_at, weight_set: m.blend_weight !== null,
         valuation: m.result.valuation, ...(blend?.valid ? blend.methods[i] : {}),
       })),
-      blend: blend?.valid ? { blended: blend.blended, spread: blend.spread, offer: blend.offer, equal_weights: blend.equal_weights, implied_multiples: blend.implied_multiples, per_share: blend.per_share } : null,
+      blend: blend?.valid ? { blended: blend.blended, spread: blend.spread, offer: blend.offer, equal_weights: blend.equal_weights, implied_multiples: blend.implied_multiples, per_share: blend.per_share, vs_peer_ebitda_median: blend.vs_peer_ebitda_median } : null,
       blend_problem: blend && !blend.valid ? blend.message : null,
       per_share: rows.filter((r) => !r.result?.valuation).map((r) => ({ id: r.id, name: r.name, method: r.method, range: r.result?.range ?? null })),
       target,
@@ -329,34 +322,22 @@ export class CorporateService {
       };
     }
 
-    const m = report.measures ?? {};
-    const rev = Number(m.revenue ?? 0);
-    const cogs = Number(m.cogs ?? 0);
-    const opex = Number(m.opex ?? 0);
-    const ebit = Number(m.ebit ?? 0);
-    const da = Number(m.depreciation ?? 0);
-    const ni = Number(m.net_income ?? 0);
-    const interest = Number(m.finance_cost ?? 0);
-    const tax = Number(m.tax ?? 0);
-    const pbt = Number(m.profit_before_tax ?? 0);
-    const debt = Number(m.total_debt ?? 0);
-    const cash = Number(m.cash ?? 0);
-    const sti = Number(m.short_term_investments ?? 0);
-    const netDebt = debt - cash - sti;
-    const bookEq = Number(m.total_equity ?? 0);
-    const ta = Number(m.total_assets ?? 0);
-    const mktCap = Number(assump.share_price) * Number(assump.shares_outstanding);
-    const taxPct = pbt > 0 ? (tax / pbt) * 100 : 0;
-    const preTaxKdPct = debt > 0 ? (interest / debt) * 100 : 0;
-    const rfPct = Number(assump.risk_free_rate) * 100;
-    const beta = Number(assump.equity_beta);
-    const erpPct = Number(assump.equity_risk_premium) * 100;
-    const termGPct = Number(assump.terminal_growth_rate) * 100;
+    // The engine draws every model's assumptions from the ledger measures and these assumptions; a model whose inputs
+    // are missing comes back skipped with the reason. Nothing is calculated here.
+    const decimal = (v: unknown) => (v === null || v === undefined || v === '' ? null : String(v));
+    const keys = ['share_price', 'shares_outstanding', 'risk_free_rate', 'equity_beta', 'equity_risk_premium', 'terminal_growth_rate',
+      'revenue_growth_y1', 'capex_pct_revenue', 'growth_fade_pp'];
+    const plan = await this.calc.call('/v1/corporate/bootstrap', {
+      measures: Object.fromEntries(Object.entries(report.measures ?? {}).map(([k, v]) => [k, decimal(v)])),
+      assumptions: Object.fromEntries(keys.map((k) => [k, decimal(assump?.[k])])),
+      forecast_years: Math.trunc(await getSetting(this.db, 'dcf_bootstrap_years')),
+    });
 
     const saveOrVersion = async (kind: string, name: string, assumptions: Record<string, any>) => {
       const [existing] = await this.db.query(
-        'SELECT id FROM finance_models WHERE tenant_id = ? AND entity_id = ? AND kind_code = ? AND name = ?',
-        [actor.tenantId, entity.id, kind, name],
+        // Matched by kind and period, so a model refreshed before keeps its name and gains a version.
+        "SELECT id FROM finance_models WHERE tenant_id = ? AND entity_id = ? AND kind_code = ? AND name LIKE CONCAT('% — ', ?) ORDER BY created_at LIMIT 1",
+        [actor.tenantId, entity.id, kind, period.name],
       );
       if (existing) {
         const res = await this.addVersion(actor, existing.id, { assumptions, note: `Refreshed from ${period.name} actuals` });
@@ -365,92 +346,12 @@ export class CorporateService {
       const res = await this.create(actor, { entityId: entity.id, kind, name, assumptions });
       return { id: res.id, kind, name, version: 1, summary: res.result.summary };
     };
-
+    const kindNames = new Map((await this.db.query('SELECT code, label FROM model_kinds')).map((k: any) => [k.code, k.label]));
     const modelsOut: any[] = [];
-    const waccRes = await saveOrVersion('wacc', `WACC — ${period.name}`, {
-      risk_free_rate: String(rfPct),
-      beta: String(beta),
-      equity_risk_premium: String(erpPct),
-      pre_tax_cost_of_debt: String(preTaxKdPct.toFixed(4)),
-      tax_rate: String(taxPct.toFixed(4)),
-      equity_value: String(mktCap),
-      debt_value: String(debt),
-    });
-    modelsOut.push(waccRes);
-
-    const waccFigure = waccRes.summary?.find((f: any) => f.label === 'WACC')?.value;
-    const waccPct = waccFigure ? Number(waccFigure) : (rfPct + beta * erpPct);
-
-    if (bookEq > 0 && mktCap > 0) {
-      modelsOut.push(await saveOrVersion('capital-structure', `Capital Structure — ${period.name}`, {
-        total_debt: String(debt),
-        book_equity: String(bookEq),
-        market_equity: String(mktCap),
-        risk_free_rate: String(rfPct),
-        levered_beta: String(beta),
-        equity_risk_premium: String(erpPct),
-        tax_rate: String(taxPct.toFixed(4)),
-      }));
+    for (const model of plan.models) {
+      modelsOut.push(await saveOrVersion(model.kind, `${kindNames.get(model.kind) ?? model.kind} — ${period.name}`, model.assumptions));
     }
-
-    if ((debt + bookEq - cash - sti) > 0) {
-      modelsOut.push(await saveOrVersion('eva', `EVA & MVA — ${period.name}`, {
-        ebit: String(ebit),
-        tax_rate: String(taxPct.toFixed(4)),
-        total_debt: String(debt),
-        book_equity: String(bookEq),
-        cash: String(cash),
-        short_term_investments: String(sti),
-        wacc: String(waccPct),
-        net_income: String(ni),
-        total_assets: String(ta),
-        market_cap: String(mktCap),
-      }));
-    }
-
-    if (
-      rev > 0
-      && assump.revenue_growth_y1 != null
-      && assump.capex_pct_revenue != null
-      && waccPct > termGPct
-    ) {
-      const g1 = Number(assump.revenue_growth_y1);
-      const fade = Number(assump.growth_fade_pp ?? 0);
-      const termG = Number(assump.terminal_growth_rate);
-      const capexPct = Number(assump.capex_pct_revenue);
-      const gm = rev > 0 ? (rev - cogs) / rev : 0;
-      const opexPct = rev > 0 ? opex / rev : 0;
-      const taxRate = taxPct / 100;
-      const daPctRev = rev > 0 ? da / rev : 0;
-      const nwcPctRev = rev > 0 ? (Number(m.receivables ?? 0) + Number(m.inventory ?? 0) - Number(m.payables ?? 0)) / rev : 0;
-
-      const fcfs: string[] = [];
-      let prevR = rev;
-      let prevG = g1;
-      for (let yr = 1; yr <= 5; yr += 1) {
-        const g = yr === 1 ? g1 : Math.max(termG, prevG - fade);
-        const r = prevR * (1 + g);
-        const yrEbitda = r * (gm - opexPct);
-        const yrDa = r * daPctRev;
-        const yrEbit = yrEbitda - yrDa;
-        const nopat = yrEbit * (1 - taxRate);
-        const capex = r * capexPct;
-        const dNwc = (r - prevR) * nwcPctRev;
-        fcfs.push((nopat + yrDa - capex - dNwc).toFixed(4));
-        prevR = r;
-        prevG = g;
-      }
-      modelsOut.push(await saveOrVersion('dcf', `DCF — ${period.name}`, {
-        wacc: String(waccPct),
-        terminal_method: 'PERPETUITY',
-        terminal_growth: String(termGPct),
-        net_debt: String(netDebt),
-        shares_outstanding: String(assump.shares_outstanding),
-        free_cash_flows: fcfs.join(', '),
-      }));
-    }
-
-    return { status: 'COMPLETE', entity: entity.name, period: period.name, currency: entity.functional_currency, models: modelsOut };
+    return { status: plan.skipped.length ? 'PARTIAL' : 'COMPLETE', entity: entity.name, period: period.name, currency: entity.functional_currency, models: modelsOut, skipped: plan.skipped };
   }
 
   // ---- Deals ----

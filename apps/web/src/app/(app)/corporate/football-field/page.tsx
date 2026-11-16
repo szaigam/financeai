@@ -77,7 +77,7 @@ function Summary() {
     `The blended enterprise value is ${money.full(b.blended.enterprise_value)}${b.implied_multiples.ebitda ? `, ${times(b.implied_multiples.ebitda)} EBITDA` : ''}${b.implied_multiples.revenue ? ` and ${times(b.implied_multiples.revenue)} revenue` : ''}.`,
     `The blended range is ${money.full(b.blended.low)} to ${money.full(b.blended.high)} (${signedPct(b.spread.low_pct)} / ${signedPct(b.spread.high_pct)} from the blended value).`,
     `Methods run from ${money.full(b.spread.lowest)} to ${money.full(b.spread.highest)} of enterprise value; ${b.equal_weights ? 'they are weighted equally' : `the largest weight is ${methods.reduce((a, m) => (Number(m.weight) > Number(a.weight) ? m : a)).method} at ${pct(methods.reduce((a, m) => (Number(m.weight) > Number(a.weight) ? m : a)).weight)}`}.`,
-    ...(s.multiples.peer_median && b.implied_multiples.ebitda ? [`At ${times(b.implied_multiples.ebitda)} EBITDA the blend is ${signedPct(((Number(b.implied_multiples.ebitda) / Number(s.multiples.peer_median) - 1) * 100).toFixed(2))} against the peer median of ${times(s.multiples.peer_median)}.`] : []),
+    ...(b.vs_peer_ebitda_median !== null && b.vs_peer_ebitda_median !== undefined ? [`At ${times(b.implied_multiples.ebitda)} EBITDA the blend is ${signedPct(b.vs_peer_ebitda_median)} against the peer median of ${times(s.multiples.peer_median)}.`] : []),
     ...(s.dcf?.terminal_share ? [`Terminal value is ${pct(s.dcf.terminal_share)} of the DCF value.`] : []),
   ] : [];
 
@@ -273,10 +273,10 @@ function Summary() {
                 <div className="flex items-center justify-between text-[13px]">
                   <span className="flex items-center gap-2 text-slate-600">
                     <span className="flex size-5 items-center justify-center rounded-full bg-rose-50 text-rose-600"><ArrowDown size={12} strokeWidth={2.5} /></span>
-                    Net Debt
+                    Net debt and other claims
                   </span>
                   <span className="font-bold tabular text-rose-600">
-                    {money.compact(Number(b.blended.enterprise_value) - Number(b.blended.equity_value))}
+                    {b.blended.bridge == null ? '—' : money.compact(Number(b.blended.bridge))}
                   </span>
                 </div>
               </div>

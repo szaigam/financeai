@@ -152,64 +152,52 @@ function rangeSentence(d: any, full: (v: string) => string) {
   return `Applying the peer medians implies an enterprise value of ${full(d.enterprise_value.mid)}, within an interquartile range of ${full(d.enterprise_value.low)} to ${full(d.enterprise_value.high)}, and equity of ${full(d.equity_value.mid)} after net debt.`;
 }
 
-// ---- Dynamic Sensitivity Matrix for Valuation Impact ----
+// ---- Sensitivity matrix: read from the engine ----
+// The engine moves each median multiple by the configured steps (platform setting valuation_sensitivity_shifts) and gives
+// enterprise value, equity value and value per share for each. Nothing is calculated here.
 function ValuationSensitivityMatrix({ d, money }: { d: any; money: ReturnType<typeof useMoney> }) {
-  const shifts = [-0.20, -0.10, 0, 0.10, 0.20];
-  const netDebtNum = Number(d.net_debt || 0);
-  const sharesNum = Number(d.shares_outstanding || d.shares || 0);
-
+  const sens = d.sensitivity as null | {
+    shifts: string[];
+    rows: { code: string; label: string; multiple: string; cells: { enterprise_value: string; equity_value: string; per_share: string | null }[] }[];
+    composite: { enterprise_value: string; equity_value: string; per_share: string | null }[];
+  };
+  if (!sens) {
+    return <Card><p className="p-4 text-[13px] text-ink-2">Save the model again under Model &amp; Assumptions to calculate the sensitivity for this version.</p></Card>;
+  }
+  const isBase = (s: string) => Number(s) === 0;
   return (
     <div className="space-y-4">
-      <Panel title="Valuation Sensitivity Matrix (Multiple Expansion / Contraction)" icon={TrendingUp} info="Calculates implied Enterprise Value, Equity Value, and implied per-share price across ±10% and ±20% shifts in median peer multiples.">
+      <Panel title="Valuation sensitivity (multiple expansion / contraction)" icon={TrendingUp} info="Each median peer multiple moved by the configured percentages, with the implied enterprise value, equity value and value per share.">
         <div className="overflow-x-auto">
           <table className="fin-table text-[13px]">
             <thead>
               <tr>
-                <th>Multiple Applied</th>
-                {shifts.map((s) => (
-                  <th key={s} className="num text-center">
-                    {s === 0 ? <span className="text-[#2563eb] font-bold">Base (Median)</span> : `${s > 0 ? '+' : ''}${(s * 100).toFixed(0)}%`}
-                  </th>
+                <th>Multiple applied</th>
+                {sens.shifts.map((s) => (
+                  <th key={s} className="num text-center">{isBase(s) ? <span className="text-[#2563eb] font-bold">Base (median)</span> : signedPct(s)}</th>
                 ))}
               </tr>
             </thead>
             <tbody>
-              {d.implied.map((x: any) => {
-                const baseMultiple = Number(x.multiple || 0);
-                const targetMetric = Number(x.metric || 0);
-                return (
-                  <tr key={x.code}>
-                    <td className="font-semibold text-slate-800">
-                      {x.label} <span className="text-slate-500 font-normal">({times(x.multiple)})</span>
+              {sens.rows.map((row) => (
+                <tr key={row.code}>
+                  <td className="font-semibold text-slate-800">{row.label} <span className="text-slate-500 font-normal">({times(row.multiple)})</span></td>
+                  {row.cells.map((c, i) => (
+                    <td key={sens.shifts[i]} className={`num tabular ${isBase(sens.shifts[i]) ? 'bg-blue-50/60 font-bold text-[#2563eb]' : ''}`}>
+                      <div className="text-[13px] font-semibold">{money.compact(Number(c.enterprise_value))}</div>
+                      <div className="text-[11px] text-slate-500">Eq: {money.compact(Number(c.equity_value))}{c.per_share !== null ? ` · ${money.full(c.per_share)}/sh` : ''}</div>
                     </td>
-                    {shifts.map((s) => {
-                      const shiftedMultiple = baseMultiple * (1 + s);
-                      const impliedEV = targetMetric * shiftedMultiple;
-                      const impliedEquity = Math.max(0, impliedEV - netDebtNum);
-                      const perShare = sharesNum > 0 ? impliedEquity / sharesNum : null;
-                      return (
-                        <td key={s} className={`num tabular ${s === 0 ? 'bg-blue-50/60 font-bold text-[#2563eb]' : ''}`}>
-                          <div className="text-[13px] font-semibold">{money.compact(impliedEV)}</div>
-                          <div className="text-[11px] text-slate-500">Eq: {money.compact(impliedEquity)}{perShare ? ` · ${money.full(String(perShare.toFixed(2)))}/sh` : ''}</div>
-                        </td>
-                      );
-                    })}
-                  </tr>
-                );
-              })}
+                  ))}
+                </tr>
+              ))}
               <tr className="bg-slate-50 font-bold border-t-2 border-slate-200">
-                <td className="text-[#2563eb]">Composite Implied EV</td>
-                {shifts.map((s) => {
-                  const baseEV = Number(d.enterprise_value.mid || 0);
-                  const shiftedEV = baseEV * (1 + s);
-                  const shiftedEq = Math.max(0, shiftedEV - netDebtNum);
-                  return (
-                    <td key={s} className={`num tabular ${s === 0 ? 'bg-blue-100/70 font-extrabold text-[#2563eb]' : 'text-slate-900'}`}>
-                      <div className="text-[14px]">{money.compact(shiftedEV)}</div>
-                      <div className="text-[11px] text-slate-600">Eq: {money.compact(shiftedEq)}</div>
-                    </td>
-                  );
-                })}
+                <td className="text-[#2563eb]">Composite implied EV</td>
+                {sens.composite.map((c, i) => (
+                  <td key={sens.shifts[i]} className={`num tabular ${isBase(sens.shifts[i]) ? 'bg-blue-100/70 font-extrabold text-[#2563eb]' : 'text-slate-900'}`}>
+                    <div className="text-[14px]">{money.compact(Number(c.enterprise_value))}</div>
+                    <div className="text-[11px] text-slate-600">Eq: {money.compact(Number(c.equity_value))}</div>
+                  </td>
+                ))}
               </tr>
             </tbody>
           </table>

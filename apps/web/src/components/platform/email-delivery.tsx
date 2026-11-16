@@ -16,13 +16,13 @@ export function EmailAndDelivery() {
   const [providerForm, setProviderForm] = useState({
     id: '',
     label: '',
-    adapter: 'smtp' as const,
+    adapter: 'sendgrid' as string,
     host: '',
     port: 587,
     username: '',
     password: '',
-    fromAddress: 'notifications@finai.com',
-    fromName: 'FinAI Platform Support',
+    fromAddress: '',
+    fromName: '',
     isEnabled: true,
     isDefault: false,
   });
@@ -94,7 +94,7 @@ export function EmailAndDelivery() {
           <div className="flex justify-between items-center">
             <div>
               <p className="font-semibold text-ink">Enterprise Mail Dispatcher Adapters</p>
-              <p className="text-xs text-ink-2">Configure SMTP relay, SendGrid, Amazon SES, or internal mock dispatchers for transactional messaging.</p>
+              <p className="text-xs text-ink-2">Configure the provider that sends transactional email. SendGrid and Resend send; the API key goes in the password field.</p>
             </div>
             <button onClick={() => setShowNewProvider(true)} className="btn btn-primary btn-sm">
               + Add Email Provider
@@ -152,11 +152,10 @@ export function EmailAndDelivery() {
                   value={providerForm.adapter}
                   onChange={(e) => setProviderForm({ ...providerForm, adapter: e.target.value as any })}
                 >
-                  <option value="smtp">SMTP Relay (Standard RFC 5321)</option>
+                  <option value="smtp">SMTP relay (sending not available in this build)</option>
                   <option value="sendgrid">SendGrid API</option>
-                  <option value="ses">Amazon SES</option>
+                  <option value="ses">Amazon SES (sending not available in this build)</option>
                   <option value="resend">Resend API</option>
-                  <option value="mock">Local Mock (Console Dispatch)</option>
                 </select>
               </div>
               <div className="grid grid-cols-3 gap-2">

@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { Public } from '../../auth/auth.js';
 import { config } from '../../config.js';
 import { DB, type Db, getSetting, timestamp } from '../../db/db.js';
-import { parse, patchOf } from '../../http.js';
+import { parse, patchOf, providerNotConfigured } from '../../http.js';
 import { audit } from '../../ledger/entities.js';
 import { operatorAudit } from './billing-rules.js';
 import { seal, sha256, unseal } from './crypto.js';
@@ -26,13 +26,13 @@ const ImpersonationRequestBody = z.object({
 const EmailProviderBody = z.object({
   id: z.string().regex(/^[a-z0-9_-]{2,32}$/),
   label: z.string().min(1).max(64),
-  adapter: z.enum(['smtp', 'sendgrid', 'ses', 'resend', 'mock']).default('mock'),
+  adapter: z.enum(['smtp', 'sendgrid', 'ses', 'resend']),
   host: z.string().max(255).nullable().optional(),
   port: z.number().int().min(1).max(65535).default(587),
   username: z.string().max(255).nullable().optional(),
   password: z.string().max(255).optional(),
-  fromAddress: z.string().email().default('notifications@finai.com'),
-  fromName: z.string().min(1).max(128).default('FinAI Platform'),
+  fromAddress: z.string().email(),
+  fromName: z.string().min(1).max(128),
   isEnabled: z.boolean().default(true),
   isDefault: z.boolean().default(true),
 });
@@ -291,31 +291,51 @@ export class PlatformGovernanceService {
     return { ok: true };
   }
 
+  /**
+   * Sends a template through a configured provider. SendGrid and Resend are called over HTTPS with the API key kept
+   * (sealed) as the provider password. SMTP and SES need a mail library this build does not include, so they are refused
+   * rather than logged as sent. The log says SENT only when the provider accepted the message.
+   */
   async sendTestEmail(operator: Operator, input: z.infer<typeof SendTestEmailBody>) {
     const [tpl] = await this.db.query('SELECT * FROM email_templates WHERE code = ?', [input.templateCode]);
     if (!tpl) throw new NotFoundException(`Template '${input.templateCode}' not found.`);
-
-    const [provider] = await this.db.query('SELECT * FROM platform_email_providers WHERE id = ?', [input.providerCode]);
+    const [provider] = await this.db.query('SELECT * FROM platform_email_providers WHERE id = ? AND is_enabled = 1', [input.providerCode]);
+    if (!provider) throw new NotFoundException('No enabled email provider with that id.');
+    const key = provider.password_enc ? unseal(provider.password_enc) : '';
+    const endpoints: Record<string, (subject: string, html: string) => Promise<Response>> = {
+      sendgrid: (subject, html) => fetch('https://api.sendgrid.com/v3/mail/send', {
+        method: 'POST', signal: AbortSignal.timeout(15_000), headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ personalizations: [{ to: [{ email: input.recipientEmail }] }], from: { email: provider.from_address, name: provider.from_name }, subject, content: [{ type: 'text/html', value: html }] }),
+      }),
+      resend: (subject, html) => fetch('https://api.resend.com/emails', {
+        method: 'POST', signal: AbortSignal.timeout(15_000), headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ from: `${provider.from_name} <${provider.from_address}>`, to: [input.recipientEmail], subject, html }),
+      }),
+    };
+    const send = endpoints[provider.adapter];
+    if (!send) providerNotConfigured(`Email through ${provider.adapter}`, 'Use a SendGrid or Resend provider; SMTP and SES are not available in this build.');
+    if (!key) providerNotConfigured(`Email provider ${provider.label}`, 'Save the provider API key as its password.');
+    // Placeholders are filled with labelled test values, never with invented customer data.
+    const fill = (text: string) => text.replace(/{{(w+)}}/g, (_m: string, name: string) => `[test ${name}]`);
+    const subject = `[Test] ${fill(tpl.subject)}`;
+    let status = 'FAILED';
+    let detail: string | null = null;
+    try {
+      const res = await send(subject, fill(tpl.html_body));
+      status = res.ok ? 'SENT' : 'FAILED';
+      if (!res.ok) detail = `${provider.adapter} answered ${res.status}`;
+    } catch (e: any) {
+      detail = String(e?.message ?? e).slice(0, 200);
+    }
     const logId = randomUUID();
-    const now = timestamp();
-
-    // Render sample variables
-    const renderedSubject = tpl.subject.replace(/\{\{name\}\}/g, 'Valued FinAI Customer').replace(/\{\{invoice_number\}\}/g, 'INV-2026-TEST');
-
     await this.db.tx(async (tx) => {
       await tx.run(
-        `INSERT INTO email_delivery_logs (id, tenant_id, recipient_email, template_code, subject, status, provider_code, sent_at)
-         VALUES (?, NULL, ?, ?, ?, 'SENT', ?, ?)`,
-        [logId, input.recipientEmail, input.templateCode, renderedSubject, provider?.id ?? 'mock', now]
+        `INSERT INTO email_delivery_logs (id, tenant_id, recipient_email, template_code, subject, status, provider_code, sent_at) VALUES (?, NULL, ?, ?, ?, ?, ?, ?)`,
+        [logId, input.recipientEmail, input.templateCode, subject.slice(0, 255), status, provider.id, timestamp()],
       );
-      await operatorAudit(tx, operator, 'email.test_sent', 'email_delivery_log', logId, {
-        recipient: input.recipientEmail,
-        template: input.templateCode,
-        provider: provider?.id ?? 'mock'
-      });
+      await operatorAudit(tx, operator, 'email.test_' + status.toLowerCase(), 'email_delivery_log', logId, { recipient: input.recipientEmail, template: input.templateCode, provider: provider.id, detail });
     });
-
-    return { ok: true, log_id: logId, recipient: input.recipientEmail, status: 'SENT' };
+    return { ok: status === 'SENT', log_id: logId, recipient: input.recipientEmail, status, detail };
   }
 
   async emailDeliveryLogs() {

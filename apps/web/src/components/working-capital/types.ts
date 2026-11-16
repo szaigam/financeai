@@ -53,6 +53,8 @@ export interface WorkingCapitalReportData {
   receivables_check: SubledgerReconciliationCheck;
   payables_check: SubledgerReconciliationCheck;
   as_of: string;
+  /** From the engine: opening to closing working capital, reconciled; null when a figure it needs is missing. */
+  working_capital_bridge?: { step: string; amount: string; kind: 'total' | 'change' | 'final' }[] | null;
 }
 
 export interface TrendMonthItem {

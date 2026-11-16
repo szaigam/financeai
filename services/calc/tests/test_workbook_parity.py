@@ -236,6 +236,7 @@ def test_planning_f03_f10_f05_f11_parity():
         base_retained_earnings="845750", base_share_capital="75000",
         terminal_growth="0.04", depreciation_rate="0.07", tax_rate="0.25", payout_ratio="0",
         scheduled_debt_repayment="100000", shares_outstanding="100000",
+        tornado_shift_pct="10", grid_growth_pct=["0", "10", "20", "30", "40"], grid_margin_steps_pp=["-4", "-2", "0", "2", "4"],  # the workbook's F11 design
         scenarios={
             "BASE": {"rev_growth_y1": "0.20", "growth_fade": "0.03", "gross_margin": "0.54", "sm_pct": "0.079", "rd_pct": "0.039", "ga_pct": "0.056", "capex_pct": "0.03", "dso": "55", "dio": "23", "dpo": "18", "interest_rate": "0.05"},
             "BEST": {"rev_growth_y1": "0.28", "growth_fade": "0.03", "gross_margin": "0.56", "sm_pct": "0.075", "rd_pct": "0.039", "ga_pct": "0.052", "capex_pct": "0.035", "dso": "50", "dio": "20", "dpo": "20", "interest_rate": "0.045"},
@@ -270,11 +271,13 @@ def test_assurance_r07_r08_and_anomalies_r09_parity():
     assert r08["explain_count"] == 6
 
     r07 = assurance.audit_materiality(assurance.AuditMaterialityRequest(
-        profit_before_tax="501000", net_income="375750", pp_additions="50000",
+        profit_before_tax="501000", net_income="375750", tax_expense="125250",  # 25%, as R09
+        materiality_pct="0.05", pm_pct="0.75", trivial_pct="0.05",
+        current_ppe="45000", prior_ppe="0",  # additions 45,000 + depreciation 5,000 = 50,000
         prior_depreciation="5000", current_depreciation="5000", depreciation_rate="0.10",
         ar_prior="180000", ar_balance="230000", ar_ecl_provision="0", suggested_ecl_amount="10005",
         share_capital_change="60000", shares_prior="100000", shares_current="100000",
-        interest_expense="49500", avg_debt="1044625", stated_interest_rate="0.05",
+        interest_expense="49500", current_debt="989250", prior_debt="1100000", facility_rates=["5"],  # average 1,044,625
         sti_balance="900000", sti_income="0", sti_yield="0.04",
     ))
     assert r07["overall_materiality"] == "25050.0000"
@@ -296,3 +299,38 @@ def test_assurance_r07_r08_and_anomalies_r09_parity():
     assert r09["movements"][0]["status"] == "Investigate"
     assert r09["consistency_checks"][0]["status"] == "Investigate"
     assert r09["consistency_checks"][1]["status"] == "OK"
+
+
+def test_audit_materiality_assumes_no_depreciation_rate_or_benchmark():
+    req = dict(profit_before_tax="501000", net_income="375750", tax_expense="125250", materiality_pct="0.05", pm_pct="0.75", trivial_pct="0.05",
+               current_ppe="45000", prior_ppe="0", prior_depreciation="5000", current_depreciation="5000")
+    out = assurance.audit_materiality(assurance.AuditMaterialityRequest(**req))
+    fa = next(f for f in out["findings"] if f["code"] == "AF-FA")
+    # Without a depreciation rate the finding is raised for review but not sized on an assumed 10%.
+    assert fa["impact"] == "0.0000" and fa["status"] == "Review" and "depreciation rate" in fa["description"]
+    assert out["effective_tax_rate"] == "25.00"
+    try:
+        assurance.AuditMaterialityRequest(**{k: v for k, v in req.items() if k != "materiality_pct"})
+        raise AssertionError("materiality must be supplied")
+    except Exception as e:  # pydantic validation error
+        assert "materiality_pct" in str(e)
+
+
+def test_scenarios_are_built_from_configured_rules_and_user_values():
+    base = {"rev_growth_y1": "0.20", "growth_fade": "0.03", "gross_margin": "0.94", "sm_pct": "0.079", "rd_pct": "0.039", "ga_pct": "0.05",
+            "capex_pct": "0.03", "dso": "55", "dio": "23", "dpo": "18", "interest_rate": "0.05"}
+    req = dict(base_revenue="1000", base_depreciable_ppe="100", base_total_debt="0", base_cash="100", base_ar="50", base_inventory="10", base_ap="10",
+               base_retained_earnings="100", base_share_capital="10", terminal_growth="0.02", depreciation_rate="0.1", tax_rate="0.25",
+               tornado_shift_pct="10", grid_growth_pct=["0"], grid_margin_steps_pp=["0"], scenarios={"BASE": base})
+    shocks = [{"scenario": "BEST", "driver": "gross_margin", "method": "ADD", "value": "0.02", "cap": "0.95"},
+              {"scenario": "BEST", "driver": "ga_pct", "method": "MULTIPLY", "value": "0.9"},
+              {"scenario": "WORST", "driver": "rev_growth_y1", "method": "ADD", "value": "-0.05"}]
+    out = planning.scenario_suite(planning.ScenarioSuiteRequest(**req, shocks=shocks, overrides={"WORST": {"dso": "70"}}, active_scenario="BEST"))
+    assert set(out["scenario_y1_comparison"]) == {"BASE", "BEST", "WORST"}
+    # BEST revenue Y1 is unchanged (growth not shocked); its margin is capped at 95%, not 96%.
+    best = planning.scenario_suite(planning.ScenarioSuiteRequest(**req, shocks=shocks, active_scenario="BEST"))
+    assert best["projection"][0]["revenue"] == "1200.0000"
+    worst = planning.scenario_suite(planning.ScenarioSuiteRequest(**req, shocks=shocks, active_scenario="WORST"))
+    assert worst["projection"][0]["revenue"] == "1150.0000"  # 20% - 5 points
+    # With no rules and no user values there is only the base case: nothing is invented.
+    assert set(planning.scenario_suite(planning.ScenarioSuiteRequest(**req))["scenario_y1_comparison"]) == {"BASE"}

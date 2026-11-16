@@ -717,6 +717,18 @@ describe('imports', () => {
     assert.equal(vendors.body.error_count, 1);
     assert.equal(vendors.body.errors[0].messages.length, 2);
   });
+  it('takes what a kind does from import_kinds and settings, not from its code (migration 087)', async () => {
+    await w.db.run(`UPDATE platform_settings SET value = '15' WHERE setting_key = 'default_payment_terms_days'`);
+    const v = await send(admin, 'VENDORS', 'code,name,currency\nV9,Nine,USD\n');
+    assert.equal(v.body.status, 'VALIDATED', JSON.stringify(v.body));
+    await admin.post(`/org/imports/${v.body.id}/commit`);
+    const [party] = await w.db.query(`SELECT ledger_code, payment_terms_days FROM parties WHERE tenant_id = ? AND code = 'V9'`, [tenantId]);
+    assert.deepEqual({ ...party }, { ledger_code: 'AP', payment_terms_days: 15 });
+    await w.db.run(`UPDATE import_kinds SET required_values = 'journal_ref,narration,description' WHERE code = 'JOURNALS'`);
+    const j = await send(admin, 'JOURNALS', `journal_ref,date,narration,account_code,debit,credit\nJ9,2026-01-05,Nine,${cash.code},1,\nJ9,2026-01-05,Nine,${revenue.code},,1\n`, w.entityId);
+    assert.ok(JSON.stringify(j.body.errors).includes('description is required'));
+    await w.db.run(`UPDATE import_kinds SET required_values = 'journal_ref,narration' WHERE code = 'JOURNALS'`);
+  });
   it('refuses unbalanced opening balances, control accounts and missing periods', async () => {
     const bad = await send(admin, 'OPENING_BALANCES', `date,account_code,debit,credit\n2026-01-01,${cash.code},100.00,\n2026-01-01,${revenue.code},,90.00\n2026-01-01,${control.code},1.00,\n2031-01-01,${cash.code},5.00,5.00\n`, w.entityId);
     assert.equal(bad.status, 201);

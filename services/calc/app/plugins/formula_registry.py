@@ -65,6 +65,31 @@ class ExecuteDagRequest(BaseModel):
     basis: str = "closing"
 
 
+
+def _tax_rate(env: dict, miss: list) -> Decimal | None:
+    """Effective tax rate (tax / profit before tax). Without a positive profit before tax there is none: it is listed as
+    missing, never assumed."""
+    pbt, tax = env.get("profit_before_tax"), env.get("tax")
+    if pbt is None or tax is None or pbt <= 0:
+        miss.append("effective tax rate (needs tax and a positive profit before tax)")
+        return None
+    return tax / pbt
+
+
+def _debt_cost(env: dict, miss: list) -> Decimal | None:
+    """Finance cost over debt. With no debt the cost does not matter and is zero; with debt but no finance cost it is
+    missing, never assumed."""
+    debt, cost = env.get("total_debt"), env.get("finance_cost")
+    if debt is None:
+        miss.append("total_debt")
+        return None
+    if debt == 0:
+        return Decimal("0")
+    if cost is None:
+        miss.append("finance_cost")
+        return None
+    return cost / debt
+
 def _to_dec(v: Any) -> Decimal | None:
     if v is None or v == "":
         return None
@@ -375,9 +400,9 @@ def _exec_plugin(plugin_ref: str, extract: str | None, env: dict[str, Decimal | 
         miss = [k for k in ("min_operating_cash_days", "sti_market_yield") if env.get(k) is None] + need("cogs", "opex", "finance_cost", "tax", "cash", "short_term_investments", "total_debt")
         if miss:
             return None, None, "INCOMPLETE", miss, {}
-        pbt = env.get("profit_before_tax") or Decimal("0")
-        tax_r = (env["tax"] / pbt) if pbt > 0 else Decimal("0.25")  # type: ignore[operator]
-        eff_rate = (env["finance_cost"] / env["total_debt"]) if env["total_debt"] else Decimal("0")  # type: ignore[operator]
+        tax_r, eff_rate = _tax_rate(env, miss), _debt_cost(env, miss)
+        if miss:
+            return None, None, "INCOMPLETE", miss, {}
         res = treasury.surplus_analysis(treasury.SurplusAnalysisRequest(
             cogs=str(env["cogs"]), opex=str(env["opex"]), interest_expense=str(env["finance_cost"]),
             tax_expense=str(env["tax"]), cash=str(env["cash"]), short_term_investments=str(env["short_term_investments"]),
@@ -410,13 +435,15 @@ def _exec_plugin(plugin_ref: str, extract: str | None, env: dict[str, Decimal | 
         if miss:
             return None, None, "INCOMPLETE", miss, {}
         s0 = env["revenue"]  # type: ignore[assignment]
+        if s0 <= 0 or env.get("dividend_payout_ratio") is None:  # type: ignore[operator]
+            return None, None, "INCOMPLETE", (["revenue above zero"] if s0 <= 0 else []) + (["dividend_payout_ratio"] if env.get("dividend_payout_ratio") is None else []), {}  # type: ignore[operator]
         s1 = s0 * (Decimal("1") + g)  # type: ignore[operator]
-        margin = (env["net_income"] / s0) if s0 else Decimal("0")  # type: ignore[operator]
+        margin = env["net_income"] / s0  # type: ignore[operator]
         res = planning.afn_growth(planning.AFNGrowthRequest(
             net_income=str(env["net_income"]), equity=str(env["total_equity"]), total_assets=str(env["total_assets"]),
             short_term_investments=str(env["short_term_investments"]), payables=str(env["payables"]),
             revenue_s0=str(s0), revenue_s1=str(s1), net_margin_s1=str(margin),
-            payout_ratio=str(env.get("dividend_payout_ratio") or Decimal("0")), planned_growth=str(g),
+            payout_ratio=str(env["dividend_payout_ratio"]), planned_growth=str(g),
         ))
         key = {"sgr": "sgr_pct", "igr": "igr_pct", "afn": "afn"}.get(extract or "afn", "afn")
         return Decimal(res[key]), None, "COMPLETE", [], res
@@ -426,19 +453,20 @@ def _exec_plugin(plugin_ref: str, extract: str | None, env: dict[str, Decimal | 
         for ak in ("terminal_growth_rate", "forecast_da_rate", "scheduled_ltd_repayment", "shares_outstanding", "revenue_growth_y1"):
             if env.get(ak) is None:
                 miss.append(ak)
+        miss += need("gross_profit", "opex", "cogs") + [k for k in ("growth_fade_pp", "capex_pct_revenue", "dividend_payout_ratio") if env.get(k) is None]
+        i_rate, tax_r = _debt_cost(env, miss), _tax_rate(env, miss)
+        if not miss and (env["revenue"] <= 0 or env["cogs"] <= 0):  # type: ignore[operator]
+            miss.append("revenue and cost of sales above zero")
         if miss:
             return None, None, "INCOMPLETE", miss, {}
-        rev = env["revenue"] or Decimal("1")
-        gm = (env.get("gross_profit") or Decimal("0")) / rev
-        op_pct = (env.get("opex") or Decimal("0")) / rev
+        rev = env["revenue"]
+        gm = env["gross_profit"] / rev  # type: ignore[operator]
+        op_pct = env["opex"] / rev  # type: ignore[operator]
         days = Decimal(str(env.get("days_in_year") or 365))
         dso = (env["receivables"] / rev) * days  # type: ignore[operator]
-        cogs_v = env.get("cogs") or Decimal("1")
-        dio = (env["inventory"] / cogs_v) * days  # type: ignore[operator]
-        dpo = (env["payables"] / cogs_v) * days  # type: ignore[operator]
-        i_rate = (env["finance_cost"] / env["total_debt"]) if env.get("total_debt") and env.get("finance_cost") else Decimal("0.05")  # type: ignore[operator]
-        pbt = env.get("profit_before_tax") or Decimal("0")
-        tax_r = (env["tax"] / pbt) if pbt > 0 and env.get("tax") is not None else Decimal("0.25")  # type: ignore[operator]
+        dio = (env["inventory"] / env["cogs"]) * days  # type: ignore[operator]
+        dpo = (env["payables"] / env["cogs"]) * days  # type: ignore[operator]
+        # A company without a land account holds no land: zero is the ledger's answer, not an assumption.
         land_v = env.get("land") or Decimal("0")
         res = planning.scenario_suite(planning.ScenarioSuiteRequest(
             base_revenue=str(rev), base_depreciable_ppe=str(env["non_current_assets"] - land_v),  # type: ignore[operator]
@@ -447,16 +475,16 @@ def _exec_plugin(plugin_ref: str, extract: str | None, env: dict[str, Decimal | 
             base_inventory=str(env["inventory"]), base_ap=str(env["payables"]),
             base_retained_earnings=str(env["retained_earnings"]), base_share_capital=str(env["share_capital"]),
             terminal_growth=str(env["terminal_growth_rate"]), depreciation_rate=str(env["forecast_da_rate"]),
-            tax_rate=str(tax_r), payout_ratio=str(env.get("dividend_payout_ratio") or Decimal("0")),
+            tax_rate=str(tax_r), payout_ratio=str(env["dividend_payout_ratio"]),
             scheduled_debt_repayment=str(env["scheduled_ltd_repayment"]), shares_outstanding=str(env["shares_outstanding"]),
             days_in_year=int(days),
             scenarios={
                 "BASE": {
                     "rev_growth_y1": str(env["revenue_growth_y1"]),
-                    "growth_fade": str(env.get("growth_fade_pp") or Decimal("0.03")),
+                    "growth_fade": str(env["growth_fade_pp"]),
                     "gross_margin": str(gm),
                     "sm_pct": str(op_pct), "rd_pct": "0", "ga_pct": "0",
-                    "capex_pct": str(env.get("capex_pct_revenue") or Decimal("0.03")),
+                    "capex_pct": str(env["capex_pct_revenue"]),
                     "dso": str(dso), "dio": str(dio), "dpo": str(dpo), "interest_rate": str(i_rate),
                 }
             },
@@ -465,11 +493,10 @@ def _exec_plugin(plugin_ref: str, extract: str | None, env: dict[str, Decimal | 
 
     if plugin_ref == "corporate.wacc":
         miss = need("market_cap", "total_debt") + [k for k in ("risk_free_rate", "equity_beta", "equity_risk_premium") if env.get(k) is None]
+        tax_r, kd = _tax_rate(env, miss), _debt_cost(env, miss)
         if miss:
             return None, None, "INCOMPLETE", miss, {}
-        pbt = env.get("profit_before_tax") or Decimal("0")
-        tax_pct = ((env["tax"] / pbt) * 100) if pbt > 0 and env.get("tax") is not None else Decimal("25")  # type: ignore[operator]
-        kd_pct = ((env["finance_cost"] / env["total_debt"]) * 100) if env["total_debt"] and env.get("finance_cost") is not None else Decimal("5")  # type: ignore[operator]
+        tax_pct, kd_pct = tax_r * 100, kd * 100  # type: ignore[operator]
         res = corporate.run_model(corporate.ModelRequest(engine="WACC", assumptions={
             "risk_free_rate": str(env["risk_free_rate"] * 100),  # type: ignore[operator]
             "beta": str(env["equity_beta"]),
@@ -486,10 +513,10 @@ def _exec_plugin(plugin_ref: str, extract: str | None, env: dict[str, Decimal | 
 
     if plugin_ref == "corporate.capital_structure":
         miss = need("market_cap", "total_debt", "total_equity") + [k for k in ("risk_free_rate", "equity_beta", "equity_risk_premium") if env.get(k) is None]
+        tax_r = _tax_rate(env, miss)
         if miss:
             return None, None, "INCOMPLETE", miss, {}
-        pbt = env.get("profit_before_tax") or Decimal("0")
-        tax_pct = ((env["tax"] / pbt) * 100) if pbt > 0 and env.get("tax") is not None else Decimal("25")  # type: ignore[operator]
+        tax_pct = tax_r * 100  # type: ignore[operator]
         res = corporate.run_model(corporate.ModelRequest(engine="CAPITAL_STRUCTURE", assumptions={
             "total_debt": str(env["total_debt"]),
             "book_equity": str(env["total_equity"]),
@@ -509,10 +536,10 @@ def _exec_plugin(plugin_ref: str, extract: str | None, env: dict[str, Decimal | 
         miss = need("ebit", "total_debt", "total_equity", "cash", "short_term_investments", "market_cap")
         if wacc_val is None:
             miss.append("CORP-C03-WACC")
+        tax_r = _tax_rate(env, miss)
         if miss:
             return None, None, "INCOMPLETE", miss, {}
-        pbt = env.get("profit_before_tax") or Decimal("0")
-        tax_pct = ((env["tax"] / pbt) * 100) if pbt > 0 and env.get("tax") is not None else Decimal("25")  # type: ignore[operator]
+        tax_pct = tax_r * 100  # type: ignore[operator]
         res = corporate.run_model(corporate.ModelRequest(engine="EVA", assumptions={
             "ebit": str(env["ebit"]), "tax_rate": str(tax_pct),
             "total_debt": str(env["total_debt"]), "book_equity": str(env["total_equity"]),
@@ -548,8 +575,14 @@ def _exec_plugin(plugin_ref: str, extract: str | None, env: dict[str, Decimal | 
         miss = need("revenue", "cogs", "net_income", "total_assets") + need_cmp("revenue", "cogs", "net_income", "total_assets")
         if miss:
             return None, None, "INCOMPLETE", miss, {}
-        mat = env.get("AUD-R07-MAT") or (env["profit_before_tax"] * Decimal("0.05") if env.get("profit_before_tax") is not None else Decimal("0"))
-        perf_mat = mat * Decimal("0.75")
+        # Overall materiality from R07 when it ran, else the company's percentage of profit before tax; performance
+        # materiality from the platform setting. Neither is assumed.
+        mat = env.get("AUD-R07-MAT")
+        if mat is None and env.get("audit_materiality_pct") is not None and env.get("profit_before_tax") is not None:
+            mat = env["profit_before_tax"] * env["audit_materiality_pct"]  # type: ignore[operator]
+        if mat is None or env.get("audit_performance_materiality_pct") is None:
+            return None, None, "INCOMPLETE", (["AUD-R07-MAT or audit_materiality_pct"] if mat is None else []) + (["audit_performance_materiality_pct"] if env.get("audit_performance_materiality_pct") is None else []), {}
+        perf_mat = mat * env["audit_performance_materiality_pct"]  # type: ignore[operator]
         lines = [
             {"key": k, "label": k.replace("_", " ").title(), "statement": "PL" if k in ("revenue", "cogs", "net_income") else "BS", "prior": str(g_cmp(k)), "current": str(env[k])}
             for k in ("revenue", "cogs", "net_income", "total_assets") if env.get(k) is not None and g_cmp(k) is not None

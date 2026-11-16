@@ -136,7 +136,7 @@ def test_blend_weights_by_hand():
     assert out["implied_multiples"] == {"ebitda": "12.20"}  # 488 / 40; no revenue given
     assert out["per_share"] == "36.80"  # equity 368 over 10 shares
     # EV 0.6 x 500 + 0.4 x 470 = 488. Range 0.6 x 470 + 0.4 x 450 = 462 to 0.6 x 520 + 0.4 x 490 = 508. The offer of 520 is above it.
-    assert out["blended"] == {"enterprise_value": "488.00", "equity_value": "368.00", "low": "462.00", "high": "508.00"}
+    assert out["blended"] == {"enterprise_value": "488.00", "equity_value": "368.00", "low": "462.00", "high": "508.00", "bridge": "120.00"}  # 488 - 368
     assert [m["weighted_enterprise_value"] for m in out["methods"]] == ["300.00", "188.00"]
     assert out["offer"]["position"] == "ABOVE" and out["offer"]["premium"] == "6.56"
     methods[1].weight = D(30)
@@ -419,3 +419,62 @@ def test_peer_net_margin_only_where_both_figures_are_given():
     a, b = out["detail"]["peers"]
     assert a["net_margin"] == "10.00"
     assert b["net_margin"] is None, "a missing net income is not a zero margin"
+
+
+def test_comps_sensitivity_comes_from_the_engine_and_needs_configured_steps():
+    from app.plugins.corporate import Inputs, peer_multiples
+    a = {"net_debt": "100", "shares_outstanding": "10", "target_ebitda": "50", "target_revenue": "200", "target_net_income": "20",
+         "sensitivity_shifts": ["-20", "0", "20"],
+         "peers": [{"name": "A", "enterprise_value": "1000", "equity_value": "900", "ebitda": "100", "revenue": "500", "net_income": "45"},
+                   {"name": "B", "enterprise_value": "1200", "equity_value": "1100", "ebitda": "100", "revenue": "400", "net_income": "50"}]}
+    d = peer_multiples(Inputs(a))["detail"]
+    rows = {r["code"]: r for r in d["sensitivity"]["rows"]}
+    # EV / revenue median 2.5 on revenue 200; each row uses its own metric.
+    assert [c["enterprise_value"] for c in rows["ev_revenue"]["cells"]] == ["400.00", "500.00", "600.00"]
+    # P / E median 21 on net income 20 is equity 420; enterprise value adds net debt 100.
+    assert rows["pe"]["cells"][1] == {"enterprise_value": "520.00", "equity_value": "420.00", "per_share": "42.00"}
+    assert d["sensitivity"]["composite"][1]["enterprise_value"] == d["enterprise_value"]["mid"]
+    # Equity is not floored at zero.
+    deep = peer_multiples(Inputs({**a, "net_debt": "1000"}))["detail"]["sensitivity"]
+    assert deep["rows"][0]["cells"][0]["equity_value"].startswith("-")
+    assert peer_multiples(Inputs({k: v for k, v in a.items() if k != "sensitivity_shifts"}))["detail"]["sensitivity"] is None
+
+
+def test_blend_states_the_premium_to_the_peer_median():
+    from app.plugins.corporate import BlendMethod, BlendRequest, blend
+    m = BlendMethod(key="a", enterprise_value=Decimal(600), equity_value=Decimal(500), low=Decimal(450), high=Decimal(550), bridge=Decimal(100))
+    out = blend(BlendRequest(methods=[m], metrics={"ebitda": Decimal(50)}, peer_ebitda_median=Decimal(10)))
+    assert out["vs_peer_ebitda_median"] == "20.00"  # 600 / 50 = 12x against 10x
+    assert blend(BlendRequest(methods=[m], metrics={"ebitda": Decimal(50)}))["vs_peer_ebitda_median"] is None
+
+
+def test_bootstrap_draws_models_from_actuals_and_skips_with_a_reason():
+    from app.plugins.corporate import BootstrapRequest, bootstrap
+    D = Decimal
+    m = {"revenue": D(1000), "cogs": D(600), "opex": D(200), "depreciation": D(50), "receivables": D(100), "inventory": D(80), "payables": D(60),
+         "ebit": D(150), "net_income": D(90), "profit_before_tax": D(120), "tax": D(30), "finance_cost": D(30), "total_debt": D(300), "cash": D(50),
+         "short_term_investments": D(0), "total_equity": D(500), "total_assets": D(900)}
+    a = {"share_price": D(20), "shares_outstanding": D(50), "risk_free_rate": D("0.04"), "equity_beta": D("1.2"), "equity_risk_premium": D("0.05"),
+         "terminal_growth_rate": D("0.02"), "revenue_growth_y1": D("0.1"), "capex_pct_revenue": D("0.05"), "growth_fade_pp": D("0.01")}
+    out = bootstrap(BootstrapRequest(measures=m, assumptions=a, forecast_years=5))
+    assert [x["kind"] for x in out["models"]] == ["wacc", "capital-structure", "eva", "dcf"] and out["skipped"] == []
+    wacc_in = out["models"][0]["assumptions"]
+    assert (wacc_in["tax_rate"], wacc_in["pre_tax_cost_of_debt"], wacc_in["equity_value"]) == ("25.00", "10.0", "1000")  # 30/120, 30/300, 20 x 50
+    # Year 1: revenue 1,100; EBIT 165 at 25% tax = 123.75, + D&A 55 - capex 55 - working capital (100 x 12%) 12 = 111.75.
+    dcf = out["models"][3]["assumptions"]
+    assert dcf["free_cash_flows"].split(", ")[0] == "111.7500" and len(dcf["free_cash_flows"].split(", ")) == 5
+    assert len(bootstrap(BootstrapRequest(measures=m, assumptions=a, forecast_years=3))["models"][3]["assumptions"]["free_cash_flows"].split(", ")) == 3
+    # A loss year gives no tax rate: nothing is generated on an assumed 0%, and each model says why.
+    loss = bootstrap(BootstrapRequest(measures={**m, "profit_before_tax": D(-5)}, assumptions=a, forecast_years=5))
+    assert loss["models"] == [] and all(s["reason"] for s in loss["skipped"])
+    # A missing measure is missing, not zero.
+    gap = bootstrap(BootstrapRequest(measures={**m, "inventory": None}, assumptions=a, forecast_years=5))
+    assert "dcf" in [s["kind"] for s in gap["skipped"]]
+
+
+def test_eva_takes_nopat_and_invested_capital_as_entered():
+    from app.plugins.corporate import ModelRequest, run_model
+    out = run_model(ModelRequest(engine="EVA", assumptions={"nopat": "120", "invested_capital": "1000", "wacc": "10"}))
+    figures = {f["label"]: f["value"] for f in out["summary"]}
+    assert figures["Economic value added (EVA)"] == "20.00"  # 120 - 10% x 1,000
+    assert figures["Return on equity"] is None  # no equity entered, so none rather than a ratio on zero

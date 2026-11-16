@@ -47,9 +47,12 @@ export default function CorporatePage() {
           <Link href="/admin/entities" className="font-semibold underline">Open Entities → Assumptions</Link>
         </div>
       )}
-      {boot?.status === 'COMPLETE' && (
-        <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-[13px] text-emerald-900">
+      {(boot?.status === 'COMPLETE' || boot?.status === 'PARTIAL') && (
+        <div className={`mb-4 rounded-xl border px-4 py-3 text-[13px] ${boot.status === 'COMPLETE' ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-amber-200 bg-amber-50 text-amber-900'}`}>
           <span className="font-semibold">Generated {boot.models?.length ?? 0} model(s)</span> for {boot.entity} ({boot.period}).
+          {(boot.skipped ?? []).map((s: { kind: string; reason: string }) => (
+            <p key={s.kind} className="mt-1">Not generated: {s.kind}. {s.reason}</p>
+          ))}
         </div>
       )}
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_24rem]">

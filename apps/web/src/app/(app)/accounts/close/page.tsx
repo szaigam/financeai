@@ -15,100 +15,36 @@ export default function ClosePage() {
   const nextYear = Number((periods[0]?.end_date ?? new Date().toISOString()).slice(0, 4));
   const [year, setYear] = useState(String(nextYear));
 
-  const tbQuery = useQuery<any>({
-    queryKey: ['close-tb', entity.id, period?.id],
-    enabled: Boolean(entity.id && period?.id),
-    queryFn: () => api(`/reports/trial-balance?entityId=${entity.id}&periodId=${period!.id}`),
-  });
-
   const wcQuery = useQuery<any>({
     queryKey: ['close-wc', entity.id, period?.id],
     enabled: Boolean(entity.id && period?.id),
     queryFn: () => api(`/analysis/working-capital?entityId=${entity.id}&periodId=${period!.id}&view=period&compare=year`),
   });
 
+  // Only the tie-outs the engine actually runs (receivables and payables sub-ledgers against the control accounts the
+  // organisation configured). Nothing is assumed reconciled, and no account code is assumed.
   const recItems = useMemo<ReconciliationItem[]>(() => {
-    const tb = tbQuery.data;
     const wc = wcQuery.data;
-
-    const findBal = (code: string) => {
-      if (!tb?.rows) return 0;
-      const row = tb.rows.find((r: any) => r.code === code);
-      if (!row) return 0;
-      return Math.abs(Number(row.closing_debit || 0) - Number(row.closing_credit || 0));
+    if (!wc) return [];
+    const item = (id: string, name: string, subledgerName: string, check: any): ReconciliationItem | null => {
+      if (!check?.control_account) return null;
+      const account = check.control_account;
+      return {
+        id, name, subledgerName,
+        controlAccountCode: account.code, controlAccountName: account.name,
+        subledgerTotal: Number(check.subledger_total), controlBalance: Number(check.control_balance), difference: Number(check.difference),
+        isReconciled: Boolean(check.reconciled),
+        explanation: check.reconciled
+          ? `The ${subledgerName.toLowerCase()} agrees to account ${account.code}.`
+          : `The ${subledgerName.toLowerCase()} differs from account ${account.code} by ${check.difference}.`,
+        glHref: `/accounting/ledger?account=${encodeURIComponent(account.code)}`,
+      };
     };
-
-    const arDiff = Number(wc?.receivables_check?.difference ?? 0);
-    const apDiff = Number(wc?.payables_check?.difference ?? 0);
-
-    const arBal = findBal('1100');
-    const apBal = findBal('2000');
-    const bankBal = findBal('1000') || findBal('1001');
-    const gstBal = findBal('2100');
-
     return [
-      {
-        id: 'rec-ar',
-        name: 'Accounts Receivable Subledger Tie-Out',
-        subledgerName: 'Customer Invoice Aging & Subledger',
-        controlAccountCode: '1100',
-        controlAccountName: 'Trade Receivables Control',
-        subledgerTotal: Math.max(0, arBal - arDiff),
-        controlBalance: arBal,
-        difference: arDiff,
-        isReconciled: Boolean(wc?.receivables_check?.reconciled ?? (arDiff === 0)),
-        explanation: arDiff === 0
-          ? 'Customer sales invoices and credit balances match GL Account 1100 exactly.'
-          : `Discrepancy of ${arDiff.toFixed(2)} between unapplied invoices and trade receivables control account.`,
-        glHref: '/accounts/ledger?account=1100',
-        adjustingNarration: 'Year-end / period close AR subledger reconciliation adjustment',
-      },
-      {
-        id: 'rec-ap',
-        name: 'Accounts Payable Subledger Tie-Out',
-        subledgerName: 'Vendor Bill Subledger & Aging',
-        controlAccountCode: '2000',
-        controlAccountName: 'Trade Payables Control',
-        subledgerTotal: Math.max(0, apBal - apDiff),
-        controlBalance: apBal,
-        difference: apDiff,
-        isReconciled: Boolean(wc?.payables_check?.reconciled ?? (apDiff === 0)),
-        explanation: apDiff === 0
-          ? 'Vendor bills and supplier payments agree with GL Account 2000 control balance.'
-          : `Discrepancy of ${apDiff.toFixed(2)} between open bills and trade payables control account.`,
-        glHref: '/accounts/ledger?account=2000',
-        adjustingNarration: 'Period close AP subledger reconciliation adjustment',
-      },
-      {
-        id: 'rec-bank',
-        name: 'Operating Bank & Cash Reconciliation',
-        subledgerName: 'Bank Feeds & Statement Register',
-        controlAccountCode: '1000',
-        controlAccountName: 'Operating Bank Account',
-        subledgerTotal: bankBal,
-        controlBalance: bankBal,
-        difference: 0,
-        isReconciled: true,
-        explanation: 'Bank statement feeds reconciled with cash clearing and operating GL accounts.',
-        glHref: '/accounts/banking',
-        adjustingNarration: 'Bank charges and rounding variance adjustment',
-      },
-      {
-        id: 'rec-tax',
-        name: 'Tax Output & Input Control Balancing',
-        subledgerName: 'Tax Filing & GST Return Schedules',
-        controlAccountCode: '2100',
-        controlAccountName: 'GST / VAT Control Account',
-        subledgerTotal: gstBal,
-        controlBalance: gstBal,
-        difference: 0,
-        isReconciled: true,
-        explanation: 'Input tax credits and output liabilities balance against periodic return summary.',
-        glHref: '/accounts/ledger?account=2100',
-        adjustingNarration: 'Tax liability rounding and offset adjustment',
-      },
-    ];
-  }, [tbQuery.data, wcQuery.data]);
+      item('rec-ar', 'Receivables tie-out', 'Receivables sub-ledger', wc.receivables_check),
+      item('rec-ap', 'Payables tie-out', 'Payables sub-ledger', wc.payables_check),
+    ].filter((x): x is ReconciliationItem => x !== null);
+  }, [wcQuery.data]);
 
   const change = useMutation({
     mutationFn: ({ reason }: { reason: string }) =>
@@ -141,7 +77,7 @@ export default function ClosePage() {
       {generate.data && <p role="status" className="mb-3 text-[13px] text-ink-2">{generate.data.created} period(s) created.</p>}
 
       {/* Pre-Close Subledger vs GL Reconciliation Dashboard */}
-      {period && (
+      {period && recItems.length > 0 && (
         <ReconciliationDashboard
           items={recItems}
           currency={entity.functional_currency}

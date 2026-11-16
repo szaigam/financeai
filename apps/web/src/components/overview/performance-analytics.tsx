@@ -152,7 +152,7 @@ export function PerformanceAnalytics({
       },
       {
         name: 'Taxes & Finance',
-        value: Number(comp.income_tax ?? 0) + Number(comp.finance_cost ?? 0),
+        value: Number(comp.tax_and_finance_cost ?? 0),
         children: [
           { name: 'Income Tax', value: Number(comp.income_tax ?? 0) },
           { name: 'Finance Costs', value: Number(comp.finance_cost ?? 0) },
@@ -248,11 +248,7 @@ export function PerformanceAnalytics({
           <div className="rounded-xl border border-[#E2E8F0] bg-[#F7F9FC] p-2.5">
             <span className="text-[11px] font-semibold text-[#64748B]">Sales Deductions</span>
             <p className="text-[14px] font-bold text-[#B91C1C] tabular mt-0.5">
-              {Number(current.sales_returns ?? 0) + Number(current.discounts ?? 0) === 0 ? (
-                <span className="text-[#64748B] text-[12px] font-normal">₹0.00 (Zero deductions)</span>
-              ) : (
-                <Money value={String(Number(current.sales_returns ?? 0) + Number(current.discounts ?? 0))} signed />
-              )}
+              <Money value={current.sales_deductions ?? null} signed />
             </p>
           </div>
           <div className="rounded-xl border border-[#E2E8F0] bg-[#F7F9FC] p-2.5">

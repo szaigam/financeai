@@ -144,10 +144,6 @@ export class TreasuryService implements JournalHooks {
        FROM bank_accounts b JOIN accounts a ON a.id = b.account_id WHERE b.entity_id = ? AND b.is_active = 1 ORDER BY b.name`,
       [asOf, asOf, asOf, q.entityId],
     );
-    const result = await this.calc.call('/v1/treasury/position', {
-      ledger_cash: await this.ledgerCash(q.entityId, asOf),
-      banks: banks.map((b) => ({ id: b.id, currency: b.currency, book_txn: b.book_txn, book_base: b.book_base, statement_balance: b.statement_balance })),
-    });
     const [movementRows, [policy], recentTransactions] = await Promise.all([
       this.db.query(
         `SELECT COALESCE(SUM(l.base_debit), 0) AS total_inflows, COALESCE(SUM(l.base_credit), 0) AS total_outflows
@@ -168,21 +164,16 @@ export class TreasuryService implements JournalHooks {
         [q.entityId, asOf],
       ),
     ]);
-    const restrictedCash = policy?.minimum_cash ?? '0.0000';
-    const totalCash = Number(result.total || 0);
-    const availableCash = (totalCash - Number(restrictedCash)).toFixed(4);
-    const inflows = movementRows[0]?.total_inflows ?? '0.0000';
-    const outflows = movementRows[0]?.total_outflows ?? '0.0000';
-    const netMovement = (Number(inflows) - Number(outflows)).toFixed(4);
+    // The engine gives the totals, cash above the policy minimum (none without a policy) and the net movement.
+    const result = await this.calc.call('/v1/treasury/position', {
+      ledger_cash: await this.ledgerCash(q.entityId, asOf),
+      banks: banks.map((b) => ({ id: b.id, currency: b.currency, book_txn: b.book_txn, book_base: b.book_base, statement_balance: b.statement_balance })),
+      minimum_cash: policy?.minimum_cash ?? null,
+      inflows: movementRows[0]?.total_inflows ?? '0',
+      outflows: movementRows[0]?.total_outflows ?? '0',
+    });
     return {
       as_of: asOf, currency: entity.functional_currency, ...result,
-      restricted_cash: restrictedCash,
-      available_cash: availableCash,
-      movements: {
-        total_inflows: inflows,
-        total_outflows: outflows,
-        net_movement: netMovement,
-      },
       transactions: recentTransactions,
       rows: result.rows.map((r: any) => {
         const bank = banks.find((b) => b.id === r.id)!;

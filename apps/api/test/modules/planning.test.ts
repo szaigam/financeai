@@ -56,7 +56,8 @@ describe('planning', () => {
     assert.equal(reference.methods.find((m: any) => m.code === 'MOVING_AVERAGE').supports_interval, 0);
     const context = ok(await maker.get('/context'));
     const routes = context.modules.map((m: any) => m.route);
-    for (const route of ['/finance/planning', '/finance/budgets', '/finance/forecasts', '/finance/scenarios', '/finance/fpa']) assert.ok(routes.includes(route), route);
+    // FP&A addresses since migration 086; the older /finance/... addresses stay served by aliases.
+    for (const route of ['/fpa/planning', '/fpa/budgets', '/fpa/forecasts', '/fpa/scenarios', '/fpa']) assert.ok(routes.includes(route), route);
   });
 
   it('creates a budget for the fiscal year of the entity, which starts in April for Test KK', async () => {

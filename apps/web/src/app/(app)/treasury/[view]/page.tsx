@@ -107,11 +107,6 @@ function Position() {
   const surplus = surplusQuery.data;
   return (
     <Load query={query}>{(d) => {
-      const totalCash = Number(d.total || 0);
-      const restricted = Number(d.restricted_cash || 0);
-      const available = Number(d.available_cash || totalCash - restricted);
-      const inflows = Number(d.movements?.total_inflows || 0);
-      const outflows = Number(d.movements?.total_outflows || 0);
 
       return (
         <>
@@ -124,29 +119,29 @@ function Position() {
               subtitle="Verified GL cash balance"
             />
             <ExecutiveTile
-              label="Available Liquidity"
-              value={<Money value={String(available)} />}
+              label="Cash above the minimum"
+              value={d.above_minimum == null ? 'No minimum set' : <Money value={d.above_minimum} />}
               icon={Unlock}
               theme="emerald"
-              subtitle="Unencumbered operating cash"
+              subtitle="Ledger cash less the treasury policy minimum"
             />
             <ExecutiveTile
-              label="Restricted Cash Reserve"
-              value={<Money value={String(restricted)} />}
+              label="Minimum cash (treasury policy)"
+              value={d.minimum_cash == null ? 'Not set' : <Money value={d.minimum_cash} />}
               icon={Lock}
               theme="amber"
-              subtitle="Policy & covenant minimum reserve"
+              subtitle="Set under Treasury policy"
             />
             <ExecutiveTile
               label="Period Inflows"
-              value={<Money value={String(inflows)} />}
+              value={<Money value={d.movements?.total_inflows ?? null} />}
               icon={ArrowDownRight}
               theme="purple"
               subtitle="Receipts & customer collections"
             />
             <ExecutiveTile
               label="Period Outflows"
-              value={<Money value={String(outflows)} />}
+              value={<Money value={d.movements?.total_outflows ?? null} />}
               icon={ArrowUpRight}
               theme="orange"
               subtitle="Vendor disbursements & debt service"
@@ -246,13 +241,13 @@ function Position() {
                 </thead>
                 <tbody>
                   {d.by_currency.map((c: any, idx: number) => {
-                    const pct = totalCash > 0 ? ((Number(c.base) / totalCash) * 100).toFixed(1) : '0.0';
+                    const pct: string | null = c.share_pct ?? null;
                     return (
                       <tr key={c.currency ? `${c.currency}-${idx}` : `curr-${idx}`}>
                         <td className="font-semibold text-slate-800">{c.currency}</td>
                         <td className="num font-mono font-medium"><Money value={c.balance} /></td>
                         <td className="num font-mono font-semibold"><Money value={c.base} /></td>
-                        <td className="num font-mono text-slate-600">{pct}%</td>
+                        <td className="num font-mono text-slate-600">{pct === null ? "—" : `${pct}%`}</td>
                       </tr>
                     );
                   })}
@@ -421,7 +416,8 @@ function Forecast() {
   return (
     <>
       <Load query={query}>{(d) => {
-        const netTotal = (Number(d.closing_cash) - Number(d.opening_cash)).toFixed(4);
+        // The engine gives the change over the forecast; nothing is subtracted here.
+        const netTotal: string | null = d.net_change ?? null;
 
         return (
           <>

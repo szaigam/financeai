@@ -22,13 +22,14 @@ function FinancialOverview({ view }: { view: ModelView }) {
   const last = ys.at(-1);
   const first = ys[0];
   const labels = ys.map((y) => y.label);
-  const expenses = (y: any) => String(Number(y.revenue) - Number(y.net_income));
+  // Revenue less net profit, from the engine; a version saved before it was added shows none.
+  const expenses = (y: any): string | null => y.total_expenses ?? null;
   const rows: [string, (y: any) => string | null, 'money' | 'eps' | 'pct'][] = [
     ['Revenue', (y) => y.revenue, 'money'], ['Gross profit', (y) => y.gross_profit, 'money'], ['Operating expenses', (y) => y.opex, 'money'], ['EBITDA', (y) => y.ebitda, 'money'],
     ['EBITDA margin', (y) => y.ebitda_margin, 'pct'], ['Net profit', (y) => y.net_income, 'money'], ['EPS', (y) => y.eps, 'eps'], ['Operating cash flow', (y) => y.operating_cf, 'money'],
   ];
   const show = (kind: 'money' | 'eps' | 'pct', v: string | null) => (v === null ? 'n/a' : kind === 'money' ? money.full(v) : kind === 'pct' ? pct(v) : v);
-  const marginChange = first.ebitda_margin !== null && last.ebitda_margin !== null ? (Number(last.ebitda_margin) - Number(first.ebitda_margin)).toFixed(2) : null;
+  const marginChange: string | null = d.ebitda_margin_change_pp ?? null;
   const exportCsv = () => downloadCsv(`${view.model.name}-forecast.csv`, [['Line', ...labels], ...rows.map(([label, get]) => [label, ...ys.map((y) => get(y) ?? '')])]);
   const insights = [
     `Revenue grows from ${money.full(d.base.revenue)} in the base year to ${money.full(last.revenue)} in ${last.label}, a compound ${pct(d.growth.revenue_from_base)} a year.`,
@@ -52,7 +53,7 @@ function FinancialOverview({ view }: { view: ModelView }) {
           <Chart labels={labels} height={240} format={money.compact} summary="Revenue, total expenses and net profit by year."
             series={[
               { name: 'Revenue', type: 'line', area: true, color: SERIES_COLORS[0], values: ys.map((y) => Number(y.revenue)) },
-              { name: 'Total expenses', type: 'line', color: SERIES_COLORS[2], dash: 'dashed', values: ys.map((y) => Number(expenses(y))) },
+              { name: 'Total expenses', type: 'line', color: SERIES_COLORS[2], dash: 'dashed', values: ys.map((y) => (expenses(y) === null ? null : Number(expenses(y)))) },
               { name: 'Net profit', type: 'line', color: SERIES_COLORS[1], values: ys.map((y) => Number(y.net_income)) },
             ]}
             tooltipValue={(s, i) => money.full([ys[i].revenue, expenses(ys[i]), ys[i].net_income][s]!)} />

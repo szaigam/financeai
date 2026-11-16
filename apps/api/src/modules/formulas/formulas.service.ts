@@ -677,6 +677,8 @@ export class FinancialInputService {
       sti_market_yield: numStr(aRow?.sti_market_yield),
       min_operating_cash_days: numStr(aRow?.min_operating_cash_days),
       audit_materiality_pct: numStr(aRow?.audit_materiality_pct),
+      // Performance materiality is a platform benchmark (ISA 320), read from settings rather than assumed.
+      audit_performance_materiality_pct: numStr((await this.db.query("SELECT value FROM platform_settings WHERE setting_key = 'audit_performance_materiality_pct'"))[0]?.value),
       days_in_year: String(aRow?.days_in_year ?? 365),
     };
 

@@ -661,33 +661,30 @@ export class AssuranceService implements JournalHooks {
       this.statementMetrics(actor, entity.id, cmpRange, `Prior (${cmpEnd.slice(0, 4)})`, schedRepay),
     ]);
 
-    const taxRate = cur.pbt > 0 ? cur.tax / cur.pbt : 0.25;
-    const curPpe = Number(cur.payload.pp_and_e);
-    const cmpPpe = Number(cmp.payload.pp_and_e);
-    const curDep = Number(cur.payload.depreciation);
-    const cmpDep = Number(cmp.payload.depreciation);
-    const ppAdditions = Math.max(0, (curPpe - cmpPpe) + curDep);
-    const avgDebt = (Number(cur.payload.total_debt) + Number(cmp.payload.total_debt)) / 2;
-    const statedIntRate = facilities.length
-      ? facilities.reduce((s: number, f: any) => s + Number(f.interest_rate), 0) / (facilities.length * 100)
-      : null;
-    const eclAmt = Number(eclRows?.[0]?.ecl ?? 0);
+    // Benchmarks: the company's own materiality when set, otherwise the platform settings. The engine works out the
+    // effective tax rate; without a positive profit before tax the after-tax totals are not stated.
+    const setting = async (key: string) => String(await getSetting(this.db, key));
+    const eclAmt = eclRows?.[0]?.ecl ?? '0';
 
     const result = await this.calc.call('/v1/assurance/audit-materiality', {
       profit_before_tax: String(cur.pbt),
       net_income: cur.payload.net_income,
-      materiality_pct: String(assump?.audit_materiality_pct ?? 0.05),
-      tax_rate: String(taxRate),
-      pp_additions: String(ppAdditions),
-      prior_depreciation: String(cmpDep),
-      current_depreciation: String(curDep),
+      materiality_pct: assump?.audit_materiality_pct != null ? String(assump.audit_materiality_pct) : await setting('audit_materiality_pct'),
+      pm_pct: await setting('audit_performance_materiality_pct'),
+      trivial_pct: await setting('audit_trivial_pct'),
+      tax_expense: String(cur.tax),
+      current_ppe: cur.payload.pp_and_e,
+      prior_ppe: cmp.payload.pp_and_e,
+      current_debt: cur.payload.total_debt,
+      prior_debt: cmp.payload.total_debt,
+      facility_rates: facilities.map((f: any) => String(f.interest_rate)),
+      prior_depreciation: cmp.payload.depreciation,
+      current_depreciation: cur.payload.depreciation,
       depreciation_rate: assump?.forecast_da_rate != null ? String(assump.forecast_da_rate) : null,
       ar_balance: cur.payload.receivables,
       ar_prior: cmp.payload.receivables,
       ar_ecl_provision: String(eclAmt),
       interest_expense: cur.payload.interest_expense,
-      avg_debt: String(avgDebt),
-      stated_interest_rate: statedIntRate !== null ? String(statedIntRate) : null,
       sti_balance: cur.payload.short_term_investments,
       sti_income: cur.payload.investment_income,
       sti_yield: assump?.sti_market_yield != null ? String(assump.sti_market_yield) : null,

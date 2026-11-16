@@ -10,7 +10,7 @@ from typing import Any
 from fastapi import APIRouter
 from pydantic import BaseModel
 
-from ..money import ZERO, quantize
+from ..money import ZERO, quantize, to_storage
 
 router = APIRouter()
 ONE = Decimal(1)
@@ -364,6 +364,7 @@ def peer_multiples(i: Inputs) -> dict:
         raise ModelError("No peer has the figures for any multiple. Give enterprise value with revenue or EBITDA, or equity value with net income.")
 
     stats, implied, medians = [], [], {}
+    basis: list = []  # (code, label, median multiple, target metric, amount added to reach enterprise value) for the sensitivity
     for code, label, numerator, denominator in MULTIPLES:
         found = values[code]
         if not found:
@@ -378,12 +379,27 @@ def peer_multiples(i: Inputs) -> dict:
         # Equity multiples give equity value; enterprise value adds net debt back.
         to_ev = (lambda m: m * metric + net_debt) if numerator == "equity_value" else (lambda m: m * metric)
         implied.append({"code": code, "label": label, "metric": money(metric), "multiple": plain(median), "low": to_ev(q1), "mid": to_ev(median), "high": to_ev(q3)})
+        # Bound now: a stored lambda would read the loop variable metric after the loop has moved on.
+        basis.append((code, label, median, metric, net_debt if numerator == "equity_value" else ZERO))
     if not implied:
         raise ModelError("Enter at least one of the target's revenue, EBITDA, EBIT or net income above zero to value it.")
 
     count = Decimal(len(implied))
     ev_low = sum((x["low"] for x in implied), ZERO) / count
     ev_mid = sum((x["mid"] for x in implied), ZERO) / count
+    # Sensitivity: each median multiple moved by the configured percentages (valuation_sensitivity_shifts). Equity is
+    # enterprise value less net debt, shown negative when it is; nothing is floored at zero.
+    shifts = [Decimal(str(s).strip()) for s in (i.values.get("sensitivity_shifts") or []) if str(s).strip()]
+    sensitivity = None
+    if shifts:
+        def cell(ev: Decimal) -> dict:
+            eq = ev - net_debt
+            return {"enterprise_value": money(ev), "equity_value": money(eq), "per_share": money(eq / shares) if shares > ZERO else None}
+        sensitivity = {
+            "shifts": [plain(s) for s in shifts],
+            "rows": [{"code": c, "label": lb, "multiple": plain(m), "cells": [cell(m * (ONE + s / HUNDRED) * mt + add) for s in shifts]} for c, lb, m, mt, add in basis],
+            "composite": [cell(sum((m * (ONE + s / HUNDRED) * mt + add for _, _, m, mt, add in basis), ZERO) / count) for s in shifts],
+        }
     ev_high = sum((x["high"] for x in implied), ZERO) / count
     equity = ev_mid - net_debt
     comparison = []
@@ -410,7 +426,7 @@ def peer_multiples(i: Inputs) -> dict:
         ev_low - net_debt, ev_high - net_debt,
     )
     out["detail"] = {
-        "peers": peers, "stats": stats, "net_debt": money(net_debt), "comparison": comparison,
+        "peers": peers, "stats": stats, "net_debt": money(net_debt), "comparison": comparison, "sensitivity": sensitivity,
         "implied": [{**x, "low": money(x["low"]), "mid": money(x["mid"]), "high": money(x["high"])} for x in implied],
         "enterprise_value": {"low": money(ev_low), "mid": money(ev_mid), "high": money(ev_high)},
         "equity_value": {"low": money(ev_low - net_debt), "mid": money(equity), "high": money(ev_high - net_debt)},
@@ -684,6 +700,8 @@ def lbo(i: Inputs) -> dict:
             "tax": money(r["tax"]), "capex": money(r["capex"]), "working_capital": money(r["working_capital"]), "levered_fcf": money(r["levered_fcf"]),
             "unlevered_fcf": money(r["unlevered_fcf"]), "mandatory": money(r["mandatory"]), "prepaid": money(r["prepaid"]), "opening_debt": money(r["opening_debt"]),
             "closing_debt": money(r["closing_debt"]), "cash": money(r["cash"]), "enterprise_value": money(r["ebitda"] * exit_multiple),
+            # Worked out here so no screen has to subtract or add amounts itself.
+            "net_debt": money(r["closing_debt"] - r["cash"]), "debt_repaid": money(r["mandatory"] + r["prepaid"]),
             "leverage": plain((r["closing_debt"] - r["cash"]) / r["ebitda"]) if r["ebitda"] > ZERO else None,
             "distribution": money(r["distribution"]), "cash_on_cash": percent(r["distribution"] / equity),
             "revenue": money(rev), "ebitda_margin": percent(r["ebitda"] / rev) if rev else None,
@@ -917,6 +935,7 @@ def projection(i: Inputs) -> dict:
             "label": label(n), **{k: money(v) for k, v in r.items()},
             "gross_margin": margin(r["gross_profit"], r["revenue"]), "ebitda_margin": margin(r["ebitda"], r["revenue"]), "net_margin": margin(r["net_income"], r["revenue"]),
             "eps": plain(r["net_income"] / shares, 4) if shares > ZERO else None,
+            "total_expenses": money(r["revenue"] - r["net_income"]),
             "inflows": money(r["receipts"]),
             "outflows": money(r["paid_suppliers"] + r["paid_operating"] + r["paid_interest"] + r["paid_tax"] + r["capex"] + r["debt_repaid"] + r["dividends"]),
         } for n, r in enumerate(rows, start=1)],
@@ -926,6 +945,9 @@ def projection(i: Inputs) -> dict:
         "totals": {"inflows": money(inflows), "outflows": money(outflows), "net": money(inflows - outflows), "operating": money(total("operating_cf")),
                    "investing": money(total("investing_cf")), "financing": money(total("financing_cf"))},
         "cash_growth": margin(last["closing_cash"] - p["cash"], abs(p["cash"])),
+        # Percentage points between the first and last EBITDA margins; none when either year has no revenue.
+        "ebitda_margin_change_pp": plain((last["ebitda"] / last["revenue"] - rows[0]["ebitda"] / rows[0]["revenue"]) * HUNDRED)
+            if last["revenue"] != ZERO and rows[0]["revenue"] != ZERO else None,
         "peak_cash": {"value": money(peak["closing_cash"]), "label": label(rows.index(peak) + 1)},
         "lowest_cash": {"value": money(low["closing_cash"]), "label": label(rows.index(low) + 1)},
         "mix": [{"name": n, "share": percent(s), "revenue": money(last["revenue"] * s)} for n, s in mix],
@@ -1099,7 +1121,8 @@ def debt_financing(i: Inputs) -> dict:
     pref = "Debt" if eps_debt >= eps_equity else "Equity"
 
     grid_rows: list[list[str | None]] = []
-    for mult in (Decimal("0.25"), Decimal("0.5"), Decimal("0.75"), Decimal("1"), Decimal("1.25"), Decimal("1.5")):
+    # EBIT levels as percentages of expected EBIT, from the platform setting ebit_eps_grid_steps; none, no grid.
+    for mult in (Decimal(str(s).strip()) / HUNDRED for s in (i.values.get("ebit_grid_steps") or []) if str(s).strip()):
         ebit_pt = expected_ebit * mult
         ed = (ebit_pt - int_debt) * (ONE - tax) / existing_shares
         ee = (ebit_pt - existing_int) * (ONE - tax) / shares_equity
@@ -1121,28 +1144,30 @@ def debt_financing(i: Inputs) -> dict:
 
 def eva_analysis(i: Inputs) -> dict:
     """Economic Value Added (EVA), ROIC vs WACC spread & Market Value Added (C06)."""
-    ebit = i.number("ebit")
-    tax = i.rate("tax_rate")
-    debt = i.number("total_debt")
-    book_eq = i.number("book_equity")
-    cash = i.number("cash")
-    sti = i.number("short_term_investments", ZERO)
+    # NOPAT and invested capital may be entered directly; otherwise they are built from EBIT and tax, and from debt,
+    # equity, cash and short-term investments. Nothing missing is taken as zero.
+    given = lambda key: i._text(key) is not None
+    nopat = i.number("nopat") if given("nopat") else i.number("ebit") * (ONE - i.rate("tax_rate"))
+    book_eq = i.number("book_equity") if given("book_equity") else None
+    if given("invested_capital"):
+        invested = i.number("invested_capital")
+    else:
+        if book_eq is None:
+            raise ModelError("book_equity is required unless invested_capital is entered.")
+        invested = i.number("total_debt") + book_eq - i.number("cash") - i.number("short_term_investments", ZERO)
     wacc_rate = i.rate("wacc")
-    ni = i.number("net_income", ZERO)
-    ta = i.number("total_assets", ZERO)
-    mcap = i.number("market_cap", ZERO)
-
-    invested = debt + book_eq - cash - sti
+    ni = i.number("net_income") if given("net_income") else None
+    ta = i.number("total_assets") if given("total_assets") else None
+    mcap = i.number("market_cap") if given("market_cap") else None
     if invested <= ZERO:
         raise ModelError("Invested capital (Debt + Equity - Cash - STI) must be positive.")
-    nopat = ebit * (ONE - tax)
     roic = nopat / invested
     cap_charge = wacc_rate * invested
     eva = nopat - cap_charge
     spread = roic - wacc_rate
-    roe = ni / book_eq if book_eq > ZERO else None
-    roa = ni / ta if ta > ZERO else None
-    mva = mcap - book_eq if mcap > ZERO else None
+    roe = ni / book_eq if ni is not None and book_eq is not None and book_eq > ZERO else None
+    roa = ni / ta if ni is not None and ta is not None and ta > ZERO else None
+    mva = mcap - book_eq if mcap is not None and book_eq is not None and mcap > ZERO else None
     return result([
         figure("NOPAT", money(nopat)),
         figure("Invested capital", money(invested)),
@@ -1184,6 +1209,8 @@ class BlendRequest(BaseModel):
     # The target's own figures, such as EBITDA and revenue, to state the blended value as multiples of them.
     metrics: dict[str, Decimal] = {}
     shares: Decimal | None = None
+    # Median EV / EBITDA of the comparable companies, to state the blend against it.
+    peer_ebitda_median: Decimal | None = None
 
 
 @router.post("/v1/corporate/blend")
@@ -1216,14 +1243,116 @@ def blend(req: BlendRequest) -> dict:
         "methods": [{"key": m.key, "weight": percent(w), "enterprise_value": money(m.enterprise_value), "equity_value": money(m.equity_value),
                      "low": money(m.low + m.bridge), "high": money(m.high + m.bridge), "weighted_enterprise_value": money(w * m.enterprise_value)}
                     for w, m in zip(weights, req.methods)],
-        "blended": {k: money(v) for k, v in blended.items()},
+        # bridge: what separates the blended enterprise value from the blended equity value (net debt and other claims).
+        "blended": {k: money(v) for k, v in blended.items()} | {"bridge": money(blended["enterprise_value"] - blended["equity_value"])},
         "spread": {"lowest": money(min(evs)), "highest": money(max(evs)),
                    "low_pct": percent(blended["low"] / blended["enterprise_value"] - 1) if blended["enterprise_value"] else None,
                    "high_pct": percent(blended["high"] / blended["enterprise_value"] - 1) if blended["enterprise_value"] else None},
         "offer": offer,
         "implied_multiples": {k: plain(blended["enterprise_value"] / v) for k, v in req.metrics.items() if v > ZERO},
         "per_share": money(blended["equity_value"] / req.shares) if req.shares and req.shares > ZERO else None,
+        "vs_peer_ebitda_median": percent(blended["enterprise_value"] / req.metrics["ebitda"] / req.peer_ebitda_median - 1)
+            if req.peer_ebitda_median and req.peer_ebitda_median > ZERO and req.metrics.get("ebitda", ZERO) > ZERO else None,
     }
+
+
+class BootstrapRequest(BaseModel):
+    # Ledger measures for the range (None when the ledger cannot give one) and the company's capital-market
+    # assumptions (fractions: 0.04 is 4%). forecast_years comes from the platform setting dcf_bootstrap_years.
+    measures: dict[str, Decimal | None]
+    assumptions: dict[str, Decimal | None]
+    forecast_years: int
+
+
+@router.post("/v1/corporate/bootstrap")
+def bootstrap(req: BootstrapRequest) -> dict:
+    """Assumptions for the WACC, capital structure, EVA and DCF models, drawn from the ledger and the company's own
+    capital-market assumptions. A model whose inputs are missing is skipped with the reason; nothing is set to zero
+    in place of a missing figure, and the WACC used downstream is the WACC model's own result."""
+    m, a = req.measures, req.assumptions
+    models: list[dict] = []
+    skipped: list[dict] = []
+
+    def missing(source: dict, keys: tuple[str, ...]) -> list[str]:
+        return [k for k in keys if source.get(k) is None]
+
+    def skip(kind: str, reason: str) -> None:
+        skipped.append({"kind": kind, "reason": reason})
+
+    debt, cash, sti = m.get("total_debt"), m.get("cash"), m.get("short_term_investments")
+    pbt, tax, interest = m.get("profit_before_tax"), m.get("tax"), m.get("finance_cost")
+    market_cap = a["share_price"] * a["shares_outstanding"] if a.get("share_price") is not None and a.get("shares_outstanding") is not None else None
+    tax_pct = tax / pbt * HUNDRED if pbt is not None and tax is not None and pbt > ZERO else None
+    # With no debt its cost does not enter the WACC; with debt but no finance cost the cost is unknown.
+    debt_cost_pct = None if debt is None else ZERO if debt == ZERO else (interest / debt * HUNDRED if interest is not None else None)
+    rf = a["risk_free_rate"] * HUNDRED if a.get("risk_free_rate") is not None else None
+    erp = a["equity_risk_premium"] * HUNDRED if a.get("equity_risk_premium") is not None else None
+
+    wacc_value = None
+    wacc_in = {"risk_free_rate": rf, "beta": a.get("equity_beta"), "equity_risk_premium": erp, "pre_tax_cost_of_debt": debt_cost_pct,
+               "tax_rate": tax_pct if debt else (tax_pct if tax_pct is not None else ZERO), "equity_value": market_cap, "debt_value": debt}
+    gaps = [k for k, v in wacc_in.items() if v is None]
+    if gaps:
+        skip("wacc", "Missing: " + ", ".join(gaps) + ".")
+    else:
+        plain_in = {k: format(v, "f") for k, v in wacc_in.items()}
+        try:
+            out = wacc(Inputs(plain_in))
+            wacc_value = Decimal(next(f["value"] for f in out["summary"] if f["label"] == "WACC"))
+            models.append({"kind": "wacc", "assumptions": plain_in})
+        except ModelError as e:
+            skip("wacc", str(e))
+
+    book_eq = m.get("total_equity")
+    if None in (debt, book_eq, market_cap, rf, a.get("equity_beta"), erp, tax_pct):
+        skip("capital-structure", "Needs debt, book equity, market capitalisation, the CAPM inputs and a tax rate (profit before tax above zero).")
+    elif book_eq <= ZERO or market_cap <= ZERO:
+        skip("capital-structure", "Book equity and market capitalisation must be above zero.")
+    else:
+        models.append({"kind": "capital-structure", "assumptions": {k: format(v, "f") for k, v in {
+            "total_debt": debt, "book_equity": book_eq, "market_equity": market_cap, "risk_free_rate": rf,
+            "levered_beta": a["equity_beta"], "equity_risk_premium": erp, "tax_rate": tax_pct}.items()}})
+
+    eva_in = {"ebit": m.get("ebit"), "tax_rate": tax_pct, "total_debt": debt, "book_equity": book_eq, "cash": cash, "short_term_investments": sti,
+              "wacc": wacc_value, "net_income": m.get("net_income"), "total_assets": m.get("total_assets"), "market_cap": market_cap}
+    gaps = [k for k, v in eva_in.items() if v is None]
+    if gaps:
+        skip("eva", "Missing: " + ", ".join(gaps) + ".")
+    elif debt + book_eq - cash - sti <= ZERO:
+        skip("eva", "Invested capital (debt plus equity less cash) is not above zero.")
+    else:
+        models.append({"kind": "eva", "assumptions": {k: format(v, "f") for k, v in eva_in.items()}})
+
+    keys = ("revenue", "cogs", "opex", "depreciation", "receivables", "inventory", "payables")
+    gaps = missing(m, keys) + missing(a, ("revenue_growth_y1", "capex_pct_revenue", "terminal_growth_rate"))
+    if gaps or wacc_value is None or tax_pct is None:
+        skip("dcf", "Missing: " + ", ".join(gaps + (["WACC"] if wacc_value is None else []) + (["tax rate"] if tax_pct is None else [])) + ".")
+    elif m["revenue"] <= ZERO:
+        skip("dcf", "Revenue must be above zero.")
+    elif wacc_value <= a["terminal_growth_rate"] * HUNDRED:
+        skip("dcf", "WACC must exceed the terminal growth rate.")
+    else:
+        rev = m["revenue"]
+        margin = (rev - m["cogs"] - m["opex"]) / rev
+        da_share, nwc_share = m["depreciation"] / rev, (m["receivables"] + m["inventory"] - m["payables"]) / rev
+        g1, fade, term = a["revenue_growth_y1"], a.get("growth_fade_pp") or ZERO, a["terminal_growth_rate"]
+        capex_share, tax_rate = a["capex_pct_revenue"], tax_pct / HUNDRED
+        flows, prev_rev, prev_g = [], rev, g1
+        for year in range(1, req.forecast_years + 1):
+            g = g1 if year == 1 else max(term, prev_g - fade)
+            r = prev_rev * (ONE + g)
+            ebit = r * margin - r * da_share
+            flows.append(ebit * (ONE - tax_rate) + r * da_share - r * capex_share - (r - prev_rev) * nwc_share)
+            prev_rev, prev_g = r, g
+        net_debt = debt - cash - sti if None not in (debt, cash, sti) else None
+        if net_debt is None or a.get("shares_outstanding") is None:
+            skip("dcf", "Needs debt, cash and shares outstanding.")
+        else:
+            models.append({"kind": "dcf", "assumptions": {
+                "wacc": format(wacc_value, "f"), "terminal_method": "PERPETUITY", "terminal_growth": format(term * HUNDRED, "f"),
+                "net_debt": format(net_debt, "f"), "shares_outstanding": format(a["shares_outstanding"], "f"),
+                "free_cash_flows": ", ".join(to_storage(f) for f in flows)}})
+    return {"models": models, "skipped": skipped}
 
 
 @router.post("/v1/corporate/model")

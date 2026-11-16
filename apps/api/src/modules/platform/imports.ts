@@ -21,6 +21,15 @@ const OPTIONAL_COLUMNS = ['email', 'tax_id', 'payment_terms_days', 'description'
 
 const validDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
 
+/** A row of import_kinds (migration 087 adds what used to be decided by the kind's code). */
+interface ImportKind {
+  code: string; label: string; columns_spec: string; needs_entity: number; posts_journal: number;
+  ledger_code: string | null; journal_group_column: string | null; single_journal_reference: string | null; required_values: string | null;
+}
+
+/** The journal a row belongs to: its value in the kind's grouping column, or one journal for the whole file. */
+const journalKey = (kind: ImportKind, r: Row) => (kind.journal_group_column ? r[kind.journal_group_column] : (kind.single_journal_reference ?? kind.label));
+
 @Injectable()
 export class ImportsService implements JournalHooks {
   constructor(
@@ -33,12 +42,19 @@ export class ImportsService implements JournalHooks {
 
   kinds() { return this.db.query('SELECT * FROM import_kinds ORDER BY sort_order'); }
 
-  private async validateMaster(actor: Actor, kind: string, rows: Row[]): Promise<string[][]> {
+  private async kindRow(code: string) {
+    const [kind] = await this.db.query('SELECT * FROM import_kinds WHERE code = ?', [code]);
+    if (!kind) throw new UnprocessableEntityException('Unknown import type.');
+    return kind as ImportKind;
+  }
+
+  /** Master data: parties when the kind names a ledger (AR, AP), otherwise accounts. */
+  private async validateMaster(actor: Actor, kind: ImportKind, rows: Row[]): Promise<string[][]> {
     const subtypes = new Set((await this.db.query('SELECT code FROM account_subtypes')).map((r) => r.code));
     const currencies = new Set((await this.db.query('SELECT code FROM currencies')).map((r) => r.code));
-    const existing = new Set((kind === 'ACCOUNTS'
+    const existing = new Set((!kind.ledger_code
       ? await this.db.query('SELECT code FROM accounts WHERE tenant_id = ?', [actor.tenantId])
-      : await this.db.query('SELECT code FROM parties WHERE tenant_id = ? AND ledger_code = ?', [actor.tenantId, kind === 'CUSTOMERS' ? 'AR' : 'AP'])).map((r) => r.code));
+      : await this.db.query('SELECT code FROM parties WHERE tenant_id = ? AND ledger_code = ?', [actor.tenantId, kind.ledger_code])).map((r) => r.code));
     const seen = new Set<string>();
     return rows.map((r) => {
       const errors: string[] = [];
@@ -47,7 +63,7 @@ export class ImportsService implements JournalHooks {
       if (existing.has(r.code)) errors.push(`${r.code} already exists`);
       if (seen.has(r.code)) errors.push(`${r.code} appears twice in this file`);
       seen.add(r.code);
-      if (kind === 'ACCOUNTS') {
+      if (!kind.ledger_code) {
         if (!subtypes.has(r.subtype)) errors.push(`unknown subtype ${r.subtype}`);
       } else {
         if (!currencies.has(r.currency)) errors.push(`unknown currency ${r.currency}`);
@@ -69,16 +85,16 @@ export class ImportsService implements JournalHooks {
     return new Set(rows.map((r) => r.account_id));
   }
 
-  private async validateJournal(actor: Actor, kind: string, entityId: string, rows: Row[]): Promise<string[][]> {
+  private async validateJournal(actor: Actor, kind: ImportKind, entityId: string, rows: Row[]): Promise<string[][]> {
     const accounts = new Map((await this.db.query('SELECT id, code, is_active FROM accounts WHERE tenant_id = ?', [actor.tenantId])).map((a) => [a.code, a]));
     const closed = await this.closedAccounts(actor);
     const periods = await this.db.query(`SELECT start_date, end_date FROM accounting_periods WHERE entity_id = ? AND status = 'OPEN'`, [entityId]);
-    const keyOf = (r: Row) => (kind === 'OPENING_BALANCES' ? 'opening' : r.journal_ref);
+    const keyOf = (r: Row) => journalKey(kind, r);
+    const required = (kind.required_values ?? '').split(',').map((c) => c.trim()).filter(Boolean);
     const firstOf = new Map<string, number>();
     const errors = rows.map((r, index) => {
       const problems: string[] = [];
-      if (kind === 'JOURNALS' && !r.journal_ref) problems.push('journal_ref is required');
-      if (kind === 'JOURNALS' && !r.narration) problems.push('narration is required');
+      for (const column of required) if (!r[column]) problems.push(`${column} is required`);
       if (!validDate(r.date)) problems.push('date must be YYYY-MM-DD');
       else if (!periods.some((p) => p.start_date <= r.date && r.date <= p.end_date)) problems.push(`no open period covers ${r.date}`);
       const account = accounts.get(r.account_code);
@@ -108,15 +124,18 @@ export class ImportsService implements JournalHooks {
       const result = await this.calc.call('/v1/platform/balance-check', { groups: list.map(({ key, debits, credits }) => ({ key, debits, credits })) });
       for (const g of result.groups) {
         const index = firstOf.get(g.key) as number;
-        if (!g.balanced) errors[index].push(`${g.key === 'opening' ? 'the file' : g.key} does not balance: debits ${g.debit}, credits ${g.credit}, difference ${g.difference}`);
+        if (!g.balanced) errors[index].push(`${kind.journal_group_column ? g.key : 'the file'} does not balance: debits ${g.debit}, credits ${g.credit}, difference ${g.difference}`);
         if ((groups.get(g.key)?.count ?? 0) > MAX_JOURNAL_LINES) errors[index].push(`a journal can have at most ${MAX_JOURNAL_LINES} lines`);
       }
     }
     return errors;
   }
 
-  private validate(actor: Actor, kind: string, entityId: string | null, rows: Row[]) {
-    return entityId ? this.validateJournal(actor, kind, entityId, rows) : this.validateMaster(actor, kind, rows);
+  private async validate(actor: Actor, code: string, entityId: string | null, rows: Row[]) {
+    const kind = await this.kindRow(code);
+    if (!kind.posts_journal) return this.validateMaster(actor, kind, rows);
+    if (!entityId) throw new UnprocessableEntityException('Choose an entity for this import.');
+    return this.validateJournal(actor, kind, entityId, rows);
   }
 
   async create(actor: Actor, input: z.infer<typeof ImportBody>) {
@@ -192,20 +211,22 @@ export class ImportsService implements JournalHooks {
     if (!(await this.db.run(`UPDATE import_batches SET status = 'COMMITTED', committed_at = ? WHERE id = ? AND status = 'VALIDATED'`, [timestamp(), id]))) {
       throw new ConflictException('This import has already been committed.');
     }
-    if (batch.entity_id) await this.submitJournals(actor, batch, rows);
+    const kind = await this.kindRow(batch.kind);
+    if (kind.posts_journal) await this.submitJournals(actor, batch, kind, rows);
     else {
       await this.db.tx(async (tx) => {
-        await this.insertMaster(tx, actor, batch.kind, rows);
+        await this.insertMaster(tx, actor, await this.kindRow(batch.kind), rows);
         await audit(tx, actor, 'import.committed', 'import_batch', id, { rows: rows.length });
       });
     }
     return this.get(actor, id);
   }
 
-  private async insertMaster(tx: Queryable, actor: Actor, kind: string, rows: Row[]) {
+  private async insertMaster(tx: Queryable, actor: Actor, kind: ImportKind, rows: Row[]) {
     const subtypes = new Map((await tx.query('SELECT code, default_cash_flow_tag FROM account_subtypes')).map((s) => [s.code, s.default_cash_flow_tag]));
+    const defaultTerms = await getSetting(tx, 'default_payment_terms_days');
     for (const r of rows) {
-      if (kind === 'ACCOUNTS') {
+      if (!kind.ledger_code) {
         await tx.run(
           'INSERT INTO accounts (id, tenant_id, code, name, subtype, cash_flow_tag, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
           [crypto.randomUUID(), actor.tenantId, r.code, r.name, r.subtype, subtypes.get(r.subtype), timestamp()],
@@ -213,17 +234,17 @@ export class ImportsService implements JournalHooks {
       } else {
         await tx.run(
           'INSERT INTO parties (id, tenant_id, ledger_code, code, name, tax_id, email, payment_terms_days, currency, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-          [crypto.randomUUID(), actor.tenantId, kind === 'CUSTOMERS' ? 'AR' : 'AP', r.code, r.name, r.tax_id || null, r.email || null, r.payment_terms_days ? Number(r.payment_terms_days) : 30, r.currency, timestamp()],
+          [crypto.randomUUID(), actor.tenantId, kind.ledger_code, r.code, r.name, r.tax_id || null, r.email || null, r.payment_terms_days ? Number(r.payment_terms_days) : defaultTerms, r.currency, timestamp()],
         );
       }
     }
   }
 
-  private async submitJournals(actor: Actor, batch: any, rows: Row[]) {
+  private async submitJournals(actor: Actor, batch: any, kind: ImportKind, rows: Row[]) {
     const entity = await loadEntity(this.db, actor, batch.entity_id);
     const accounts = new Map((await this.db.query('SELECT id, code FROM accounts WHERE tenant_id = ?', [actor.tenantId])).map((a) => [a.code, a.id]));
     const groups = new Map<string, Row[]>();
-    for (const r of rows) groups.set(batch.kind === 'OPENING_BALANCES' ? 'Opening balances' : r.journal_ref, [...(groups.get(batch.kind === 'OPENING_BALANCES' ? 'Opening balances' : r.journal_ref) ?? []), r]);
+    for (const r of rows) groups.set(journalKey(kind, r), [...(groups.get(journalKey(kind, r)) ?? []), r]);
     const created: string[] = [];
     try {
       for (const [key, lines] of groups) {

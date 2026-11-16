@@ -454,7 +454,25 @@ def ratios(req: RatiosRequest) -> dict:
             "current": measures[k], "comparative": comparative_measures[k], "change": to_storage(now - before),
             "change_pct": None if before <= ZERO else format(quantize((now - before) / before * HUNDRED, 2), "f"),
         }
+    # Opening to closing working capital. The named lines are the changes in each balance (payables reduce working
+    # capital as they rise); "other current items" is the remainder, so the bridge always reconciles. None when a
+    # figure it needs is unavailable in either range.
+    bridge_keys = ("working_capital", "receivables", "inventory", "cash", "payables")
+    working_capital_bridge = None
+    if all(k in growth for k in bridge_keys):
+        d = {k: Decimal(growth[k]["change"]) for k in bridge_keys}
+        named = d["receivables"] + d["inventory"] + d["cash"] - d["payables"]
+        working_capital_bridge = [
+            {"step": "Opening working capital", "amount": comparative_measures["working_capital"], "kind": "total"},
+            {"step": "Change in receivables", "amount": to_storage(d["receivables"]), "kind": "change"},
+            {"step": "Change in inventory", "amount": to_storage(d["inventory"]), "kind": "change"},
+            {"step": "Change in cash and equivalents", "amount": to_storage(d["cash"]), "kind": "change"},
+            {"step": "Change in payables", "amount": to_storage(-d["payables"]), "kind": "change"},
+            {"step": "Other current items", "amount": to_storage(d["working_capital"] - named), "kind": "change"},
+            {"step": "Closing working capital", "amount": measures["working_capital"], "kind": "final"},
+        ]
     return {
+        "working_capital_bridge": working_capital_bridge,
         "basis_applied": basis,
         "debt_service_basis": cur_ctx["debt_service_basis"],
         "purchases_basis": cur_ctx["purchases_basis"],
@@ -889,6 +907,7 @@ def _forecast(req: ForecastRequest) -> dict:
         })
     return {
         "weeks": rows, "opening_cash": to_storage(req.opening_cash), "closing_cash": to_storage(balance), "lowest_cash": to_storage(lowest),
+        "net_change": to_storage(balance - req.opening_cash),
         "committed_undrawn": to_storage(undrawn), "minimum_cash": _opt(req.minimum_cash), "first_deficit": first_deficit,
         "overdue_in": to_storage(overdue["IN"]), "overdue_out": to_storage(overdue["OUT"]),
         "beyond_in": to_storage(beyond["IN"]), "beyond_out": to_storage(beyond["OUT"]),
@@ -961,6 +980,10 @@ class BankRow(BaseModel):
 class PositionRequest(BaseModel):
     ledger_cash: Amount
     banks: list[BankRow]
+    # The treasury policy's minimum cash, when one is set, and the debits and credits to cash accounts to date.
+    minimum_cash: Amount | None = None
+    inflows: Amount = ZERO
+    outflows: Amount = ZERO
 
 
 @router.post("/v1/treasury/position")
@@ -979,8 +1002,13 @@ def position(req: PositionRequest) -> dict:
             }
             for b in req.banks
         ],
-        "by_currency": [{**c, "balance": to_storage(c["balance"]), "base": to_storage(c["base"])} for c in sorted(currencies.values(), key=lambda c: c["currency"])],
+        "by_currency": [{**c, "balance": to_storage(c["balance"]), "base": to_storage(c["base"]),
+                         "share_pct": format(quantize(c["base"] / req.ledger_cash * HUNDRED, 1), "f") if req.ledger_cash > ZERO else None}
+                        for c in sorted(currencies.values(), key=lambda c: c["currency"])],
         "total": to_storage(req.ledger_cash), "mapped": to_storage(mapped), "other_cash": to_storage(req.ledger_cash - mapped),
+        "minimum_cash": _opt(req.minimum_cash),
+        "above_minimum": None if req.minimum_cash is None else to_storage(req.ledger_cash - req.minimum_cash),
+        "movements": {"total_inflows": to_storage(req.inflows), "total_outflows": to_storage(req.outflows), "net_movement": to_storage(req.inflows - req.outflows)},
     }
 
 

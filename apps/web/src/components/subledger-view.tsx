@@ -316,7 +316,7 @@ function Aging({ ledger }: { ledger: any }) {
               </span>
             </div>
             <div className="text-[22px] font-extrabold text-slate-900 tracking-tight font-mono">
-              <Money value={Math.max(0, Number(data.total) - Number(data.totals?.[data.buckets?.[0]] ?? 0)).toFixed(2)} />
+              <Money value={data.overdue ?? null} />
             </div>
             <p className="mt-1 text-[11px] text-amber-600 truncate">Requires follow-up</p>
           </div>

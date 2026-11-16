@@ -11,10 +11,11 @@ import { Metric, Panel, useMoney } from '@/components/finance';
 import { EmptyState } from '@/components/ui';
 import { downloadCsv } from '@/lib/csv';
 
-/** Every figure below is read from the engine's result for the saved version; nothing is computed here but sums for display. */
+/** Every figure below is read from the engine's result for the saved version; nothing is computed here. */
 const figure = (view: ModelView, label: string) => view.result.summary.find((f: any) => f.label === label)?.value ?? null;
 const neg = (v: string | null | undefined) => (v === null || v === undefined ? null : v.startsWith('-') ? v.slice(1) : `-${v}`);
-const netDebt = (y: any) => String(Number(y.closing_debt) - Number(y.cash));
+// Net debt and debt repaid come from the engine; a version saved before they were added shows them as absent, not zero.
+const netDebt = (y: any): string | null => y.net_debt ?? null;
 
 /** Versions saved before revolvers, distributions and covenants were modelled lack those figures; this page reads them as absent. */
 const MISSING_NOTE = 'Save the model again under Model & Assumptions to calculate this for the current version.';
@@ -51,7 +52,7 @@ function Overview({ view }: { view: ModelView }) {
   const lines: [string, (y: any) => string | null, boolean?][] = [
     ['EBITDA', (y) => y.ebitda], ['Less: cash interest', (y) => neg(y.cash_interest ?? y.interest)], ['Less: tax', (y) => neg(y.tax)], ['Less: capital spending', (y) => neg(y.capex)],
     ['Less: working capital', (y) => neg(y.working_capital)], ['Levered free cash flow', (y) => y.levered_fcf, true],
-    ['Debt repaid', (y) => String(-(Number(y.mandatory) + Number(y.prepaid)))], ['Distributions', (y) => neg(y.distribution ?? '0')], ['Closing net debt', netDebt],
+    ['Debt repaid', (y) => neg(y.debt_repaid)], ['Distributions', (y) => neg(y.distribution ?? '0')], ['Closing net debt', netDebt],
   ];
   return (
     <div className="space-y-4">
@@ -110,7 +111,7 @@ function Overview({ view }: { view: ModelView }) {
                   <tr key={y.year}>
                     <td className="font-semibold text-slate-700">FY{y.year}</td>
                     <td className="num tabular">{money.compact(Number(y.opening_debt ?? y.debt))}</td>
-                    <td className="num tabular text-emerald-600">{money.compact(Number(y.mandatory || 0) + Number(y.prepaid || 0))}</td>
+                    <td className="num tabular text-emerald-600">{y.debt_repaid == null ? '—' : money.compact(Number(y.debt_repaid))}</td>
                     <td className="num tabular font-medium">{money.compact(Number(y.closing_debt))}</td>
                     <td className="num tabular text-rose-500">{money.compact(Number(y.cash_interest ?? y.interest))}</td>
                   </tr>
@@ -479,9 +480,9 @@ function Debt({ view }: { view: ModelView }) {
           <Chart labels={years.map((y) => `Year ${y.year}`)} height={240} format={money.compact} summary="Cash interest and principal repaid by year."
             series={[
               { name: 'Cash interest', type: 'bar', color: SERIES_COLORS[0], values: years.map((y) => Number(y.cash_interest ?? y.interest)) },
-              { name: 'Principal repaid', type: 'bar', color: SERIES_COLORS[1], values: years.map((y) => Number(y.mandatory) + Number(y.prepaid)) },
+              { name: 'Principal repaid', type: 'bar', color: SERIES_COLORS[1], values: years.map((y) => (y.debt_repaid == null ? null : Number(y.debt_repaid))) },
             ]}
-            tooltipValue={(s, i) => money.full(s === 0 ? years[i].cash_interest ?? years[i].interest : String(Number(years[i].mandatory) + Number(years[i].prepaid)))} />
+            tooltipValue={(s, i) => money.full(s === 0 ? years[i].cash_interest ?? years[i].interest : years[i].debt_repaid ?? null)} />
         </Panel>
       </div>
 

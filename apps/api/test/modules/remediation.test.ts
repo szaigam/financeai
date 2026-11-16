@@ -238,3 +238,52 @@ describe('Provider-backed routes report "not configured" instead of inventing da
     assert.equal(row.value, '0');
   });
 });
+
+describe('Test email is sent through a real provider or refused, never logged as sent (migration 087)', () => {
+  const sentLogs = async () => (await w.db.query(`SELECT status, provider_code FROM email_delivery_logs ORDER BY sent_at`));
+  const provider = (id: string, adapter: string, password?: string) => operator.post('/platform/email/providers', {
+    id, label: id, adapter, port: 587, fromAddress: 'ops@platform.example', fromName: 'Ops', isEnabled: true, isDefault: false, ...(password ? { password } : {}),
+  });
+
+  it('removed the seeded mock provider and the mock adapter', async () => {
+    const list = (await operator.get('/platform/email/providers')).body;
+    assert.ok(!list.some((p: any) => p.adapter === 'mock'));
+    assert.equal((await provider('fake', 'mock')).status, 400);
+  });
+
+  it('refuses SMTP and SES, and a provider without an API key, writing no log', async () => {
+    assert.ok([200, 201].includes((await provider('relay', 'smtp')).status));
+    const smtp = await operator.post('/platform/email/send-test', { recipientEmail: 'a@b.example', templateCode: 'INVITATION', providerCode: 'relay' });
+    assert.equal(smtp.status, 503);
+    assert.ok([200, 201].includes((await provider('sg-nokey', 'sendgrid')).status));
+    assert.equal((await operator.post('/platform/email/send-test', { recipientEmail: 'a@b.example', templateCode: 'INVITATION', providerCode: 'sg-nokey' })).status, 503);
+    assert.equal((await sentLogs()).length, 0);
+  });
+
+  it('calls SendGrid and logs SENT only when it accepts; a refusal is logged FAILED', async () => {
+    assert.ok([200, 201].includes((await provider('sg', 'sendgrid', 'SG.test-key')).status));
+    const real = globalThis.fetch;
+    const calls: { url: string; body: any; auth: string | null }[] = [];
+    let answer = 202;
+    globalThis.fetch = (async (url: any, init: any) => {
+      if (String(url).startsWith('https://api.sendgrid.com/')) {
+        calls.push({ url: String(url), body: JSON.parse(init.body), auth: new Headers(init.headers).get('authorization') });
+        return new Response(null, { status: answer });
+      }
+      return real(url, init);
+    }) as typeof fetch;
+    try {
+      const ok = await operator.post('/platform/email/send-test', { recipientEmail: 'a@b.example', templateCode: 'INVITATION', providerCode: 'sg' });
+      assert.equal(ok.body.status, 'SENT');
+      assert.equal(calls[0].auth, 'Bearer SG.test-key');
+      assert.equal(calls[0].body.personalizations[0].to[0].email, 'a@b.example');
+      assert.ok(!/Valued FinAI Customer|INV-2026-TEST/.test(JSON.stringify(calls[0].body)), 'no invented customer data');
+      answer = 401;
+      const refused = await operator.post('/platform/email/send-test', { recipientEmail: 'a@b.example', templateCode: 'INVITATION', providerCode: 'sg' });
+      assert.equal(refused.body.status, 'FAILED');
+    } finally {
+      globalThis.fetch = real;
+    }
+    assert.deepEqual((await sentLogs()).map((l: any) => l.status), ['SENT', 'FAILED']);
+  });
+});

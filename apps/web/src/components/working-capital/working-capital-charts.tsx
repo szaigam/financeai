@@ -286,27 +286,16 @@ export function WorkingCapitalCharts({
   // -------------------------------------------------------------
   // CHART D: Working Capital Movement (Waterfall Steps)
   // -------------------------------------------------------------
-  const waterfallSteps: WaterfallStep[] = useMemo(() => {
-    const cur = data.measures || {};
-    const prev = data.comparative_measures || {};
-
-    const openWc = Number(prev.working_capital || 0);
-    const closeWc = Number(cur.working_capital || 0);
-
-    const deltaAr = Number(cur.receivables || 0) - Number(prev.receivables || 0);
-    const deltaInv = Number(cur.inventory || 0) - Number(prev.inventory || 0);
-    const deltaCash = Number(cur.cash || 0) - Number(prev.cash || 0);
-    const deltaAp = Number(cur.payables || 0) - Number(prev.payables || 0);
-
-    return [
-      { step: 'Opening WC', amount: openWc, type: 'total' },
-      { step: 'Δ Receivables', amount: deltaAr, type: deltaAr >= 0 ? 'addition' : 'reduction' },
-      { step: 'Δ Inventory', amount: deltaInv, type: deltaInv >= 0 ? 'addition' : 'reduction' },
-      { step: 'Δ Cash & Equiv.', amount: deltaCash, type: deltaCash >= 0 ? 'addition' : 'reduction' },
-      { step: 'Δ Payables', amount: -deltaAp, type: deltaAp <= 0 ? 'addition' : 'reduction' },
-      { step: 'Closing WC', amount: closeWc, type: 'final' },
-    ];
-  }, [data.measures, data.comparative_measures]);
+  // The engine's bridge (opening, each balance's change, other current items, closing). It reconciles by construction and
+  // is absent when a figure it needs is missing, rather than treating missing as zero.
+  const waterfallSteps: WaterfallStep[] | null = useMemo(() => {
+    const bridge: { step: string; amount: string; kind: string }[] | null = data.working_capital_bridge ?? null;
+    if (!bridge) return null;
+    return bridge.map((b) => ({
+      step: b.step, amount: b.amount,
+      type: b.kind === 'change' ? (Number(b.amount) >= 0 ? 'addition' : 'reduction') : b.kind,
+    }));
+  }, [data.working_capital_bridge]);
 
   // -------------------------------------------------------------
   // CHART E: Cash Conversion Cycle Velocity (Area Trend)
@@ -542,14 +531,14 @@ export function WorkingCapitalCharts({
               Working Capital Movement (Waterfall)
             </h4>
             <p className="text-[11px] text-slate-500">
-              Opening vs Closing Net Working Capital driven by operational assets and liabilities
+              Opening to closing working capital: each balance's change, and other current items
             </p>
           </div>
-          <WaterfallChart
-            data={waterfallSteps}
-            currency={currency}
-            height={250}
-          />
+          {waterfallSteps ? (
+            <WaterfallChart data={waterfallSteps} currency={currency} height={250} />
+          ) : (
+            <p className="text-[12px] text-slate-500">The bridge needs receivables, inventory, cash, payables and working capital for both ranges.</p>
+          )}
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm flex flex-col justify-between">

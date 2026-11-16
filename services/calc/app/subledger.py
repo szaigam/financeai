@@ -224,6 +224,8 @@ def aging(req: AgingRequest) -> dict:
     return {
         "buckets": labels, "rows": rows, "items": sorted(open_items, key=lambda i: i["due_date"]),
         "totals": present(grand), "total": to_storage(total),
+        # Past due: the buckets that start after the due date (from_days > 0), as configured in aging_buckets.
+        "overdue": to_storage(sum((grand[b.label] for b in req.buckets if b.from_days > 0), ZERO)),
     }
 
 

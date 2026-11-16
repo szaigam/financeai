@@ -261,7 +261,7 @@ export function BalanceSheetAndCashFlow({
               <div className="flex items-center justify-between py-1 border-b border-[#E2E8F0]">
                 <span className="text-[#64748B]">Total Debt (Borrowings)</span>
                 <span className="font-semibold text-[#172B4D] tabular">
-                  <Money value={String(Number(bs.liabilities?.short_term_debt ?? 0) + Number(bs.liabilities?.long_term_debt ?? 0))} />
+                  <Money value={bs.liabilities?.total_debt ?? null} />
                 </span>
               </div>
             </div>

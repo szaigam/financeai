@@ -772,6 +772,16 @@ class ScenarioDrivers(BaseModel):
     interest_rate: Amount
 
 
+class ScenarioShock(BaseModel):
+    """A rule from plan_scenario_shocks: how a scenario moves one driver from the base case."""
+    scenario: str
+    driver: str
+    method: str  # ADD (a fraction or days added) or MULTIPLY
+    value: Amount
+    floor: Amount | None = None
+    cap: Amount | None = None
+
+
 class ScenarioSuiteRequest(BaseModel):
     base_year_label: str = "Actual"
     base_revenue: Amount
@@ -794,14 +804,41 @@ class ScenarioSuiteRequest(BaseModel):
     days_in_year: int = 365
     horizon_years: int = 5
     active_scenario: str = "BASE"
+    # The base case's drivers, the configured shocks that build the other scenarios from it, and any values the user
+    # entered for a scenario (which win over its shocks).
     scenarios: dict[str, ScenarioDrivers]
+    shocks: list[ScenarioShock] = []
+    overrides: dict[str, dict[str, Amount]] = {}
+    # Sensitivity design, from platform settings: tornado move (percent of each driver) and the 2-D grid's axes.
+    # Absent: no tornado or grid is produced (callers that need only the projection leave them out).
+    tornado_shift_pct: Amount | None = None
+    grid_growth_pct: list[Amount] = []
+    grid_margin_steps_pp: list[Amount] = []
 
 
 @router.post("/v1/planning/fpa/scenario-suite")
 def scenario_suite(req: ScenarioSuiteRequest) -> dict:
-    """5-Year Integrated 3-Statement Forecast (F05), Base/Best/Worst Scenarios, 2D Grid & ±10% Tornado Sensitivity (F11)."""
+    """Integrated three-statement forecast (F05) over the requested horizon, the configured scenarios, a 2-D grid and a
+    tornado (F11) whose steps come from the request."""
     if req.base_revenue <= ZERO or not req.scenarios:
         return {"valid": False, "reason": "Positive base revenue and at least one scenario are required."}
+    # Every scenario named by a rule or an override, other than the base, starts from the base drivers, takes its
+    # rules (each clamped to its floor and cap) and then the values the user entered.
+    base_key = next(iter(req.scenarios))
+    base_drivers = req.scenarios[base_key].model_dump()
+    for code in sorted(({s.scenario for s in req.shocks} | set(req.overrides)) - {base_key}):
+        values = dict(base_drivers)
+        for s in (x for x in req.shocks if x.scenario == code):
+            if s.driver not in values:
+                continue
+            moved = values[s.driver] + s.value if s.method == "ADD" else values[s.driver] * s.value
+            if s.floor is not None:
+                moved = max(moved, s.floor)
+            if s.cap is not None:
+                moved = min(moved, s.cap)
+            values[s.driver] = moved
+        values.update({k: v for k, v in req.overrides.get(code, {}).items() if k in values})
+        req.scenarios[code] = ScenarioDrivers(**{k: format(v, "f") for k, v in values.items()})
     active_key = req.active_scenario if req.active_scenario in req.scenarios else next(iter(req.scenarios))
     drv = req.scenarios[active_key]
     days = Decimal(req.days_in_year if req.days_in_year > 0 else 365)
@@ -905,9 +942,9 @@ def scenario_suite(req: ScenarioSuiteRequest) -> dict:
         ("interest_rate", "Interest rate", lambda f: _ni_calc(ir=drv.interest_rate * f)),
     ]
     tornado = []
-    for k, label, fn in tornado_defs:
-        low_ni = fn(Decimal("0.9"))
-        high_ni = fn(Decimal("1.1"))
+    for k, label, fn in (tornado_defs if req.tornado_shift_pct is not None else []):
+        low_ni = fn(_ONE - req.tornado_shift_pct / _HUNDRED)
+        high_ni = fn(_ONE + req.tornado_shift_pct / _HUNDRED)
         tornado.append({
             "driver": k, "label": label,
             "low_ni": to_storage(low_ni), "high_ni": to_storage(high_ni),
@@ -917,9 +954,9 @@ def scenario_suite(req: ScenarioSuiteRequest) -> dict:
     tornado.sort(key=lambda r: Decimal(r["swing"]), reverse=True)
 
     # 2D Grid: Revenue Growth (0%..40% step 10%) vs Gross Margin (base_gm -4pp..+4pp step 2pp) on Year-1 EBITDA
-    g_axis = [Decimal("0"), Decimal("0.10"), Decimal("0.20"), Decimal("0.30"), Decimal("0.40")]
+    g_axis = [g / _HUNDRED for g in req.grid_growth_pct]
     gm_center = quantize(drv.gross_margin, 2)
-    gm_axis = [gm_center + Decimal(d) / _HUNDRED for d in (-4, -2, 0, 2, 4)]
+    gm_axis = [gm_center + d / _HUNDRED for d in req.grid_margin_steps_pp]
     opex_pct = drv.sm_pct + drv.rd_pct + drv.ga_pct
     grid_2d = {
         "growth_axis_pct": [format(g * _HUNDRED, "f") for g in g_axis],

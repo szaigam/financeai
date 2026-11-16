@@ -224,11 +224,18 @@ def schedule_iii(req: ScheduleIIIRequest) -> dict:
 class AuditMaterialityRequest(BaseModel):
     profit_before_tax: Amount
     net_income: Amount
-    materiality_pct: Amount = Decimal("0.05")
-    pm_pct: Amount = Decimal("0.75")
-    trivial_pct: Amount = Decimal("0.05")
-    tax_rate: Amount = Decimal("0.25")
-    pp_additions: Amount = ZERO
+    # The benchmarks come from the company's assumptions or the platform settings (audit_*_pct); none is built in.
+    materiality_pct: Amount
+    pm_pct: Amount
+    trivial_pct: Amount
+    # Tax expense for the range; the effective rate is tax over profit before tax (checked positive below).
+    tax_expense: Amount
+    # Balances from which additions and average debt are worked out here.
+    current_ppe: Amount = ZERO
+    prior_ppe: Amount = ZERO
+    current_debt: Amount = ZERO
+    prior_debt: Amount = ZERO
+    facility_rates: list[Amount] = []
     prior_depreciation: Amount = ZERO
     current_depreciation: Amount = ZERO
     depreciation_rate: Amount | None = None
@@ -240,8 +247,6 @@ class AuditMaterialityRequest(BaseModel):
     shares_prior: Amount | None = None
     shares_current: Amount | None = None
     interest_expense: Amount = ZERO
-    avg_debt: Amount = ZERO
-    stated_interest_rate: Amount | None = None
     sti_balance: Amount = ZERO
     sti_income: Amount = ZERO
     sti_yield: Amount | None = None
@@ -257,10 +262,15 @@ def audit_materiality(req: AuditMaterialityRequest) -> dict:
     pm = om * req.pm_pct
     trivial = om * req.trivial_pct
 
-    def _finding(code: str, area: str, desc: str, impact: Decimal, rec: str) -> dict:
+    pp_additions = req.current_ppe - req.prior_ppe + req.current_depreciation  # net of disposals
+    avg_debt = (req.current_debt + req.prior_debt) / 2
+    # Simple average of the active facilities' stated rates (percentages), as a fraction.
+    stated_rate = sum(req.facility_rates, ZERO) / len(req.facility_rates) / HUNDRED if req.facility_rates else None
+
+    def _finding(code: str, area: str, desc: str, impact: Decimal, rec: str, review: bool = False) -> dict:
         ratio_pm = impact / pm if pm > ZERO else ZERO
         sev = "High" if impact >= om else ("Medium" if impact >= trivial else "Low")
-        status = "Review" if impact >= trivial else "OK"
+        status = "Review" if impact >= trivial or review else "OK"
         return {
             "code": code, "area": area, "description": desc,
             "impact": to_storage(quantize(impact, req.minor_units)),
@@ -270,11 +280,14 @@ def audit_materiality(req: AuditMaterialityRequest) -> dict:
 
     findings: list[dict] = []
     # Fixed assets: additions with unchanged/zero incremental depreciation
-    fa_impact = (req.pp_additions * (req.depreciation_rate or Decimal("0.10"))) if (req.pp_additions > ZERO and req.current_depreciation <= req.prior_depreciation) else ZERO
+    flagged = pp_additions > ZERO and req.current_depreciation <= req.prior_depreciation
+    unsized = flagged and req.depreciation_rate is None
+    fa_impact = pp_additions * req.depreciation_rate if flagged and req.depreciation_rate is not None else ZERO
     findings.append(_finding(
         "AF-FA", "Fixed assets",
-        f"PP&E additions of {to_storage(req.pp_additions)} with D&A at {to_storage(req.current_depreciation)} vs prior {to_storage(req.prior_depreciation)}." if fa_impact > ZERO else "Fixed asset depreciation consistent with additions.",
-        fa_impact, "Verify capitalisation dates and charge depreciation from date available for use.",
+        (f"PP&E additions of {to_storage(pp_additions)} with D&A at {to_storage(req.current_depreciation)} vs prior {to_storage(req.prior_depreciation)}."
+         + (" Enter the depreciation rate in the company assumptions to size the effect." if unsized else "")) if flagged else "Fixed asset depreciation consistent with additions.",
+        fa_impact, "Verify capitalisation dates and charge depreciation from date available for use.", review=unsized,
     ))
     # Receivables: AR growth with zero ECL
     ar_impact = req.suggested_ecl_amount if (req.ar_balance > req.ar_prior and req.ar_ecl_provision == ZERO) else ZERO
@@ -291,10 +304,10 @@ def audit_materiality(req: AuditMaterialityRequest) -> dict:
         eq_impact, "Confirm share issuance terms and restate weighted-average shares (IAS 33).",
     ))
     # Finance cost: Interest vs Average debt * stated rate
-    fin_impact = abs(req.interest_expense - req.avg_debt * req.stated_interest_rate) if (req.stated_interest_rate is not None and req.avg_debt > ZERO) else ZERO
+    fin_impact = abs(req.interest_expense - avg_debt * stated_rate) if (stated_rate is not None and avg_debt > ZERO) else ZERO
     findings.append(_finding(
         "AF-FIN", "Finance cost",
-        f"Recorded interest {to_storage(req.interest_expense)} differs from {format(req.stated_interest_rate * HUNDRED, 'f')}% of avg debt ({to_storage(req.avg_debt)})." if fin_impact > ZERO and req.stated_interest_rate is not None else "Finance cost aligns with average debt.",
+        f"Recorded interest {to_storage(req.interest_expense)} differs from {format(quantize(stated_rate * HUNDRED, 4), 'f')}% of avg debt ({to_storage(avg_debt)})." if fin_impact > ZERO and stated_rate is not None else "Finance cost aligns with average debt.",
         fin_impact, "Reconcile interest accruals against average borrowings schedule.",
     ))
     # Investments: STI holding with zero investment income
@@ -306,7 +319,8 @@ def audit_materiality(req: AuditMaterialityRequest) -> dict:
     ))
 
     unadj_pre_tax = -(fa_impact + ar_impact)
-    unadj_post_tax = unadj_pre_tax * (ONE - req.tax_rate)
+    tax_rate = req.tax_expense / req.profit_before_tax
+    unadj_post_tax = unadj_pre_tax * (ONE - tax_rate)
     adj_ni = req.net_income + unadj_post_tax
     breach = abs(unadj_pre_tax) >= om
     open_reviews = sum(1 for f in findings if f["status"] == "Review")
@@ -319,6 +333,7 @@ def audit_materiality(req: AuditMaterialityRequest) -> dict:
         "findings": findings,
         "open_findings": open_reviews,
         "unadjusted_pre_tax_total": to_storage(quantize(unadj_pre_tax, req.minor_units)),
+        "effective_tax_rate": format(quantize(tax_rate * HUNDRED, 2), "f"),
         "unadjusted_after_tax_total": to_storage(quantize(unadj_post_tax, req.minor_units)),
         "adjusted_net_income": to_storage(quantize(adj_ni, req.minor_units)),
         "aggregate_vs_materiality": "Breach" if breach else "Within",

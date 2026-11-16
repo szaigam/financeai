@@ -408,22 +408,14 @@ export class FpaService {
       dpo: baseOv?.dpo ?? dpoBase,
       interest_rate: baseOv?.interest_rate ?? effRate,
     };
-    const bestOv = input.scenarioOverrides?.BEST;
-    const bestDrv = {
-      ...baseDrv,
-      rev_growth_y1: bestOv?.rev_growth_y1 ?? baseDrv.rev_growth_y1 + 0.05,
-      gross_margin: bestOv?.gross_margin ?? Math.min(0.95, baseDrv.gross_margin + 0.02),
-      ga_pct: bestOv?.ga_pct ?? baseDrv.ga_pct * 0.9,
-      capex_pct: bestOv?.capex_pct ?? baseDrv.capex_pct * 0.95,
-    };
-    const worstOv = input.scenarioOverrides?.WORST;
-    const worstDrv = {
-      ...baseDrv,
-      rev_growth_y1: worstOv?.rev_growth_y1 ?? baseDrv.rev_growth_y1 - 0.05,
-      gross_margin: worstOv?.gross_margin ?? Math.max(0.05, baseDrv.gross_margin - 0.02),
-      ga_pct: worstOv?.ga_pct ?? baseDrv.ga_pct * 1.1,
-      capex_pct: worstOv?.capex_pct ?? baseDrv.capex_pct * 1.1,
-    };
+    // The other scenarios are built by the engine from the base case with the rules in plan_scenario_shocks, and any
+    // values the user entered for a scenario; nothing about a scenario is written here.
+    const [shocks, settingRows] = await Promise.all([
+      this.db.query('SELECT scenario_code AS scenario, driver, method, value, floor_value AS floor, cap_value AS cap FROM plan_scenario_shocks ORDER BY scenario_code, driver'),
+      this.db.query("SELECT setting_key, value FROM platform_settings WHERE setting_key IN ('fpa_tornado_shift_pct', 'fpa_grid_growth_pct', 'fpa_grid_margin_steps_pp')"),
+    ]);
+    const settingOf = (key: string) => String(settingRows.find((r: any) => r.setting_key === key)?.value ?? '');
+    const overrides = Object.fromEntries(Object.entries(input.scenarioOverrides ?? {}).filter(([code]) => code !== 'BASE').map(([code, v]) => [code, toStr(v)]));
 
     const result = await this.calc.call('/v1/planning/fpa/scenario-suite', {
       base_year_label: period.name,
@@ -447,7 +439,12 @@ export class FpaService {
       days_in_year: days,
       horizon_years: input.horizonYears,
       active_scenario: input.activeScenario ?? 'BASE',
-      scenarios: { BASE: toStr(baseDrv), BEST: toStr(bestDrv), WORST: toStr(worstDrv) },
+      scenarios: { BASE: toStr(baseDrv) },
+      shocks: shocks.map((s: any) => ({ ...s, value: String(s.value), floor: s.floor === null ? null : String(s.floor), cap: s.cap === null ? null : String(s.cap) })),
+      overrides,
+      tornado_shift_pct: settingOf('fpa_tornado_shift_pct'),
+      grid_growth_pct: settingOf('fpa_grid_growth_pct').split(','),
+      grid_margin_steps_pp: settingOf('fpa_grid_margin_steps_pp').split(','),
     });
     return { entity: entity.name, currency: entity.functional_currency, period: period.name, ...result };
   }

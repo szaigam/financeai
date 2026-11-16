@@ -16,6 +16,7 @@ export interface Period { id: string; name: string; start_date: string; end_date
 interface Coded { code: string; name: string }
 export interface Module {
   code: string; parent_code: string | null; label: string; icon: string | null; route: string | null; permission_code: string | null;
+  description?: string | null;
 }
 interface ContextData {
   tenant: { id: string; name: string };
@@ -25,6 +26,14 @@ interface ContextData {
     permissions: string[]; orgEntityIds: string[] | null;
     /** From roles held for one company, by company. */
     entityPermissions: Record<string, string[]>;
+    isOperator?: boolean;
+    impersonation?: {
+      isImpersonated: boolean;
+      operatorId: string;
+      operatorName: string;
+      scope: string;
+      expiresAt: number | null;
+    } | null;
   };
   entities: Entity[];
   currencies: { code: string; name: string; minor_units: number }[];

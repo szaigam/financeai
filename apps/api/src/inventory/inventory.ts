@@ -10,6 +10,7 @@ import { parse, removeRecord } from '../http.js';
 import { audit, controlAccount, loadEntity, nextSequence } from '../ledger/entities.js';
 import { amount, isoDate, JournalBody, type JournalHooks, JournalsService } from '../ledger/journals.service.js';
 import { Paging } from '../ledger/ledger.controllers.js';
+import { uncoveredBalances } from '../ledger/balances.js';
 
 const ItemBody = z.object({
   sku: z.string().min(1).max(48),
@@ -408,7 +409,9 @@ export class InventoryService implements JournalHooks {
          AND l.account_id IN (SELECT inventory_account_id FROM items WHERE tenant_id = ?)`,
       [entityId, asOf, actor.tenantId],
     );
-    return this.calc.call('/v1/subledger/reconcile', { subledger_total: stock.total, control_debit: gl.debit, control_credit: gl.credit, control_side: 'DEBIT' });
+    const items = await this.db.query('SELECT DISTINCT inventory_account_id FROM items WHERE tenant_id = ?', [actor.tenantId]);
+    const result = await this.calc.call('/v1/subledger/reconcile', { subledger_total: stock.total, control_debit: gl.debit, control_credit: gl.credit, control_side: 'DEBIT' });
+    return { ...result, uncovered: await uncoveredBalances(this.db, entityId, asOf, ['INVENTORY'], items.map((i: any) => i.inventory_account_id)) };
   }
 
   async onPosted(tx: Queryable, actor: Actor, journal: any) {

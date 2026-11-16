@@ -8,6 +8,7 @@ import { DB, type Db, type Queryable, timestamp } from '../db/db.js';
 import { parse } from '../http.js';
 import { audit, canAccessEntity, controlAccount, loadEntity } from '../ledger/entities.js';
 import { amount, isoDate, JournalBody, type JournalHooks, JournalsService } from '../ledger/journals.service.js';
+import { uncoveredBalances } from '../ledger/balances.js';
 
 const ClassBody = z.object({
   code: z.string().min(1).max(32),
@@ -287,11 +288,20 @@ export class AssetsService implements JournalHooks {
       );
       return row;
     };
-    const [cost, accumulated] = await Promise.all([gl('cost_account_id'), gl('depreciation_account_id')]);
+    // Non-current asset balances in accounts no asset class covers: the register cannot speak for them, so the screen
+    // must not say the register agrees to the ledger while they exist (statements uploaded without a register, say).
+    const classes = await this.db.query('SELECT cost_account_id, depreciation_account_id FROM asset_classes WHERE tenant_id = ?', [actor.tenantId]);
+    const [cost, accumulated, uncovered] = await Promise.all([
+      gl('cost_account_id'), gl('depreciation_account_id'),
+      uncoveredBalances(this.db, entityId, asOf, ['NON_CURRENT_ASSET'], classes.flatMap((c: any) => [c.cost_account_id, c.depreciation_account_id])),
+    ]);
     const check = (total: string, row: any, side: string) => this.calc.call('/v1/subledger/reconcile', {
       subledger_total: total, control_debit: row.debit, control_credit: row.credit, control_side: side,
     });
-    return { cost: await check(totals.cost, cost, 'DEBIT'), accumulated: await check(totals.accumulated, accumulated, 'CREDIT') };
+    return {
+      cost: await check(totals.cost, cost, 'DEBIT'), accumulated: await check(totals.accumulated, accumulated, 'CREDIT'),
+      uncovered,
+    };
   }
 
   async onPosted(tx: Queryable, actor: Actor, journal: any) {

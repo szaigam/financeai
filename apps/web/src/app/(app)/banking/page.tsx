@@ -7,6 +7,7 @@ import { Card, CheckBadge, Drawer, EmptyState, ErrorState, Field, FinancialConte
 import { api, formatDate } from '@/lib/api';
 import { useWorkspace } from '@/lib/context';
 import { DATE_FORMATS, parseStatementCsv } from '@/lib/csv';
+import { LedgerAnalysis } from '@/components/financial/ledger-analysis';
 
 function BankForm({ onClose, onCreated }: { onClose: () => void; onCreated: (id: string) => void }) {
   const { entity, currencies } = useWorkspace();
@@ -161,6 +162,7 @@ export default function BankingPage() {
         </>}
       />
       <FinancialContext />
+      <div className="mb-5"><LedgerAnalysis section="cash" highlights={["cash","sti","cash_ratio","ocf"]} /></div>
       {banks.data?.length === 0 && <Card><EmptyState title="No bank accounts yet">Add one to import statements and record payments.</EmptyState></Card>}
       {rec.isPending && bankId && <Card><Skeleton /></Card>}
       {rec.error && <Card><ErrorState error={rec.error} onRetry={() => rec.refetch()} /></Card>}

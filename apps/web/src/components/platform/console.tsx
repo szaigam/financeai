@@ -1,6 +1,7 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ArrowUpRight, LayoutDashboard } from 'lucide-react';
 import Link from 'next/link';
 import { type FormEvent, type ReactNode, useState } from 'react';
 import { Announcements, Monitoring, Security, Support, TenantWorkspace } from './links';
@@ -606,6 +607,15 @@ export function OperatorConsole() {
             <span className="text-[12px] font-medium text-slate-600">Platform Control Center · Isolated from Company Ledgers</span>
           </div>
           <div className="flex items-center gap-3">
+            <Link
+              href="/accounts/overview"
+              className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[12px] font-medium text-slate-700 hover:bg-slate-100 hover:text-blue-600 transition"
+              title="Open Customer Finance Workspace"
+            >
+              <LayoutDashboard size={13} className="text-slate-500" />
+              <span>Return to Workspace</span>
+              <ArrowUpRight size={12} className="text-slate-400" />
+            </Link>
             <div className="flex items-center gap-2">
               <span className="flex size-7 items-center justify-center rounded-full bg-[#2563eb] text-[11px] font-bold text-white">
                 {me.data.name?.slice(0, 2).toUpperCase()}

@@ -15,6 +15,103 @@ export interface RouteAlias {
 }
 
 export const ROUTE_ALIASES: RouteAlias[] = [
+  // Menu addresses (modules.route, migrations 084 and 086), each served by the page that implements it. Listed first,
+  // so canonical() and the redirects prefer them over the older addresses below.
+  // Dashboard (/dashboard)
+  { path: '/dashboard', page: '/overview' },
+  { path: '/dashboard/overview', page: '/overview' },
+  { path: '/dashboard/tasks', page: '/tasks' },
+  { path: '/dashboard/notifications', page: '/notifications' },
+  { path: '/dashboard/activity', page: '/activity' },
+  // Data & Integrations (/data)
+  { path: '/data', page: '/integrations' },
+  { path: '/data/overview', page: '/integrations' },
+  { path: '/data/statements', page: '/accounts/upload' },
+  { path: '/data/pdf', page: '/integrations/pdf' },
+  { path: '/data/zoho', page: '/integrations/zoho-books' },
+  { path: '/data/tally', page: '/integrations/tally' },
+  { path: '/data/sap', page: '/integrations/sap' },
+  { path: '/data/sheets', page: '/integrations/google-sheets' },
+  { path: '/data/power-bi', page: '/integrations/power-bi' },
+  { path: '/data/market-data', page: '/integrations/market-data' },
+  { path: '/data/quickbooks', page: '/integrations/quickbooks' },
+  { path: '/data/xero', page: '/integrations/xero' },
+  // Accounting (/accounting)
+  { path: '/accounting', page: '/accounts/overview' },
+  { path: '/accounting/overview', page: '/accounts/overview' },
+  { path: '/accounting/chart', page: '/accounts/chart' },
+  { path: '/accounting/ledger', page: '/accounts/ledger' },
+  { path: '/accounting/journals', page: '/accounts/journals' },
+  { path: '/accounting/journals/new', page: '/accounts/journals/new' },
+  { path: '/accounting/journals/:id', page: '/accounts/journals/:id' },
+  { path: '/accounting/journals/:id/edit', page: '/accounts/journals/:id/edit' },
+  { path: '/accounting/trial-balance', page: '/accounts/trial-balance' },
+  { path: '/accounting/payables', page: '/ledgers/ap' },
+  { path: '/accounting/purchase-orders', page: '/purchasing' },
+  { path: '/accounting/receivables', page: '/ledgers/ar' },
+  { path: '/accounting/collections', page: '/collections' },
+  { path: '/accounting/banking', page: '/banking' },
+  { path: '/accounting/fixed-assets', page: '/assets' },
+  { path: '/accounting/inventory', page: '/inventory' },
+  { path: '/accounting/expenses', page: '/expenses' },
+  { path: '/accounting/tax', page: '/tax' },
+  { path: '/accounting/intercompany', page: '/consolidation' },
+  { path: '/accounting/currency-revaluation', page: '/consolidation/revaluation' },
+  { path: '/accounting/close', page: '/accounts/close' },
+  { path: '/accounting/close-checklist', page: '/audit/close' },
+  { path: '/accounting/recurring-journals', page: '/audit/recurring' },
+  // Financial Statements (/financial-statements)
+  { path: '/financial-statements', page: '/accounts/statements' },
+  { path: '/financial-statements/overview', page: '/accounts/statements' },
+  { path: '/financial-statements/consolidated', page: '/consolidation/statements' },
+  // Financial Analysis (/analysis): /analysis/:view is served by its own page
+  { path: '/analysis', page: '/analysis/overview' },
+  // FP&A & Forecasting (/fpa)
+  { path: '/fpa', page: '/planning/variance' },
+  { path: '/fpa/budgets', page: '/planning/budgets' },
+  { path: '/fpa/budgets/:id', page: '/planning/budgets/:id' },
+  { path: '/fpa/forecasts', page: '/forecasting' },
+  { path: '/fpa/planning', page: '/planning' },
+  { path: '/fpa/scenarios', page: '/planning/scenarios' },
+  // Treasury (/treasury): /treasury/:view is served by its own page
+  { path: '/treasury/cash-flow-forecast', page: '/forecasting/cash' },
+  // Corporate Finance (/corporate-finance)
+  { path: '/corporate-finance/overview', page: '/corporate' },
+  { path: '/corporate-finance/debt-financing', page: '/treasury/facilities' },
+  { path: '/corporate-finance/debt-financing/:id', page: '/treasury/facilities/:id' },
+  { path: '/corporate-finance/investment-analysis', page: '/corporate/portfolio' },
+  // Investment Banking (/investment-banking)
+  { path: '/investment-banking', page: '/deals' },
+  // Risk & Compliance (/risk): /risk, /risk/credit and /risk/operational are pages
+  { path: '/risk/financial', page: '/risk' },
+  { path: '/risk/market', page: '/corporate/value-at-risk' },
+  { path: '/risk/compliance', page: '/compliance' },
+  { path: '/risk/audit', page: '/audit' },
+  { path: '/risk/audit/:id', page: '/audit/:id' },
+  { path: '/risk/anomalies', page: '/anomalies' },
+  // Analytics & Intelligence (/intelligence): views come from the menu route (?view=, ?persona=)
+  { path: '/intelligence', page: '/reports' },
+  { path: '/intelligence/reports', page: '/reports' },
+  { path: '/intelligence/assistant', page: '/copilot' },
+  // Administration (/administration)
+  { path: '/administration', page: '/admin/organisation' },
+  { path: '/administration/clients', page: '/clients' },
+  { path: '/administration/clients/:id', page: '/clients/:id' },
+  { path: '/administration/support', page: '/support' },
+  // Menu addresses served by a page at the same path. Listed so that no redirect ever leaves a menu address
+  // (an older alias such as /finance/overview -> /analysis/overview would otherwise redirect the menu item away).
+  { path: '/analysis/overview', page: '/analysis/overview', noRedirect: true },
+  { path: '/analysis/statements', page: '/analysis/statements', noRedirect: true },
+  { path: '/analysis/working-capital', page: '/analysis/working-capital', noRedirect: true },
+  { path: '/analysis/ratios', page: '/analysis/ratios', noRedirect: true },
+  { path: '/treasury', page: '/treasury', noRedirect: true },
+  { path: '/risk', page: '/risk', noRedirect: true },
+  { path: '/risk/credit', page: '/risk/credit', noRedirect: true },
+  { path: '/risk/operational', page: '/risk/operational', noRedirect: true },
+  { path: '/automation', page: '/automation', noRedirect: true },
+  { path: '/integrations/files', page: '/integrations/files', noRedirect: true },
+
+  // Older addresses, kept so bookmarks and links keep working.
   // Workspace
   { path: '/workspace/overview', page: '/overview' },
   { path: '/workspace/tasks', page: '/tasks' },
@@ -116,7 +213,6 @@ export const ROUTE_ALIASES: RouteAlias[] = [
   // Administration
   { path: '/administration/:section', page: '/admin/:section' },
 ];
-
 /** The address for an old page path, keeping any query string: '/deals?view=mna' becomes '/investment-banking/deals?view=mna'. */
 export function canonical(href: string): string {
   const [path, query] = href.split('?');
@@ -141,4 +237,21 @@ function match(pattern: string, path: string): Record<string, string> | null {
 
 function fill(pattern: string, params: Record<string, string>) {
   return pattern.split('/').map((part) => (part.startsWith(':') ? params[part.slice(1)] : part)).join('/');
+}
+
+
+/**
+ * Redirects from a page's own path to its menu address, so the menu and breadcrumbs know where the person is. One per
+ * page (the first alias wins), never from a path that is itself an address, and never for an alias carrying a query.
+ */
+export function redirectRules() {
+  const addresses = new Set(ROUTE_ALIASES.map((a) => a.path));
+  const seen = new Set<string>();
+  const rules: { source: string; destination: string; permanent: false }[] = [];
+  for (const a of ROUTE_ALIASES) {
+    if (a.noRedirect || a.page.includes('?') || a.page === a.path || addresses.has(a.page) || seen.has(a.page)) continue;
+    seen.add(a.page);
+    rules.push({ source: a.page, destination: a.path, permanent: false });
+  }
+  return rules;
 }

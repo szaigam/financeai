@@ -815,8 +815,9 @@ describe('administration', () => {
     assert.equal(route('org-settings'), '/administration/organisation');
     assert.equal(route('data-imports'), '/integrations/files');
     assert.equal(route('billing'), '/administration/billing');
-    assert.equal(route('custom-reports'), '/analytics/reports');
-    assert.equal(route('fin-analytics'), '/analytics/reports?view=analytics');
+    // Analytics & Intelligence group since migration 084; views of the reports page carry ?view= since 086.
+    assert.equal(route('custom-reports'), '/intelligence/reports');
+    assert.equal(route('fin-analytics'), '/intelligence/reports?view=analytics');
     assert.equal(route('account'), '/workspace/account');
   });
 });

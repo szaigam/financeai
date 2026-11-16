@@ -122,3 +122,23 @@ export async function ledgerBalances(
 
   return mapped;
 }
+
+/**
+ * Balances of the given account kinds held in accounts a register does not cover. A register (assets, stock, a
+ * sub-ledger) can only agree to the accounts it posts to; balances elsewhere, such as those from uploaded statements,
+ * are outside it, and a screen must say so rather than report the register as agreeing to the ledger.
+ */
+export async function uncoveredBalances(
+  db: Queryable, entityId: string, asOf: string, subtypes: string[], covered: (string | null | undefined)[],
+): Promise<{ code: string; name: string; balance: string }[]> {
+  const ids = covered.filter((c): c is string => Boolean(c));
+  const rows = await db.query(
+    `SELECT a.code, a.name, COALESCE(SUM(l.base_debit - l.base_credit), 0) AS balance
+     FROM accounts a JOIN journal_lines l ON l.account_id = a.id JOIN journals j ON j.id = l.journal_id
+     WHERE j.entity_id = ? AND j.status IN ('POSTED','REVERSED') AND j.journal_date <= ?
+       AND a.subtype IN (${subtypes.map(() => '?').join(',')})${ids.length ? ` AND a.id NOT IN (${ids.map(() => '?').join(',')})` : ''}
+     GROUP BY a.id, a.code, a.name HAVING balance <> 0 ORDER BY a.code`,
+    [entityId, asOf, ...subtypes, ...ids],
+  );
+  return rows.map((r: any) => ({ code: r.code, name: r.name, balance: String(r.balance) }));
+}

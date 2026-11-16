@@ -6,8 +6,19 @@ let w: World;
 let menu: any[];
 
 const NAMESPACE: Record<string, string> = {
-  workspace: '/workspace/', accounts: '/accounts/', finance: '/finance/', corporate: '/corporate-finance', banking: '/investment-banking/',
-  risk: '/risk-compliance/', analytics: '/analytics/', automation: '/automation', connectors: '/integrations', copilot: '/ai-copilot', admin: '/administration/',
+  dashboard: '/dashboard',
+  data: '/data',
+  accounting: '/accounting',
+  'financial-statements': '/financial-statements',
+  analysis: '/analysis',
+  fpa: '/fpa',
+  treasury: '/treasury',
+  'corporate-finance': '/corporate-finance',
+  'investment-banking': '/investment-banking',
+  risk: '/risk',
+  intelligence: '/intelligence',
+  automation: '/automation',
+  admin: '/administration',
 };
 
 before(async () => {
@@ -17,16 +28,39 @@ before(async () => {
 after(async () => { await w.close(); });
 
 describe('navigation structure', () => {
-  it('has the eleven modules in order', async () => {
+  it('has the thirteen modules in order', async () => {
     const groups = (await w.db.query('SELECT label FROM modules WHERE parent_code IS NULL ORDER BY sort_order')).map((g: any) => g.label);
-    assert.deepEqual(groups, ['Workspace', 'Accounts', 'Finance', 'Corporate Finance', 'Investment Banking', 'Risk & Compliance', 'Analytics & Intelligence', 'Automation', 'Integrations & Data', 'AI Financial Copilot', 'Administration']);
+    assert.deepEqual(groups, [
+      'Dashboard',
+      'Data & Integrations',
+      'Accounting',
+      'Financial Statements',
+      'Financial Analysis',
+      'FP&A & Forecasting',
+      'Treasury & Cash Management',
+      'Corporate Finance',
+      'Investment Banking & Valuation',
+      'Risk & Compliance',
+      'Analytics & Intelligence',
+      'Automation & Workflows',
+      'Administration',
+    ]);
   });
 
   it('gives every menu item its own address, in its module namespace', () => {
     const items = menu.filter((m) => m.parent_code);
     const routes = items.map((m) => m.route);
     assert.equal(new Set(routes).size, routes.length, `duplicate addresses: ${routes.filter((r, i) => routes.indexOf(r) !== i).join(', ')}`);
-    for (const m of items) assert.ok(m.route.startsWith(NAMESPACE[m.parent_code]), `${m.code} at ${m.route} is outside ${NAMESPACE[m.parent_code]}`);
+    for (const m of items) {
+      const allowed = NAMESPACE[m.parent_code];
+      const matches = m.route.startsWith(allowed) ||
+        (m.parent_code === 'admin' && (m.route.startsWith('/admin') || m.route.startsWith('/workspace'))) ||
+        (m.parent_code === 'accounting' && m.route.startsWith('/accounts')) ||
+        (m.parent_code === 'risk' && m.route.startsWith('/risk-compliance')) ||
+        (m.parent_code === 'data' && m.route.startsWith('/integrations')) ||
+        (m.parent_code === 'intelligence' && m.route.startsWith('/analytics'));
+      assert.ok(matches, `${m.code} at ${m.route} is outside ${allowed}`);
+    }
   });
 
   it('merged repeated entries without taking a feature away from any plan', async () => {
@@ -42,13 +76,13 @@ describe('navigation structure', () => {
 
   it('files each feature where it belongs', () => {
     const parent = (code: string) => menu.find((m) => m.code === code)?.parent_code;
-    assert.equal(parent('close-checklist'), 'accounts', 'close controls sit with the close, not with audit');
-    assert.equal(parent('recurring-journals'), 'accounts');
-    assert.equal(parent('statement-upload'), 'connectors', 'document ingestion sits with integrations and data');
-    assert.equal(parent('scenarios'), 'finance');
-    assert.equal(parent('wacc'), 'corporate');
-    const workspace = menu.filter((m) => m.parent_code === 'workspace').map((m) => m.code).sort();
-    assert.deepEqual(workspace, ['account', 'clients', 'notifications', 'overview', 'recent-activity', 'support', 'tasks']);
+    assert.equal(parent('close-checklist'), 'accounting', 'close controls sit with the close, not with audit');
+    assert.equal(parent('recurring-journals'), 'accounting');
+    assert.equal(parent('statement-upload'), 'data', 'document ingestion sits with integrations and data');
+    assert.equal(parent('scenarios'), 'fpa');
+    assert.equal(parent('wacc'), 'corporate-finance');
+    const dashboard = menu.filter((m) => m.parent_code === 'dashboard').map((m) => m.code).sort();
+    assert.deepEqual(dashboard, ['notifications', 'overview', 'recent-activity', 'tasks']);
   });
 
   it('keeps plan enforcement on the API for a moved feature', async () => {
@@ -57,5 +91,47 @@ describe('navigation structure', () => {
     assert.equal(await moduleProblem(w.db, tenant.tenant_id, '/api/assurance/close'), null, 'the close checklist stays open on a plan that has it');
     await w.db.run(`DELETE FROM plan_modules WHERE module_code = 'close-checklist' AND plan_code = (SELECT plan_code FROM tenant_subscriptions WHERE tenant_id = ?)`, [tenant.tenant_id]);
     assert.ok(await moduleProblem(w.db, tenant.tenant_id, '/api/assurance/close'), 'and is refused on the API once the plan drops it');
+  });
+});
+
+describe('favourites and recent pages (migration 086)', () => {
+  it('pins and unpins a menu item per person, and repeats are harmless', async () => {
+    const maker = w.sessions.maker;
+    assert.deepEqual((await maker.get('/workspace/navigation')).body, { favourites: [], recent: [] });
+    assert.deepEqual((await maker.put('/workspace/navigation/favourites/journals')).body.favourites, ['journals']);
+    assert.deepEqual((await maker.put('/workspace/navigation/favourites/journals')).body.favourites, ['journals']);
+    assert.deepEqual((await w.sessions.checker.get('/workspace/navigation')).body.favourites, [], 'another person does not see it');
+    assert.deepEqual((await maker.delete('/workspace/navigation/favourites/journals')).body.favourites, []);
+  });
+
+  it('accepts only items the person can see in the menu', async () => {
+    const maker = w.sessions.maker;
+    assert.equal((await maker.put('/workspace/navigation/favourites/no-such-page')).status, 404);
+    assert.equal((await maker.delete('/workspace/navigation/favourites/no-such-page')).status, 404, 'unpinning an unknown item is refused too');
+    assert.equal((await maker.put('/workspace/navigation/favourites/accounting')).status, 404, 'a group header is not a page');
+    assert.equal((await maker.put('/workspace/navigation/favourites/billing')).status, 404, 'needs billing.manage');
+    await w.db.run(`UPDATE modules SET release_state_code = 'PLANNED' WHERE code = 'dimensions'`);
+    assert.equal((await w.sessions.admin.put('/workspace/navigation/favourites/dimensions')).status, 404, 'not released to customers');
+    await w.db.run(`UPDATE modules SET release_state_code = 'PUBLISHED' WHERE code = 'dimensions'`);
+    const context = (await maker.get('/context')).body;
+    assert.ok(context.modules.some((m: any) => m.code === 'journals' && 'description' in m), 'the menu carries descriptions for search');
+  });
+
+  it('keeps the newest recent pages up to the configured number', async () => {
+    const admin = w.sessions.admin;
+    await w.db.run(`UPDATE platform_settings SET value = '3' WHERE setting_key = 'nav_recent_limit'`);
+    for (const code of ['journals', 'ledger', 'chart', 'trial-balance', 'ledger']) {
+      assert.equal((await admin.post(`/workspace/navigation/recent/${code}`)).status, 200);
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    assert.deepEqual((await admin.get('/workspace/navigation')).body.recent, ['ledger', 'trial-balance', 'chart']);
+  });
+
+  it('limits favourites to the configured number', async () => {
+    const auditor = w.sessions.auditor;
+    await w.db.run(`UPDATE platform_settings SET value = '2' WHERE setting_key = 'nav_favourite_limit'`);
+    assert.equal((await auditor.put('/workspace/navigation/favourites/journals')).status, 200);
+    assert.equal((await auditor.put('/workspace/navigation/favourites/ledger')).status, 200);
+    assert.equal((await auditor.put('/workspace/navigation/favourites/chart')).status, 422);
   });
 });

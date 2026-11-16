@@ -7,6 +7,7 @@ import {
 } from '@/components/ui';
 import { api, formatDate, humanize } from '@/lib/api';
 import { useWorkspace } from '@/lib/context';
+import { LedgerAnalysis } from '@/components/financial/ledger-analysis';
 
 type Tab = 'returns' | 'forms' | 'codes' | 'packs' | 'registrations';
 const TABS: [Tab, string][] = [['returns', 'Returns'], ['forms', 'Statutory forms'], ['codes', 'Tax codes'], ['packs', 'Country packs'], ['registrations', 'Registrations']];
@@ -455,6 +456,7 @@ export default function TaxPage() {
     <>
       <PageHeader title="Tax Management" description="Tax codes, rate history, returns and filing dates." />
       <FinancialContext />
+      <div className="mb-5"><LedgerAnalysis section="tax" highlights={["pbt","tax","etr","tax_shield"]} /></div>
       <div role="tablist" aria-label="Tax" className="mb-3 inline-flex rounded-control border border-line bg-surface p-0.5">
         {TABS.map(([id, label]) => (
           <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}

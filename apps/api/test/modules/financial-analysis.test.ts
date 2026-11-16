@@ -282,4 +282,29 @@ describe('financial analysis from uploaded statements', () => {
     assert.deepEqual([ltm.current_range, ltm.comparative_range], [ratiosLtm.current_range, ratiosLtm.comparative_range]);
     assert.deepEqual([ltm.current_range.from, ltm.current_range.to], ['2015-01-01', '2015-12-31']);
   });
+
+  it('gives each accounting area its general-ledger analysis, as the workbook does (A06, A08, A11-A14)', async () => {
+    const admin = w.sessions.admin;
+    const [period] = await w.db.query(`SELECT id FROM accounting_periods WHERE entity_id = ? AND end_date = '2015-12-31'`, [entityId]);
+    const { sections } = ok(await admin.get(`/analysis/ledger-sections?entityId=${entityId}&periodId=${period.id}&view=ytd&compare=year`));
+    const row = (s: string, k: string) => sections[s].rows.find((r: any) => r.key === k);
+    // A06: AP 35,000 / COGS 700,000 x 365 = 18.25 days; turnover 20.0x.
+    assert.deepEqual([row('payables', 'dpo').current, row('payables', 'ap_turnover').current], ['18.25', '20.00']);
+    // Payments to suppliers balance the roll-forward: 30,000 + 725,000 purchases - 35,000 = 720,000.
+    const payments = sections.payables.roll_forward.rows.find((r: any) => /payments/.test(r.label));
+    assert.deepEqual([payments.amount, payments.source], ['-720000.0000', 'DERIVED']);
+    // A08: DSO 230,000 / 1,520,500 x 365 = 55.21 days.
+    assert.equal(row('receivables', 'dso').current, '55.21');
+    // A11: capital expenditure = 170,000 - 115,000 + 5,000 depreciation = 60,000.
+    assert.equal(row('fixed_assets', 'capex').current, '60000.0000');
+    // A14: effective tax rate 125,250 / 501,000 = 25%.
+    assert.equal(row('tax', 'etr').current, '25.00');
+    // A13: operating leverage = EBIT growth 103.89% / revenue growth 38.23% = 2.72.
+    assert.equal(row('expenses', 'dol').current, '2.72');
+    for (const s of Object.values(sections) as any[]) assert.ok(s.missing.length, `${s.key} says what needs transaction records`);
+
+    // The registers cannot speak for uploaded balances, and say so rather than "agrees to the ledger".
+    const assets = ok(await admin.get(`/assets/reconciliation?entityId=${entityId}&asOf=2015-12-31`));
+    assert.equal(assets.uncovered.reduce((n: number, u: any) => n + Number(u.balance), 0), 170000);
+  });
 });

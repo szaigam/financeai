@@ -9,6 +9,7 @@ import { DB, type Db, type Queryable, timestamp } from '../db/db.js';
 import { InventoryService } from '../inventory/inventory.js';
 import { audit, canAccessEntity, controlAccount, loadEntity, nextSequence } from '../ledger/entities.js';
 import { amount, isoDate, JournalBody, type JournalHooks, JournalsService, rate } from '../ledger/journals.service.js';
+import { uncoveredBalances } from '../ledger/balances.js';
 
 const DocumentLine = z.object({
   accountId: z.string().min(1),
@@ -728,9 +729,11 @@ export class SubledgerService implements JournalHooks {
        WHERE j.entity_id = ? AND l.account_id = ? AND j.status IN ('POSTED','REVERSED') AND j.journal_date <= ?`,
       [entityId, account, asOf],
     );
-    return this.calc.call('/v1/subledger/reconcile', {
+    const result = await this.calc.call('/v1/subledger/reconcile', {
       subledger_total: report.total, control_debit: gl.debit, control_credit: gl.credit, control_side: ledger.control_side,
     });
+    const kinds = ({ AP: ['PAYABLES'], AR: ['RECEIVABLES'] } as Record<string, string[]>)[ledger.code];
+    return { ...result, uncovered: kinds ? await uncoveredBalances(this.db, entityId, asOf, kinds, [account]) : [] };
   }
 
   async statement(actor: Actor, partyId: string, q: { entityId: string; from: string; to: string }) {

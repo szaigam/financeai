@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import type { NextConfig } from 'next';
-import { ROUTE_ALIASES } from './src/lib/routes';
+import { ROUTE_ALIASES, redirectRules } from './src/lib/routes';
 
 const apiUrl = process.env.API_URL ?? 'http://127.0.0.1:4000';
 const isDev = process.env.NODE_ENV !== 'production';
@@ -39,7 +39,7 @@ const config: NextConfig = {
   },
   // Old addresses send people to the new ones, keeping any query string, so bookmarks and links keep working.
   async redirects() {
-    return ROUTE_ALIASES.filter((a) => !a.noRedirect).map((a) => ({ source: a.page, destination: a.path, permanent: false }));
+    return redirectRules();
   },
   async headers() {
     return [{

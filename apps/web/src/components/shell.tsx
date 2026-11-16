@@ -1,12 +1,12 @@
 'use client';
 
 import {
-  ArrowRight, Bell, BookOpen, Bot, Briefcase, Building2, CalendarDays, ChevronDown, Circle, Cog, Coins, LayoutDashboard, LifeBuoy, LineChart, Lock, LogOut, type LucideIcon,
-  Menu, PanelLeftClose, PanelLeftOpen, Plug, Search, ShieldCheck, Wallet, Workflow, X,
+  ArrowRight, ArrowUpRight, Bell, BookOpen, Bot, Briefcase, Building2, CalendarDays, ChevronDown, Circle, Clock, Cog, Coins, LayoutDashboard, LifeBuoy, LineChart, Lock, LogOut, type LucideIcon,
+  Menu, PanelLeftClose, PanelLeftOpen, Plug, Search, ShieldAlert, ShieldCheck, Star, Wallet, Workflow, X,
 } from 'lucide-react';
 import Link from 'next/link';
-import { usePathname, useSearchParams } from 'next/navigation';
-import { type ReactNode, Suspense, useEffect, useRef, useState } from 'react';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { type ReactNode, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { type Module, useWorkspace } from '@/lib/context';
@@ -56,14 +56,14 @@ function ownerOf(modules: Module[], pathname: string, query: URLSearchParams) {
     ?? same.find((m) => !m.route!.includes('?')) ?? same[0];
 }
 
-function Group({ group, items, collapsed, lockedCodes, badges, onExpand, onNavigate }: {
-  group: Module; items: Module[]; collapsed: boolean; lockedCodes: Set<string>; badges: Record<string, number>; onExpand: () => void; onNavigate: () => void;
+function Group({ group, items, collapsed, lockedCodes, badges, activeCode, favourites, onPin, onExpand, onNavigate }: {
+  group: Module; items: Module[]; collapsed: boolean; lockedCodes: Set<string>; badges: Record<string, number>; activeCode: string | null;
+  favourites: Set<string>; onPin: (code: string, on: boolean) => void; onExpand: () => void; onNavigate: () => void;
 }) {
   const locked = lockedCodes.has(group.code);
-  const pathname = usePathname();
   const visibleItems = items;
   const built = visibleItems.filter((i) => i.route).length;
-  const containsActive = items.some((i) => i.route && within(pathname, i.route));
+  const containsActive = items.some((i) => i.code === activeCode);
   const [open, setOpen] = useState(() => containsActive || readOpenGroups().includes(group.code));
   useEffect(() => {
     if (containsActive) setOpen(true);
@@ -102,8 +102,8 @@ function Group({ group, items, collapsed, lockedCodes, badges, onExpand, onNavig
                 </li>
               );
             }
-            // Items that differ only by query string share a path, so only a plain route is highlighted.
-            const active = !item.route.includes('?') && within(pathname, item.route);
+            // The owner of the current page (path and any ?view=) is the one active item.
+            const active = item.code === activeCode;
             if (locked || lockedCodes.has(item.code)) {
               return (
                 <li key={item.code}>
@@ -112,19 +112,110 @@ function Group({ group, items, collapsed, lockedCodes, badges, onExpand, onNavig
               );
             }
             return (
-              <li key={item.code}>
+              <li key={item.code} className="group/item relative">
                 <Link
-                  href={item.route} onClick={onNavigate} aria-current={active ? 'page' : undefined}
-                  className={`flex items-center justify-between gap-2 rounded-[9px] px-2.5 py-[7px] text-[13px] transition-colors ${active ? 'bg-[#2563eb] font-semibold text-white shadow-[0_4px_12px_rgba(37,99,235,0.35)]' : 'text-slate-300 hover:bg-white/[0.07] hover:text-white'}`}
+                  href={item.route} onClick={onNavigate} aria-current={active ? 'page' : undefined} title={item.description ?? undefined}
+                  className={`flex items-center justify-between gap-2 rounded-[9px] px-2.5 py-[7px] pe-7 text-[13px] transition-colors ${active ? 'bg-[#2563eb] font-semibold text-white shadow-[0_4px_12px_rgba(37,99,235,0.35)]' : 'text-slate-300 hover:bg-white/[0.07] hover:text-white'}`}
                 >
                   {item.label}
                   {Boolean(badges[item.code]) && <span className="rounded-full bg-white/20 px-1.5 text-[11px] font-semibold tabular text-white">{badges[item.code]}</span>}
                 </Link>
+                <PinButton code={item.code} label={item.label} pinned={favourites.has(item.code)} onPin={onPin} />
               </li>
             );
           })}
         </ul>
       )}
+    </div>
+  );
+}
+
+function PinButton({ code, label, pinned, onPin }: { code: string; label: string; pinned: boolean; onPin: (code: string, on: boolean) => void }) {
+  return (
+    <button
+      type="button" onClick={() => onPin(code, !pinned)} aria-pressed={pinned}
+      aria-label={pinned ? `Remove ${label} from favourites` : `Add ${label} to favourites`} title={pinned ? 'Remove from favourites' : 'Add to favourites'}
+      className={`absolute end-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 focus:opacity-100 ${pinned ? 'text-amber-300' : 'text-white/50 opacity-0 group-hover/item:opacity-100 hover:text-amber-200'}`}
+    >
+      <Star size={12} fill={pinned ? 'currentColor' : 'none'} aria-hidden />
+    </button>
+  );
+}
+
+/** Favourites and recently visited pages, kept per person on the server; both lists are module codes from the menu. */
+function useNavigationPreferences() {
+  const client = useQueryClient();
+  const query = useQuery<{ favourites: string[]; recent: string[] }>({ queryKey: ['navigation-preferences'], queryFn: () => api('/workspace/navigation'), retry: false });
+  const pin = useMutation({
+    mutationFn: ({ code, on }: { code: string; on: boolean }) =>
+      api<{ favourites: string[]; recent: string[] }>(`/workspace/navigation/favourites/${encodeURIComponent(code)}`, { method: on ? 'PUT' : 'DELETE' }),
+    onSuccess: (data) => client.setQueryData(['navigation-preferences'], data),
+  });
+  return { favourites: query.data?.favourites ?? [], recent: query.data?.recent ?? [], pin: (code: string, on: boolean) => pin.mutate({ code, on }) };
+}
+
+/** Reports which menu item owns the current page (path and query) and records the visit. Reads the query string, so it sits in Suspense. */
+function OwnerTracker({ modules, onOwner }: { modules: Module[]; onOwner: (code: string | null) => void }) {
+  const pathname = usePathname();
+  const query = useSearchParams();
+  const owner = ownerOf(modules, pathname, query);
+  const code = owner?.parent_code ? owner.code : null;
+  const client = useQueryClient();
+  useEffect(() => {
+    onOwner(code);
+    if (!code) return;
+    api(`/workspace/navigation/recent/${encodeURIComponent(code)}`, { method: 'POST', body: {} })
+      .then(() => client.invalidateQueries({ queryKey: ['navigation-preferences'] }))
+      .catch(() => { /* a visit that is not recorded changes nothing on the page */ });
+  }, [code, onOwner, client]);
+  return null;
+}
+
+/** A short list of menu items (favourites or recent), shown above the groups. Locked items lead to the plan page. */
+function QuickList({ title, icon: Icon, codes, modules, lockedCodes, activeCode, onNavigate }: {
+  title: string; icon: LucideIcon; codes: string[]; modules: Module[]; lockedCodes: Set<string>; activeCode: string | null; onNavigate: () => void;
+}) {
+  const items = codes.map((c) => modules.find((m) => m.code === c)).filter((m): m is Module => Boolean(m?.route));
+  if (!items.length) return null;
+  const isLocked = (m: Module) => lockedCodes.has(m.code) || Boolean(m.parent_code && lockedCodes.has(m.parent_code));
+  return (
+    <div className="mb-2">
+      <p className="flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400"><Icon size={12} aria-hidden />{title}</p>
+      <ul className="space-y-0.5">
+        {items.map((m) => (
+          <li key={m.code}>
+            <Link
+              href={isLocked(m) ? '/admin/billing' : m.route!} onClick={onNavigate} aria-current={m.code === activeCode ? 'page' : undefined}
+              className={`flex items-center justify-between gap-2 rounded-[9px] px-2.5 py-1.5 text-[13px] ${m.code === activeCode ? 'bg-white/10 text-white' : 'text-slate-300 hover:bg-white/[0.07] hover:text-white'}`}
+            >
+              <span className="truncate">{m.label}</span>
+              {isLocked(m) && <Lock size={11} aria-label="Not in your plan" />}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** Shown on every page of a support session: who is acting, for whom, that it is read-only, and how to leave. */
+function SupportSessionBanner({ impersonation, user }: {
+  impersonation: { operatorName: string; scope: string; expiresAt: number | null }; user: { name: string; email: string };
+}) {
+  const [leaving, setLeaving] = useState(false);
+  const minutes = impersonation.expiresAt ? Math.max(0, Math.round((impersonation.expiresAt - Date.now()) / 60000)) : null;
+  async function leave() {
+    setLeaving(true);
+    try { await api('/auth/exit-impersonation', { method: 'POST', body: {} }); } catch { /* the session ends with the cookie either way */ }
+    window.location.assign('/platform');
+  }
+  return (
+    <div role="status" className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-300 bg-amber-50 px-4 py-2 text-[12.5px] text-amber-950">
+      <p>
+        <strong>Support session (read-only).</strong> {impersonation.operatorName} is viewing as {user.name} ({user.email}).
+        {minutes !== null && <> Ends in {minutes} min.</>} Every page opened is recorded.
+      </p>
+      <button className="btn" onClick={leave} disabled={leaving}>{leaving ? 'Leaving…' : 'End support session'}</button>
     </div>
   );
 }
@@ -189,18 +280,27 @@ function GlobalSearch() {
 function NavSearch({ modules, lockedCodes, onNavigate }: { modules: Module[]; lockedCodes: Set<string>; onNavigate: () => void }) {
   const [q, setQ] = useState('');
   const term = q.trim().toLowerCase();
-  const matches = term ? modules.filter((m) => m.route && m.parent_code && m.label.toLowerCase().includes(term)) : [];
+  // Label matches first, then description matches, so a term such as "accruals" finds the page that covers it.
+  const matches = term ? [
+    ...modules.filter((m) => m.route && m.parent_code && m.label.toLowerCase().includes(term)),
+    ...modules.filter((m) => m.route && m.parent_code && !m.label.toLowerCase().includes(term) && (m.description ?? '').toLowerCase().includes(term)),
+  ] : [];
+  const router = useRouter();
+  const hrefOf = (m: Module) => (lockedCodes.has(m.code) || (m.parent_code && lockedCodes.has(m.parent_code)) ? '/admin/billing' : m.route!);
   return (
     <div className="px-2 pb-2">
       <div className="relative">
         <Search size={13} className="absolute start-2.5 top-2.5 text-slate-400" aria-hidden />
-        <input aria-label="Find a page" placeholder="Find a page" className="h-8 w-full rounded-lg border border-white/10 bg-[#163a5f]/70 ps-8 pe-2 text-[12px] text-white placeholder:text-slate-400 focus:border-[#2563eb] focus:bg-[#163a5f] outline-none transition" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') setQ(''); }} />
+        <input aria-label="Find a page" placeholder="Find a page" className="h-8 w-full rounded-lg border border-white/10 bg-[#163a5f]/70 ps-8 pe-2 text-[12px] text-white placeholder:text-slate-400 focus:border-[#2563eb] focus:bg-[#163a5f] outline-none transition" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => {
+          if (e.key === 'Escape') setQ('');
+          if (e.key === 'Enter' && matches[0]) { router.push(hrefOf(matches[0])); setQ(''); onNavigate(); }
+        }} />
       </div>
       {term && (
         <ul className="mt-1 max-h-80 overflow-y-auto" aria-label="Matching pages">
           {matches.length ? matches.map((m) => (
             <li key={m.code}>
-              <Link href={m.route!} onClick={() => { setQ(''); onNavigate(); }} className="flex items-center justify-between gap-2 rounded-[6px] px-2 py-1 text-[13px] text-white/90 hover:bg-white/10">
+              <Link href={hrefOf(m)} onClick={() => { setQ(''); onNavigate(); }} className="flex items-center justify-between gap-2 rounded-[6px] px-2 py-1 text-[13px] text-white/90 hover:bg-white/10">
                 <span>{m.label}<span className="block text-[11px] text-white/60">{modules.find((g) => g.code === m.parent_code)?.label}</span></span>
                 {lockedCodes.has(m.code) && <Lock size={12} className="text-white/60" aria-label="Not in your plan" />}
               </Link>
@@ -261,6 +361,10 @@ export function Shell({ children }: { children: ReactNode }) {
   const initials = user.name.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
   const plainPeriods = periods;
   const locked = new Set(status?.locked_modules ?? []);
+  const [activeCode, setActiveCode] = useState<string | null>(null);
+  const onOwner = useCallback((code: string | null) => setActiveCode(code), []);
+  const nav = useNavigationPreferences();
+  const favourites = new Set(nav.favourites);
   const routeOwner = modules.filter((m) => m.route && within(pathname, m.route)).sort((a, b) => b.route!.length - a.route!.length)[0];
   const blockedBy = routeOwner && locked.has(routeOwner.code) ? routeOwner
     : routeOwner?.parent_code && locked.has(routeOwner.parent_code) ? modules.find((m) => m.code === routeOwner.parent_code) : null;
@@ -292,10 +396,18 @@ export function Shell({ children }: { children: ReactNode }) {
           </button>
         </div>
         {!collapsed && <NavSearch modules={modules} lockedCodes={locked} onNavigate={() => setMobileOpen(false)} />}
+        <Suspense fallback={null}><OwnerTracker modules={modules} onOwner={onOwner} /></Suspense>
         <nav aria-label="Main" className="flex-1 space-y-1 overflow-y-auto px-2 py-3">
+          {!collapsed && (
+            <>
+              <QuickList title="Favourites" icon={Star} codes={nav.favourites} modules={modules} lockedCodes={locked} activeCode={activeCode} onNavigate={() => setMobileOpen(false)} />
+              <QuickList title="Recent" icon={Clock} codes={nav.recent.filter((c) => !favourites.has(c)).slice(0, 5)} modules={modules} lockedCodes={locked} activeCode={activeCode} onNavigate={() => setMobileOpen(false)} />
+            </>
+          )}
           {modules.filter((m) => !m.parent_code).map((group) => (
             <Group
               key={group.code} group={group} items={modules.filter((m) => m.parent_code === group.code)} lockedCodes={locked} badges={badges}
+              activeCode={activeCode} favourites={favourites} onPin={nav.pin}
               collapsed={collapsed} onExpand={() => setCollapsed(false)} onNavigate={() => setMobileOpen(false)}
             />
           ))}
@@ -316,6 +428,7 @@ export function Shell({ children }: { children: ReactNode }) {
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-20 border-b border-line bg-surface/95 backdrop-blur supports-[backdrop-filter]:bg-surface/85">
+          {user.impersonation?.isImpersonated && <SupportSessionBanner impersonation={user.impersonation} user={user} />}
           <div className="flex flex-wrap items-center gap-2 px-4 py-2.5">
             <button className="btn lg:hidden" aria-label="Open navigation" onClick={() => setMobileOpen(true)}><Menu size={16} /></button>
             <span className="flex items-center gap-1.5 rounded-lg border border-line bg-subtle/70 px-2.5 py-1 text-[13px] font-semibold text-ink max-xl:hidden" title="Organisation"><Building2 size={14} className="text-[#2563eb]" />{tenant.name}</span>
@@ -343,6 +456,11 @@ export function Shell({ children }: { children: ReactNode }) {
             </span>
             <div className="ms-auto flex items-center gap-2">
               <GlobalSearch />
+              {user.isOperator && !user.impersonation?.isImpersonated && (
+                <Link href="/platform" className="flex items-center gap-1.5 rounded-lg border border-line bg-subtle px-2.5 py-1 text-[12px] font-semibold text-ink-2 hover:text-accent transition" title="Platform operator console">
+                  <ShieldAlert size={14} aria-hidden /><span className="max-md:hidden">Operator Console</span><ArrowUpRight size={12} aria-hidden />
+                </Link>
+              )}
               {status?.plan && (can('billing.manage')
                 ? <Link href="/admin/billing" className="rounded-lg border border-line bg-subtle px-2.5 py-1 text-[12px] font-semibold text-ink-2 hover:bg-accent-soft hover:text-accent max-sm:hidden transition" title={`Status: ${status.plan.status_label}`}>{status.plan.name} plan</Link>
                 : <span className="rounded-lg border border-line bg-subtle px-2.5 py-1 text-[12px] font-semibold text-ink-2 max-sm:hidden">{status.plan.name} plan</span>)}

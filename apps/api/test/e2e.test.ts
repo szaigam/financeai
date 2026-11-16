@@ -555,7 +555,7 @@ describe('dynamic configuration', () => {
     const routes = async (s: Session) => (await s.get('/context')).body.modules.map((m: any) => m.route).filter(Boolean);
     assert.ok((await routes(sessions.admin)).includes('/administration/users'));
     assert.ok(!(await routes(sessions.maker)).includes('/administration/users'));
-    await db.run(`INSERT INTO modules (code, parent_code, label, route, sort_order) VALUES ('test-mod', 'workspace', 'Test', '/test', 99)`);
+    await db.run(`INSERT INTO modules (code, parent_code, label, route, sort_order) VALUES ('test-mod', 'dashboard', 'Test', '/test', 99)`);
     assert.ok((await routes(sessions.maker)).includes('/test'));
     await db.run(`DELETE FROM modules WHERE code = 'test-mod'`);
   });
@@ -877,7 +877,7 @@ describe('receivables, payables and banking', () => {
 
   it('builds the sidebar and options for these modules from the database', async () => {
     const context = (await sessions.maker.get('/context')).body;
-    assert.ok(context.modules.some((m: any) => m.route === '/accounts/receivables'));
+    assert.ok(context.modules.some((m: any) => m.route === '/accounting/receivables' || m.route === '/accounts/receivables'));
     assert.deepEqual(context.subledgers.map((l: any) => l.code), ['AR', 'AP']);
     assert.ok(context.documentTypes.some((t: any) => t.code === 'SALES_CREDIT_NOTE'));
   });

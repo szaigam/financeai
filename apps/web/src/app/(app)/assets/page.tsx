@@ -8,6 +8,8 @@ import {
 } from '@/components/ui';
 import { api, formatDate } from '@/lib/api';
 import { useWorkspace } from '@/lib/context';
+import { LedgerAnalysis } from '@/components/financial/ledger-analysis';
+import { RegisterAgreement } from '@/components/financial/register-agreement';
 
 type Tab = 'register' | 'depreciation' | 'classes';
 const TABS: [Tab, string][] = [['register', 'Register'], ['depreciation', 'Depreciation'], ['classes', 'Asset classes']];
@@ -141,7 +143,7 @@ function Register() {
     <>
       <div className="mb-3 flex items-center justify-between gap-3">
         {check.data
-          ? <CheckBadge ok={check.data.cost.reconciled && check.data.accumulated.reconciled} good="Agrees to the ledger" bad="Differs from the ledger" />
+          ? <RegisterAgreement reconciled={check.data.cost.reconciled && check.data.accumulated.reconciled} uncovered={check.data.uncovered} register="asset register" good="Agrees to the ledger" bad="Differs from the ledger" />
           : <span />}
         {can('assets.manage') && <button className="btn btn-primary" onClick={() => setCreating(true)}><Plus size={15} aria-hidden /> New asset</button>}
       </div>
@@ -315,6 +317,7 @@ export default function AssetsPage() {
     <>
       <PageHeader title="Fixed Assets" description="The register, depreciation and disposals. Every entry posts through journal approval." />
       <FinancialContext />
+      <div className="mb-5"><LedgerAnalysis section="fixed_assets" highlights={["net_fixed_assets","fa_turnover","depreciation","capex"]} /></div>
       <div role="tablist" aria-label="Fixed assets" className="mb-3 inline-flex rounded-control border border-line bg-surface p-0.5">
         {TABS.map(([id, label]) => (
           <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}

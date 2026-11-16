@@ -6,6 +6,7 @@ import { type FormEvent, useState } from 'react';
 import { ConfirmDialog, Card, Drawer, EmptyState, ErrorState, Field, FormError, Money, PageHeader, Skeleton, StatusBadge } from '@/components/ui';
 import { api, formatDate, savedRate } from '@/lib/api';
 import { useWorkspace } from '@/lib/context';
+import { LedgerAnalysis } from '@/components/financial/ledger-analysis';
 
 interface Line { key: number; categoryId: string; expenseDate: string; merchant: string; description: string; amount: string; receiptReference: string; justification: string }
 let nextKey = 1;
@@ -213,6 +214,7 @@ export default function ExpensesPage() {
           <button className="btn btn-primary" onClick={() => setCreating(true)}><Plus size={15} aria-hidden /> New claim</button>
         </>}
       />
+      {can('expenses.manage') && <div className="mb-5"><LedgerAnalysis section="expenses" highlights={['total_expenses', 'revenue_growth', 'opex_growth', 'dol']} /></div>}
       <Card>
         {query.isPending && <Skeleton />}
         {query.error && <ErrorState error={query.error} onRetry={() => query.refetch()} />}

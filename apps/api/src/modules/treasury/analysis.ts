@@ -210,6 +210,22 @@ export class AnalysisService {
     };
   }
 
+  /**
+   * What the general ledger alone says for each accounting area (payables, receivables, inventory, fixed assets,
+   * expenses, tax, cash), for companies with balances but no transaction-level records, such as uploaded statements.
+   */
+  async ledgerSections(actor: Actor, q: z.infer<typeof Analysis>) {
+    const { entity, period } = await this.scope(actor, q.entityId, q.periodId);
+    const { current, comparative } = ranges(entity, period, q.view, q.compare);
+    const [cur, cmp, assumptions] = await Promise.all([
+      this.rangeData(actor, entity.id, current), this.rangeData(actor, entity.id, comparative), this.loadAssumptions(entity.id),
+    ]);
+    const result = await this.calc.call('/v1/analysis/ledger-sections', {
+      current: cur, comparative: cmp, days_in_year: assumptions?.days_in_year != null ? Number(assumptions.days_in_year) : null,
+    });
+    return { ...this.meta(entity, period, current, comparative), ...result };
+  }
+
   async ratios(actor: Actor, q: z.infer<typeof Analysis>) {
     const { entity, period } = await this.scope(actor, q.entityId, q.periodId);
     return this.ratioReport(actor, entity, period, q.view, q.compare, {
@@ -524,6 +540,12 @@ export class AnalysisController {
   @RequirePermission('reports.read')
   statements(@CurrentActor() actor: Actor, @Query() query: unknown) {
     return this.analysis.statements(actor, parse(Analysis, query));
+  }
+
+  @Get('ledger-sections')
+  @RequirePermission('reports.read')
+  ledgerSections(@CurrentActor() actor: Actor, @Query() query: unknown) {
+    return this.analysis.ledgerSections(actor, parse(Analysis, query));
   }
 
   @Get('ratios')

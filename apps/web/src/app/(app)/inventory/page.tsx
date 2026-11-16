@@ -7,6 +7,8 @@ import { Card, CheckBadge, Drawer, EmptyState, ErrorState, Field, FinancialConte
 import { DeleteButton } from '@/components/delete-button';
 import { api, formatDate } from '@/lib/api';
 import { useWorkspace } from '@/lib/context';
+import { LedgerAnalysis } from '@/components/financial/ledger-analysis';
+import { RegisterAgreement } from '@/components/financial/register-agreement';
 
 type Tab = 'stock' | 'documents' | 'items' | 'warehouses';
 const TABS: [Tab, string][] = [['stock', 'Stock on hand'], ['documents', 'Movements'], ['items', 'Items'], ['warehouses', 'Warehouses']];
@@ -51,7 +53,7 @@ function StockOnHand() {
   const data = query.data;
   return (
     <>
-      {check.data && <div className="mb-3"><CheckBadge ok={check.data.reconciled} good="Agrees to the ledger" bad="Differs from the ledger" /></div>}
+      {check.data && <div className="mb-3"><RegisterAgreement reconciled={check.data.reconciled} uncovered={check.data.uncovered} register="stock register" good="Agrees to the ledger" bad="Differs from the ledger" /></div>}
       <Card>
         {query.isPending && <Skeleton />}
         {query.error && <ErrorState error={query.error} onRetry={() => query.refetch()} />}
@@ -311,6 +313,7 @@ export default function InventoryPage() {
     <>
       <PageHeader title="Inventory & Costing" description="Stock is costed per item, and every movement that changes value posts through approval." />
       <FinancialContext />
+      <div className="mb-5"><LedgerAnalysis section="inventory" highlights={["inventory","dio","inv_turnover","gmroi"]} /></div>
       <div role="tablist" aria-label="Inventory" className="mb-3 inline-flex rounded-control border border-line bg-surface p-0.5">
         {TABS.map(([id, label]) => (
           <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}

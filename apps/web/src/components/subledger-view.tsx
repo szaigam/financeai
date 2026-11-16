@@ -11,6 +11,8 @@ import {
 import { DeleteButton } from '@/components/delete-button';
 import { api, formatDate } from '@/lib/api';
 import { useWorkspace } from '@/lib/context';
+import { LedgerAnalysis } from '@/components/financial/ledger-analysis';
+import { RegisterAgreement } from '@/components/financial/register-agreement';
 
 const LIMIT = 25;
 type Tab = 'documents' | 'payments' | 'parties' | 'aging';
@@ -273,7 +275,7 @@ function Aging({ ledger }: { ledger: any }) {
         <Field label="As of"><input type="date" className="field" value={asOf} onChange={(e) => setAsOf(e.target.value)} /></Field>
         {check.data && (
           <div className="text-[13px]">
-            <CheckBadge ok={check.data.reconciled} good="Agrees to the control account" bad="Differs from the control account" />
+            <RegisterAgreement reconciled={check.data.reconciled} uncovered={check.data.uncovered} register={`${ledger.label.toLowerCase()} sub-ledger`} good="Agrees to the control account" bad="Differs from the control account" />
             {!check.data.reconciled && <p className="mt-1 text-ink-2">Subledger <Money value={check.data.subledger_total} /> · Control <Money value={check.data.control_balance} /> · Difference <Money value={check.data.difference} /></p>}
           </div>
         )}
@@ -386,6 +388,9 @@ export function SubledgerView({ ledgerCode, customTitle, customDescription }: { 
         description={customDescription ?? "Everything here posts through journal approval, so it always agrees to the ledger."}
       />
       <FinancialContext />
+      {(ledger.code === 'AP' || ledger.code === 'AR') && (
+        <div className="mb-5"><LedgerAnalysis section={ledger.code === 'AP' ? 'payables' : 'receivables'} highlights={ledger.code === 'AP' ? ['payables', 'dpo', 'ap_turnover', 'ap_average'] : ['receivables', 'dso', 'ar_turnover', 'collection_rate']} /></div>
+      )}
       <div role="tablist" aria-label={ledger.label} className="mb-3 inline-flex rounded-control border border-line bg-surface p-0.5">
         {tabs.map(([id, label]) => (
           <button

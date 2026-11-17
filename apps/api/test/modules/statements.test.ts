@@ -86,8 +86,11 @@ describe('statement upload', () => {
   it('reads CSV statements and suggests subtotals as ignored', async () => {
     id = ok(await maker.post('/statement-imports', { entityId: w.entityId, title: 'Client accounts 2025' }), 201).id;
     ok(await maker.post(`/statement-imports/${id}/files`, { kindCode: 'INCOME', fileName: 'pl.csv', content: INCOME }), 201);
+    ok(await maker.post(`/statement-imports/${id}/confirm-mappings`, {}));
     ok(await maker.post(`/statement-imports/${id}/files`, { kindCode: 'BALANCE', fileName: 'bs.csv', content: BALANCE }), 201);
+    ok(await maker.post(`/statement-imports/${id}/confirm-mappings`, {}));
     ok(await maker.post(`/statement-imports/${id}/files`, { kindCode: 'CASH_FLOW', fileName: 'cf.csv', content: CASH }), 201);
+    ok(await maker.post(`/statement-imports/${id}/confirm-mappings`, {}));
     const upload = ok(await maker.get(`/statement-imports/${id}`));
     assert.deepEqual(upload.columns.filter((c: any) => c.kind_code === 'BALANCE').map((c: any) => c.period_end), ['2024-12-31', '2025-12-31']);
     assert.ok(!upload.lines.some((l: any) => l.label === 'Assets'), 'a heading without figures is not a line');
@@ -141,6 +144,7 @@ describe('statement upload', () => {
     const cash = 'Line,FY2024,FY2025\nProfit before tax,200,250\nNet cash from operating activities,600,350\nNet cash used in investing activities,(100),(50)\n'
       + 'Net cash from financing activities,0,(50)\nNet increase in cash,500,250\nCash at beginning of year,0,500\nCash at end of year,500,750\n';
     for (const [kindCode, content] of [['INCOME', income], ['BALANCE', balance], ['CASH_FLOW', cash]]) ok(await maker.post(`/statement-imports/${next}/files`, { kindCode, fileName: 'x.csv', content }), 201);
+    ok(await maker.post(`/statement-imports/${next}/confirm-mappings`, {}));
     ok(await maker.patch(`/statement-imports/${next}`, { expensesNegative: true }));
     let preview = ok(await maker.get(`/statement-imports/${next}/preview`));
     assert.deepEqual(preview.problems, []);
@@ -151,6 +155,7 @@ describe('statement upload', () => {
     assert.equal(y24.checks.find((c: any) => c.code === 'V6').note, 'Compared closing cash.');
     // An opening cash of 400 against 500 on the 2024 balance sheet fails, shown for review; a high check does not stop posting.
     ok(await maker.post(`/statement-imports/${next}/files`, { kindCode: 'CASH_FLOW', fileName: 'x.csv', content: cash.replace('Cash at beginning of year,0,500', 'Cash at beginning of year,0,400') }), 201);
+    ok(await maker.post(`/statement-imports/${next}/confirm-mappings`, {}));
     preview = ok(await maker.get(`/statement-imports/${next}/preview`));
     const v6 = preview.periods[1].checks.find((c: any) => c.code === 'V6');
     assert.deepEqual([v6.status, v6.expected, v6.actual], ['FAIL', '500.0000', '400.0000']);
@@ -194,6 +199,7 @@ describe('statement upload', () => {
   it('posts nothing when the same figures are uploaded again', async () => {
     const again = ok(await maker.post('/statement-imports', { entityId: w.entityId, title: 'Same again' }), 201).id;
     for (const [kindCode, content] of [['INCOME', INCOME], ['BALANCE', BALANCE]]) ok(await maker.post(`/statement-imports/${again}/files`, { kindCode, fileName: 'x.csv', content }), 201);
+    ok(await maker.post(`/statement-imports/${again}/confirm-mappings`, {}));
     const upload = ok(await maker.get(`/statement-imports/${again}`));
     assert.ok(upload.lines.filter((l: any) => l.treatment === 'ACCOUNT').every((l: any) => l.remembered), 'the mapping is remembered per client');
     ok(await maker.patch(`/statement-imports/${again}`, { expensesNegative: true }));
@@ -205,6 +211,7 @@ describe('statement upload', () => {
     const book = toXlsx([{ name: 'BS', rows: [['Line', '31/12/2026'], ['Cash', '900'], ['Equipment', '600'], ['Trade payables', '100'], ['Share capital', '100'], ['Retained earnings', '1300']] }]);
     const next = ok(await maker.post('/statement-imports', { entityId: w.entityId, title: '2026 balance sheet' }), 201).id;
     ok(await maker.post(`/statement-imports/${next}/files`, { kindCode: 'BALANCE', fileName: 'bs.xlsx', content: book.toString('base64'), encoding: 'base64' }), 201);
+    ok(await maker.post(`/statement-imports/${next}/confirm-mappings`, {}));
     const preview = ok(await maker.get(`/statement-imports/${next}/preview`));
     assert.deepEqual(preview.problems, []);
     const cash = preview.periods[0].lines.find((l: any) => l.account_id === w.account['1000']);
@@ -214,6 +221,7 @@ describe('statement upload', () => {
   it('sends a rejected upload back for correction and discards its journals', async () => {
     const next = ok(await maker.post('/statement-imports', { entityId: w.entityId, title: 'To reject' }), 201).id;
     ok(await maker.post(`/statement-imports/${next}/files`, { kindCode: 'BALANCE', fileName: 'bs.csv', content: 'Line,31/12/2027\nCash,1000\nShare capital,100\n' }), 201);
+    ok(await maker.post(`/statement-imports/${next}/confirm-mappings`, {}));
     ok(await maker.post(`/statement-imports/${next}/submit`));
     ok(await checker.post(`/statement-imports/${next}/reject`, { reason: 'Wrong year' }));
     const upload = ok(await maker.get(`/statement-imports/${next}`));
@@ -241,6 +249,7 @@ describe('statement upload', () => {
       const id = ok(await admin.post('/statement-imports', { entityId: w.entityId, title: `Merged line ${secondYear || 'blank'}` }), 201).id;
       ok(await admin.post(`/statement-imports/${id}/files`, { kindCode: 'BALANCE', fileName: 'bs.csv',
         content: `Line,30/06/2027,30/06/2028\nCash,500,600\nOther investments,100,${secondYear}\nShare capital,600,600\nTotal assets,600,600\nTotal equity and liabilities,600,600\n` }), 201);
+      ok(await admin.post(`/statement-imports/${id}/confirm-mappings`, {}));
       const u = ok(await admin.get(`/statement-imports/${id}`));
       const account: Record<string, string> = { cash: w.account['1000'], 'other investments': other, 'share capital': w.account['3000'] };
       ok(await admin.patch(`/statement-imports/${id}`, { lines: u.lines.map((l: any) => ({
@@ -285,6 +294,7 @@ describe('statement upload', () => {
     const rows = Array.from({ length: 300 }, (_, i) => `Line ${i} ${'x'.repeat(300)},${i}`).join('\n');
     const next = ok(await maker.post('/statement-imports', { entityId: w.entityId, title: 'Large' }), 201).id;
     const res = await maker.post(`/statement-imports/${next}/files`, { kindCode: 'INCOME', fileName: 'big.csv', content: `Line,2025\n${rows}\n` });
+    ok(await maker.post(`/statement-imports/${next}/confirm-mappings`, {}));
     assert.equal(res.status, 201, JSON.stringify(res.body).slice(0, 200));
   });
 
@@ -306,6 +316,7 @@ describe('statement upload', () => {
     ]);
     const next = ok(await maker.post('/statement-imports', { entityId: w.entityId, title: 'Multi-Sheet CA Upload' }), 201).id;
     const res = ok(await maker.post(`/statement-imports/${next}/files`, { kindCode: 'AUTO', fileName: 'ca_upload.xlsx', content: book.toString('base64'), encoding: 'base64' }), 201);
+    ok(await maker.post(`/statement-imports/${next}/confirm-mappings`, {}));
     assert.equal(res.detected_trial_balance, true);
     assert.equal(res.balanced, true);
     assert.equal(res.lines, 2);
@@ -345,6 +356,7 @@ describe('statement upload', () => {
     ]);
     const next = ok(await maker.post('/statement-imports', { entityId: w.entityId, title: 'Schedules' }), 201).id;
     const res = ok(await maker.post(`/statement-imports/${next}/files`, { kindCode: 'AUTO', fileName: 'schedules.xlsx', content: book.toString('base64'), encoding: 'base64' }), 201);
+    ok(await maker.post(`/statement-imports/${next}/confirm-mappings`, {}));
     const notes: string[] = res.subledgers.notes;
     const [after] = await w.db.query('SELECT name, jurisdiction_code, functional_currency, standard_code FROM legal_entities WHERE id = ?', [w.entityId]);
     assert.deepEqual(after, before, 'company settings are not changed by a workbook');

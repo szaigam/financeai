@@ -100,15 +100,23 @@ before(async () => {
 
   const usdUploadId = ok(await admin.post('/statement-imports', { entityId, title: 'USD FY14-15' }), 201).id;
   ok(await admin.post(`/statement-imports/${usdUploadId}/files`, { kindCode: 'BALANCE', fileName: 'bs.csv', content: BALANCE }), 201);
+  ok(await admin.post(`/statement-imports/${usdUploadId}/confirm-mappings`, {}));
   ok(await admin.post(`/statement-imports/${usdUploadId}/files`, { kindCode: 'INCOME', fileName: 'pl.csv', content: INCOME }), 201);
+  ok(await admin.post(`/statement-imports/${usdUploadId}/confirm-mappings`, {}));
   ok(await admin.post(`/statement-imports/${usdUploadId}/auto-map`));
+  // Matches found only by wording wait for a person; the test confirms them as a person would.
+  ok(await admin.post(`/statement-imports/${usdUploadId}/confirm-mappings`, {}));
   ok(await admin.post(`/statement-imports/${usdUploadId}/submit`));
   ok(await w.sessions.checker.post(`/statement-imports/${usdUploadId}/approve`));
 
   const inrUploadId = ok(await admin.post('/statement-imports', { entityId: inrEntityId, title: 'INR FY24-25' }), 201).id;
   ok(await admin.post(`/statement-imports/${inrUploadId}/files`, { kindCode: 'BALANCE', fileName: 'bs_inr.csv', content: INR_BALANCE }), 201);
+  ok(await admin.post(`/statement-imports/${inrUploadId}/confirm-mappings`, {}));
   ok(await admin.post(`/statement-imports/${inrUploadId}/files`, { kindCode: 'INCOME', fileName: 'pl_inr.csv', content: INR_INCOME }), 201);
+  ok(await admin.post(`/statement-imports/${inrUploadId}/confirm-mappings`, {}));
   ok(await admin.post(`/statement-imports/${inrUploadId}/auto-map`));
+  // Matches found only by wording wait for a person; the test confirms them as a person would.
+  ok(await admin.post(`/statement-imports/${inrUploadId}/confirm-mappings`, {}));
   ok(await admin.post(`/statement-imports/${inrUploadId}/submit`));
   ok(await w.sessions.checker.post(`/statement-imports/${inrUploadId}/approve`));
 

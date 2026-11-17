@@ -10,7 +10,11 @@ import { useWorkspace } from '@/lib/context';
 import { readFile } from '@/lib/files';
 import { UploadSummaryCard } from './upload-summary';
 
-type Line = { kind_code: string; line_key: string; label: string; amounts: (string | null)[]; treatment: string | null; account_id: string | null; remembered: boolean };
+type Line = {
+  kind_code: string; line_key: string; label: string; amounts: (string | null)[]; treatment: string | null; account_id: string | null; remembered: boolean;
+  /** How the saved mapping was found, how sure it is, and whether a person must still confirm it (mapping_methods). */
+  method_label: string | null; confidence: 'HIGH' | 'MEDIUM' | 'LOW' | null; review_status: 'APPROVED' | 'PENDING_REVIEW' | null;
+};
 
 
 function NewAccount({ statement, options, onCreated }: { statement: string; options: any; onCreated: (id: string) => void }) {
@@ -128,12 +132,14 @@ function Mapping({ id, options }: { id: string; options: any }) {
   const [summary, setSummary] = useState<any>(null);
   const afterMapping = (r: any) => { setSummary(r); client.invalidateQueries({ queryKey: ['statement-options'] }); refresh(); };
   // Files are read one after another, so each sees what the previous ones added; the results are shown together.
+  // How CSV files write their numbers; a workbook carries numbers as numbers and ignores this.
+  const [csv, setCsv] = useState({ delimiter: ',', decimal: '.', thousands: ',' });
   const addFile = useMutation<any[], Error, File[]>({
     mutationFn: async (files: File[]) => {
       const results: any[] = [];
       for (const file of files) {
         try {
-          const r = await api(`/statement-imports/${id}/files`, { method: 'POST', body: { kindCode: kind, fileName: file.name, ...(await readFile(file)) } });
+          const r = await api(`/statement-imports/${id}/files`, { method: 'POST', body: { kindCode: kind, fileName: file.name, ...(await readFile(file)), ...(/.csv$/i.test(file.name) ? { csv } : {}) } });
           results.push({ file: file.name, ...r });
         } catch (error) {
           results.push({ file: file.name, error: (error as Error).message });
@@ -157,6 +163,10 @@ function Mapping({ id, options }: { id: string; options: any }) {
   const remap = useMutation<any, Error>({
     mutationFn: () => api(`/statement-imports/${id}/auto-map`, { method: 'POST', body: {} }),
     onSuccess: (r: any[]) => afterMapping({ auto_map: { mapped: r.reduce((n, k) => n + k.mapped, 0), created: r.flatMap((k) => k.created), unmatched: r.flatMap((k) => k.unmatched) } }),
+  });
+  const confirm = useMutation<any, Error>({
+    mutationFn: () => api(`/statement-imports/${id}/confirm-mappings`, { method: 'POST', body: {} }),
+    onSuccess: refresh,
   });
   const save = useMutation({
     mutationFn: (extra: object = {}) => api(`/statement-imports/${id}`, {
@@ -229,6 +239,12 @@ function Mapping({ id, options }: { id: string; options: any }) {
           <div className="flex flex-wrap items-end gap-2 border-t border-line p-4">
             <Field label="Statement"><select className="field" value={kind} onChange={(e) => setKind(e.target.value)}><option value="AUTO">Detect automatically</option>{options.kinds.map((k: any) => <option key={k.code} value={k.code}>{k.label}</option>)}</select></Field>
             <Field label="Files (.csv, .xlsx or .pdf)" hint="Choose one or several. Every sheet of a workbook is read: trial balances by their Debit and Credit columns, statements by their names. Later years are added beside earlier ones."><input type="file" multiple accept=".csv,.xlsx,.pdf" className="field" onChange={(e) => { const list = Array.from(e.target.files ?? []); if (list.length) addFile.mutate(list); e.target.value = ''; }} /></Field>
+            <Field label="CSV delimiter"><select className="field" value={csv.delimiter} onChange={(e) => setCsv({ ...csv, delimiter: e.target.value, decimal: e.target.value === ',' && csv.decimal === ',' ? '.' : csv.decimal })}>
+              <option value=",">Comma</option><option value=";">Semicolon</option><option value={'	'}>Tab</option><option value="|">Pipe</option>
+            </select></Field>
+            <Field label="CSV numbers"><select className="field" value={`${csv.decimal}${csv.thousands}`} onChange={(e) => setCsv({ ...csv, decimal: e.target.value[0] as string, thousands: e.target.value.slice(1) })}>
+              <option value=".,">1,234.56</option><option value=",.">1.234,56</option><option value=", ">1 234,56</option><option value={".'"}>1'234.56</option><option value=".">1234.56</option>
+            </select></Field>
             {addFile.isPending && <span className="pb-2 text-[13px] text-ink-2">Reading every sheet and matching lines…</span>}
             <FormError error={addFile.error} />
           </div>
@@ -246,7 +262,16 @@ function Mapping({ id, options }: { id: string; options: any }) {
       </Card>
 
       {byKind.filter((k: any) => k.lines.length).map((k: any) => (
-        <Card key={k.code} title={k.label} actions={editable && k.statement && <button className="btn" disabled={remap.isPending} onClick={() => remap.mutate()}>{remap.isPending ? 'Matching…' : 'Map automatically'}</button>}>
+        <Card key={k.code} title={k.label} actions={editable && k.statement && (
+          <span className="flex flex-wrap gap-2">
+            {k.lines.some((l: Line) => l.review_status === 'PENDING_REVIEW') && (
+              <button className="btn btn-primary" disabled={confirm.isPending} onClick={() => confirm.mutate()}>
+                {confirm.isPending ? 'Confirming…' : `Confirm ${k.lines.filter((l: Line) => l.review_status === 'PENDING_REVIEW').length} suggestion(s) as shown`}
+              </button>
+            )}
+            <button className="btn" disabled={remap.isPending} onClick={() => remap.mutate()}>{remap.isPending ? 'Matching…' : 'Map automatically'}</button>
+          </span>
+        )}>
           <div className="overflow-auto">
             <table className="fin-table">
               <thead>
@@ -281,7 +306,12 @@ function Mapping({ id, options }: { id: string; options: any }) {
                   const value = v.treatment === 'ACCOUNT' ? v.accountId ?? '' : v.treatment ? `__${v.treatment}` : '';
                   return (
                     <tr key={key} className={v.treatment === 'IGNORE' ? 'text-ink-3' : ''}>
-                      <td>{l.label}{l.remembered && <span className="block text-[11px] text-ink-3">Saved for this company</span>}</td>
+                      <td>
+                        {l.label}
+                        {l.review_status === 'PENDING_REVIEW'
+                          ? <span className="block text-[11px] font-medium text-warning">Suggested ({l.method_label}, {l.confidence?.toLowerCase()} confidence): confirm or change it before posting</span>
+                          : l.remembered && <span className="block text-[11px] text-ink-3">Saved for this company{l.method_label ? ` · ${l.method_label}` : ''}</span>}
+                      </td>
                       {l.amounts.map((a, n) => <td key={n} className="num">{a === null ? '—' : <Money value={a} />}</td>)}
                       <td>
                         <select aria-label={`Treatment of ${l.label}`} disabled={!editable} className={`field w-64 ${!v.treatment ? 'border-warning' : ''}`} value={value} onChange={(e) => {

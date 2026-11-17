@@ -63,8 +63,12 @@ describe('financial analysis from uploaded statements', () => {
     const admin = w.sessions.admin;
     uploadId = ok(await admin.post('/statement-imports', { entityId, title: 'Reference statements' }), 201).id;
     ok(await admin.post(`/statement-imports/${uploadId}/files`, { kindCode: 'BALANCE', fileName: 'bs.csv', content: BALANCE }), 201);
+    ok(await admin.post(`/statement-imports/${uploadId}/confirm-mappings`, {}));
     ok(await admin.post(`/statement-imports/${uploadId}/files`, { kindCode: 'INCOME', fileName: 'pl.csv', content: INCOME }), 201);
+    ok(await admin.post(`/statement-imports/${uploadId}/confirm-mappings`, {}));
     ok(await admin.post(`/statement-imports/${uploadId}/auto-map`));
+    // Matches found only by wording wait for a person; the test confirms them as a person would.
+    ok(await admin.post(`/statement-imports/${uploadId}/confirm-mappings`, {}));
     const upload = ok(await admin.get(`/statement-imports/${uploadId}`));
     const line = (kind: string, key: string) => upload.lines.find((l: any) => l.kind_code === kind && l.line_key === key);
     assert.equal(line('BALANCE', 'common shares').treatment, 'ACCOUNT', 'share capital is posted');
@@ -254,6 +258,7 @@ describe('financial analysis from uploaded statements', () => {
     }), 201);
     assert.deepEqual(bsRes.auto_map.unmatched, []);
     assert.deepEqual(isRes.auto_map.unmatched, []);
+    ok(await admin.post(`/statement-imports/${impId}/confirm-mappings`, {}));
     const preview = ok(await admin.get(`/statement-imports/${impId}/preview`));
     assert.deepEqual(preview.problems, []);
   });

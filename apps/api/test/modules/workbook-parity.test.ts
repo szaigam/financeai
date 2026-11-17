@@ -63,8 +63,12 @@ before(async () => {
 
   const uploadId = ok(await admin.post('/statement-imports', { entityId, title: 'FY14-15' }), 201).id;
   ok(await admin.post(`/statement-imports/${uploadId}/files`, { kindCode: 'BALANCE', fileName: 'bs.csv', content: BALANCE }), 201);
+  ok(await admin.post(`/statement-imports/${uploadId}/confirm-mappings`, {}));
   ok(await admin.post(`/statement-imports/${uploadId}/files`, { kindCode: 'INCOME', fileName: 'pl.csv', content: INCOME }), 201);
+  ok(await admin.post(`/statement-imports/${uploadId}/confirm-mappings`, {}));
   ok(await admin.post(`/statement-imports/${uploadId}/auto-map`));
+  // Matches found only by wording wait for a person; the test confirms them as a person would.
+  ok(await admin.post(`/statement-imports/${uploadId}/confirm-mappings`, {}));
   ok(await admin.post(`/statement-imports/${uploadId}/submit`));
   ok(await w.sessions.checker.post(`/statement-imports/${uploadId}/approve`));
 

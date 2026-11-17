@@ -36,6 +36,8 @@ export const ROUTE_ALIASES: RouteAlias[] = [
   { path: '/data/market-data', page: '/integrations/market-data' },
   { path: '/data/quickbooks', page: '/integrations/quickbooks' },
   { path: '/data/xero', page: '/integrations/xero' },
+  { path: '/data/import-history', page: '/integrations/import-history' },
+  { path: '/data/validation', page: '/integrations/validation' },
   // Accounting (/accounting)
   { path: '/accounting', page: '/accounts/overview' },
   { path: '/accounting/overview', page: '/accounts/overview' },
@@ -58,6 +60,8 @@ export const ROUTE_ALIASES: RouteAlias[] = [
   { path: '/accounting/intercompany', page: '/consolidation' },
   { path: '/accounting/currency-revaluation', page: '/consolidation/revaluation' },
   { path: '/accounting/close', page: '/accounts/close' },
+  { path: '/accounting/account-mapping', page: '/accounts/account-mapping' },
+  { path: '/accounting/reconciliation', page: '/accounts/reconciliation' },
   { path: '/accounting/close-checklist', page: '/audit/close' },
   { path: '/accounting/recurring-journals', page: '/audit/recurring' },
   // Financial Statements (/financial-statements)

@@ -14,6 +14,7 @@ import { CalculationOrchestratorService } from '../formulas/formulas.service.js'
 import { assertWithinLimit } from '../platform/billing-rules.js';
 import { recordUsage } from '../platform/metering.js';
 import { type AutoMapResult, autoMap } from './automap.js';
+import { clearMapping, confirmMappings, methodsNeedingReview, saveMapping } from './mapping-store.js';
 import { meaningReader } from './meanings.js';
 import { lineKey, readAmount, readPeriodEnd, readSheets } from './spreadsheet.js';
 import { syncWorkbookSubledgers } from './subledger-sync.js';
@@ -30,7 +31,18 @@ const MAX_COLUMNS = 24;
 const CreateBody = z.object({
   entityId: z.string().min(1), title: z.string().trim().min(1).max(160), frequencyCode: z.string().min(1).max(16).default('ANNUAL'), expensesNegative: z.boolean().default(false),
 });
-const FileBody = z.object({ kindCode: z.string().min(1).max(16), fileName: z.string().trim().min(1).max(190), content: z.string().min(1).max(MAX_FILE_CHARS), encoding: z.enum(['text', 'base64']).default('text') });
+const CsvFormatBody = z.object({
+  delimiter: z.enum([',', ';', '\t', '|']).default(','),
+  decimal: z.enum(['.', ',']).default('.'),
+  thousands: z.enum(['', ',', '.', ' ', "'"]).default(','),
+}).refine((f) => f.decimal !== f.thousands, 'The decimal and thousands separators must differ.')
+  .refine((f) => f.delimiter !== f.decimal, 'A comma cannot be both the delimiter and the decimal separator.');
+const FileBody = z.object({
+  kindCode: z.string().min(1).max(16), fileName: z.string().trim().min(1).max(190), content: z.string().min(1).max(MAX_FILE_CHARS),
+  encoding: z.enum(['text', 'base64']).default('text'),
+  /** How a CSV writes its table (delimiter, decimal and thousands separators); ignored for workbooks. */
+  csv: CsvFormatBody.optional(),
+});
 const UpdateBody = z.object({
   title: z.string().trim().min(1).max(160).optional(), frequencyCode: z.string().min(1).max(16).optional(), expensesNegative: z.boolean().optional(),
   retainedAccountId: z.string().min(1).optional(),
@@ -212,7 +224,7 @@ export class StatementsService implements JournalHooks {
       sheets = [{ name: input.fileName.replace(/\.pdf$/i, ''), rows: (await this.calc.call('/v1/documents/pdf-table', { content: input.content })).rows, hidden: false }];
     } else {
       try {
-        sheets = readSheets(input.fileName, input.content, input.encoding);
+        sheets = readSheets(input.fileName, input.content, input.encoding, input.csv);
       } catch (error) {
         throw new UnprocessableEntityException((error as Error).message);
       }
@@ -402,12 +414,13 @@ export class StatementsService implements JournalHooks {
       await tx.run('UPDATE statement_imports SET updated_at = ? WHERE id = ?', [timestamp(), id]);
       await audit(tx, actor, 'statements.file_read', 'statement_import', id, { file: input.fileName, sheets: report.map((r) => ({ sheet: r.sheet, kind: r.kind_code, lines: r.lines, skipped: r.skipped, hidden: r.hidden })) });
     });
-    const autoMapped: AutoMapResult = { mapped: 0, created: [], unmatched: [] };
+    const autoMapped: AutoMapResult = { mapped: 0, created: [], unmatched: [], to_review: 0 };
     for (const kind of new Set(used.map((t) => t.kind))) {
       const r = await autoMap(this.db, actor, upload, kind);
       autoMapped.mapped += r.mapped;
       autoMapped.created.push(...r.created);
       autoMapped.unmatched.push(...r.unmatched);
+      autoMapped.to_review += r.to_review;
     }
     const first = report.find((r) => r.kind_code && !r.skipped) ?? report.find((r) => r.kind_code) ?? { kind_code: 'TRIAL_BALANCE', lines: 0, columns: 0 };
     return {
@@ -701,6 +714,20 @@ export class StatementsService implements JournalHooks {
   }
 
   /** Maps whatever lines of an upload are still unmapped, for uploads read before automatic mapping existed. */
+  /** Accepts suggested mappings for this upload's lines as they stand (all of them, or the lines named). */
+  async confirmSuggestions(actor: Actor, id: string, input: z.infer<typeof ConfirmBody>) {
+    const upload = await this.editable(actor, id);
+    const lines = input.lines?.length
+      ? input.lines
+      : (await this.db.query(
+        `SELECT l.kind_code, l.line_key FROM statement_import_lines l JOIN statement_line_maps m ON m.entity_id = ? AND m.kind_code = l.kind_code AND m.line_key = l.line_key
+         WHERE l.import_id = ? AND m.review_status = 'PENDING_REVIEW'`, [upload.entity_id, id],
+      )).map((r: any) => ({ kindCode: r.kind_code, lineKey: r.line_key }));
+    const confirmed = await this.db.tx((tx) => confirmMappings(tx, actor, upload.entity_id, lines, id));
+    await audit(this.db, actor, 'statements.mappings_confirmed', 'statement_import', id, { confirmed });
+    return { confirmed };
+  }
+
   async remap(actor: Actor, id: string) {
     const upload = await this.editable(actor, id);
     const kinds: string[] = (await this.db.query('SELECT DISTINCT kind_code FROM statement_import_lines WHERE import_id = ?', [id])).map((r) => r.kind_code);
@@ -786,7 +813,8 @@ export class StatementsService implements JournalHooks {
     const [columns, lines, maps, patterns, accounts, journals] = await Promise.all([
       this.db.query('SELECT kind_code, column_no, heading, period_end FROM statement_import_columns WHERE import_id = ? ORDER BY kind_code, column_no', [id]),
       this.db.query('SELECT kind_code, line_no, line_key, label, amounts FROM statement_import_lines WHERE import_id = ? ORDER BY kind_code, line_no', [id]),
-      this.db.query('SELECT kind_code, line_key, treatment, account_id FROM statement_line_maps WHERE entity_id = ?', [upload.entity_id]),
+      this.db.query(`SELECT m.kind_code, m.line_key, m.treatment, m.account_id, m.method_code, m.review_status, mm.label AS method_label, mm.confidence
+         FROM statement_line_maps m JOIN mapping_methods mm ON mm.code = m.method_code WHERE m.entity_id = ?`, [upload.entity_id]),
       this.db.query('SELECT pattern FROM statement_total_patterns'),
       this.db.query(`SELECT a.id, LOWER(a.name) AS name, s.statement FROM accounts a JOIN account_subtypes s ON s.code = a.subtype WHERE a.tenant_id = ? AND a.is_active = 1`, [actor.tenantId]),
       this.db.query(`SELECT x.journal_id, x.period_end, j.status, j.number FROM statement_import_journals x JOIN journals j ON j.id = x.journal_id WHERE x.import_id = ? ORDER BY x.period_end`, [id]),
@@ -809,7 +837,11 @@ export class StatementsService implements JournalHooks {
             if (match) { treatment = 'ACCOUNT'; accountId = match.id; }
           }
         }
-        return { kind_code: l.kind_code, line_no: l.line_no, line_key: l.line_key, label: l.label, amounts: JSON.parse(l.amounts), treatment, account_id: accountId, remembered: Boolean(saved) };
+        return {
+          kind_code: l.kind_code, line_no: l.line_no, line_key: l.line_key, label: l.label, amounts: JSON.parse(l.amounts), treatment, account_id: accountId, remembered: Boolean(saved),
+          method_code: saved?.method_code ?? null, method_label: saved?.method_label ?? null, confidence: saved?.confidence ?? null,
+          review_status: saved?.review_status ?? null,
+        };
       }),
     };
   }
@@ -831,12 +863,19 @@ export class StatementsService implements JournalHooks {
         const pEnd = c.periodEnd && toIso(c.periodEnd) ? toIso(c.periodEnd) : null;
         await tx.run('UPDATE statement_import_columns SET period_end = ? WHERE import_id = ? AND kind_code = ? AND column_no = ?', [pEnd, id, c.kindCode, c.columnNo]);
       }
+      const review = await methodsNeedingReview(tx);
       for (const l of input.lines) {
         if (!l.treatment) {
-          await tx.run('DELETE FROM statement_line_maps WHERE entity_id = ? AND kind_code = ? AND line_key = ?', [upload.entity_id, l.kindCode, l.lineKey]);
+          await clearMapping(tx, actor, { entityId: upload.entity_id, kindCode: l.kindCode, lineKey: l.lineKey, importId: id });
           continue;
         }
         if (l.treatment === 'ACCOUNT' && !l.accountId) throw new UnprocessableEntityException('Choose an account for each line mapped to an account.');
+        // Saving the same choice again changes nothing; a different choice is the person's own (MANUAL) and approved.
+        const [now] = await tx.query('SELECT treatment, account_id FROM statement_line_maps WHERE entity_id = ? AND kind_code = ? AND line_key = ?', [upload.entity_id, l.kindCode, l.lineKey]);
+        const accountId = l.treatment === 'ACCOUNT' ? l.accountId! : null;
+        if (now && now.treatment === l.treatment && (now.account_id ?? null) === accountId) continue;
+        await saveMapping(tx, actor, { entityId: upload.entity_id, kindCode: l.kindCode, lineKey: l.lineKey, treatment: l.treatment, accountId, method: 'MANUAL', importId: id }, review);
+        continue;
         await tx.run(
           `INSERT INTO statement_line_maps (entity_id, kind_code, line_key, treatment, account_id, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
            ON DUPLICATE KEY UPDATE treatment = VALUES(treatment), account_id = VALUES(account_id), updated_by = VALUES(updated_by), updated_at = VALUES(updated_at)`,
@@ -867,6 +906,7 @@ export class StatementsService implements JournalHooks {
       const kind = kinds.find((k) => k.code === line.kind_code)!;
       const cols = upload.columns.filter((c: any) => c.kind_code === line.kind_code);
       if (!line.treatment) { problems.push(`${kind.label}: choose what "${line.label}" is.`); continue; }
+      if (line.review_status === 'PENDING_REVIEW') { problems.push(`${kind.label}: confirm or change the suggested mapping of "${line.label}" (${line.method_label}).`); continue; }
       if (line.treatment === 'IGNORE') continue;
       if (line.treatment === 'NET_CASH_CHANGE') {
         line.amounts.forEach((amount: string | null, n: number) => {
@@ -1193,26 +1233,38 @@ export class StatementsService implements JournalHooks {
       };
     }
 
-    const companyName = prof?.name || input.entityName || input.fileName.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim();
-    const jurisdictionCode = prof?.country?.slice(0, 2)?.toUpperCase() || input.jurisdictionCode || 'IN';
-    const functionalCurrency = prof?.currency?.slice(0, 3)?.toUpperCase() || input.functionalCurrency || 'INR';
-
-    let standardCode = 'IND_AS';
-    const fw = (prof?.framework || input.standardCode || '').toUpperCase();
-    if (fw.includes('US') || fw.includes('GAAP')) standardCode = 'US_GAAP';
-    else if (fw.includes('IFRS')) standardCode = 'IFRS';
-    else if (fw.includes('UK')) standardCode = 'UK_GAAP';
-    else if (fw.includes('SFRS') || fw.includes('SINGAPORE')) standardCode = 'SFRS';
-    else if (fw.includes('AASB') || fw.includes('AUSTRALIA')) standardCode = 'AASB';
-    else if (input.standardCode) standardCode = input.standardCode;
-
-    let fiscalYearStartMonth = 4;
-    if (prof?.fiscalStart) {
-      const match = prof.fiscalStart.match(/-(\d{2})-/);
-      if (match) fiscalYearStartMonth = parseInt(match[1], 10);
-    } else if (input.fiscalYearStartMonth) {
-      fiscalYearStartMonth = input.fiscalYearStartMonth;
+    const companyName = input.entityName?.trim() || prof?.name || input.fileName.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim();
+    // Country, currency, standard and fiscal year come from the person's choice, else the file's Company_Profile sheet.
+    // Nothing is assumed: a company whose currency nobody stated is refused, never booked in INR by default.
+    const missing: string[] = [];
+    const jurisdictionText = (input.jurisdictionCode || prof?.country || '').trim();
+    const [jurisdiction] = jurisdictionText
+      ? await this.db.query('SELECT code FROM jurisdictions WHERE code = ? OR LOWER(name) = LOWER(?) LIMIT 1', [jurisdictionText.slice(0, 2).toUpperCase(), jurisdictionText])
+      : [];
+    if (!jurisdiction) missing.push(jurisdictionText ? `country "${jurisdictionText}" is not one the platform knows` : 'country');
+    const currencyText = (input.functionalCurrency || prof?.currency || '').trim().slice(0, 3).toUpperCase();
+    const [currency] = currencyText ? await this.db.query('SELECT code FROM currencies WHERE code = ?', [currencyText]) : [];
+    if (!currency) missing.push(currencyText ? `currency "${currencyText}" is not an ISO 4217 code the platform knows` : 'functional currency');
+    const standardText = (input.standardCode || prof?.framework || '').trim();
+    const [standard] = standardText
+      ? await this.db.query(
+        `SELECT code FROM accounting_standards WHERE code = ? OR LOWER(name) = LOWER(?) OR LOWER(?) LIKE CONCAT('%', LOWER(name), '%') OR LOWER(REPLACE(?, ' ', '_')) = LOWER(code)
+         ORDER BY code = ? DESC, LENGTH(name) DESC LIMIT 1`, [standardText.toUpperCase(), standardText, standardText, standardText, standardText.toUpperCase()],
+      )
+      : [];
+    if (!standard) missing.push(standardText ? `accounting standard "${standardText}" is not one the platform knows` : 'accounting standard');
+    let fiscalYearStartMonth = input.fiscalYearStartMonth ?? null;
+    if (!fiscalYearStartMonth && prof?.fiscalStart) {
+      const month = String(prof.fiscalStart).match(/^\d{4}-(\d{2})-\d{2}$/) ?? String(prof.fiscalStart).match(/^(\d{1,2})$/);
+      if (month && Number(month[1]) >= 1 && Number(month[1]) <= 12) fiscalYearStartMonth = Number(month[1]);
     }
+    if (!fiscalYearStartMonth) missing.push('month the fiscal year starts');
+    if (missing.length) {
+      throw new UnprocessableEntityException({ message: `Choose the company's ${missing.join(', ')}. The file does not state it, and none is assumed.`, missing });
+    }
+    const jurisdictionCode = jurisdiction.code as string;
+    const functionalCurrency = currency.code as string;
+    const standardCode = standard.code as string;
 
     let entityId: string;
     const [existing] = await this.db.query(
@@ -1231,7 +1283,7 @@ export class StatementsService implements JournalHooks {
       );
       const nowYear = new Date().getUTCFullYear();
       for (let y = nowYear - 2; y <= nowYear + 2; y++) {
-        await generatePeriods(this.db, actor.tenantId, entityId, y, fiscalYearStartMonth);
+        await generatePeriods(this.db, actor.tenantId, entityId, y, fiscalYearStartMonth!);
       }
       if (actor.entityIds) {
         await this.db.run('INSERT IGNORE INTO user_entities (user_id, entity_id) VALUES (?, ?)', [actor.id, entityId]);
@@ -1255,8 +1307,12 @@ export class StatementsService implements JournalHooks {
       encoding: input.encoding,
     });
 
-    // Auto map accounts
-    await autoMap(this.db, actor, { id: upload.id, entity_id: entityId }, TRIAL_BALANCE);
+    // Auto map accounts. Uncertain matches wait for a person: the upload is left for review instead of posting.
+    const mapping = await autoMap(this.db, actor, { id: upload.id, entity_id: entityId }, TRIAL_BALANCE);
+    const toReview = mapping.to_review + (fileResult.auto_map?.to_review ?? 0);
+    if (toReview) {
+      return { success: true, entityId, entityName: companyName, uploadId: upload.id, fileResult, needs_review: toReview, analyseResult: null };
+    }
 
     // Analyse and Post
     const analyseResult = await this.analyse(actor, upload.id);
@@ -1273,6 +1329,7 @@ export class StatementsService implements JournalHooks {
 }
 
 const ReasonBody = z.object({ reason: z.string().trim().min(1).max(500) });
+const ConfirmBody = z.object({ lines: z.array(z.object({ kindCode: z.string().min(1).max(16), lineKey: z.string().min(1).max(160) })).max(5000).optional() });
 
 @Controller('statement-imports')
 export class StatementsController {
@@ -1288,6 +1345,7 @@ export class StatementsController {
   @Post(':id/files') @RequirePermission('statements.import') file(@CurrentActor() a: Actor, @Param('id') id: string, @Body() b: unknown) { return this.s.addFile(a, id, parse(FileBody, b)); }
   @Get(':id/preview') @RequirePermission('ledger.read') preview(@CurrentActor() a: Actor, @Param('id') id: string) { return this.s.preview(a, id); }
   @Post(':id/analyse') @HttpCode(200) @RequirePermission('statements.import') analyse(@CurrentActor() a: Actor, @Param('id') id: string) { return this.s.analyse(a, id); }
+  @Post(':id/confirm-mappings') @HttpCode(200) @RequirePermission('statements.import') confirm(@CurrentActor() a: Actor, @Param('id') id: string, @Body() b: unknown) { return this.s.confirmSuggestions(a, id, parse(ConfirmBody, b ?? {})); }
   @Post(':id/auto-map') @HttpCode(200) @RequirePermission('statements.import') remap(@CurrentActor() a: Actor, @Param('id') id: string) { return this.s.remap(a, id); }
   @Post(':id/clear') @HttpCode(200) @RequirePermission('statements.import') clear(@CurrentActor() a: Actor, @Param('id') id: string) { return this.s.clear(a, id); }
   @Delete(':id/columns/:kindCode/:columnNo') @HttpCode(200) @RequirePermission('statements.import') deleteColumn(@CurrentActor() a: Actor, @Param('id') id: string, @Param('kindCode') kindCode: string, @Param('columnNo') columnNo: string) { return this.s.deleteColumn(a, id, kindCode, Number(columnNo)); }

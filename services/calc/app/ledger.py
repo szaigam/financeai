@@ -67,6 +67,10 @@ class TrialBalanceRow(BaseModel):
     year_to_open_credit: Amount
     period_debit: Amount
     period_credit: Amount
+    # The side the account's kind normally carries (account_subtypes.normal_side) and its tags (plan_account_tags),
+    # used only by the checks below.
+    normal_side: str | None = None
+    tags: list[str] = []
 
 
 class TrialBalanceRequest(BaseModel):
@@ -120,7 +124,58 @@ def trial_balance(req: TrialBalanceRequest) -> dict:
         "totals": {k: to_storage(v) for k, v in totals.items()},
         "difference": to_storage(difference),
         "balanced": difference == ZERO,
+        "checks": _checks(req, rows, totals),
     }
+
+
+def _check(code: str, label: str, status: str, expected, actual, explanation: str, action: str, account: dict | None = None) -> dict:
+    """One validation result: what was expected, what the ledger holds, the difference, and what to do about it."""
+    exp = None if expected is None else to_storage(expected)
+    act = None if actual is None else to_storage(actual)
+    diff = None if expected is None or actual is None else to_storage(actual - expected)
+    return {"code": code, "label": label, "status": status, "expected": exp, "actual": act, "difference": diff,
+            "source": "Posted journals", "explanation": explanation, "action": action, "account": account}
+
+
+def _checks(req: TrialBalanceRequest, rows: list[dict], totals: dict) -> list[dict]:
+    """Trial balance validation. PASS and FAIL are facts of the ledger; REVIEW asks a person to look (a contra account
+    such as accumulated depreciation correctly carries a balance against its kind); NOT_CONFIGURED says a check could
+    not run because the company has not set up what it needs."""
+    out = []
+    for key, label in (("closing", "Closing balances"), ("opening", "Opening balances"), ("period", "Period movements")):
+        dr, cr = totals[f"{key}_debit"], totals[f"{key}_credit"]
+        ok = dr == cr
+        out.append(_check(
+            f"TB_{key.upper()}_BALANCED", f"{label}: debits equal credits", "PASS" if ok else "FAIL", dr, cr,
+            f"Total {key} debits {to_storage(dr)} and credits {to_storage(cr)}." + ("" if ok else " Every posted journal balances, so a difference means records outside the double-entry rules."),
+            "None." if ok else "Find the journal or import that does not balance (Data Validation lists possible causes) and correct it with an adjusting journal.",
+        ))
+    by_id = {r.account_id: r for r in req.rows}
+    suspense = [r for r in rows if r.get("account_id") and "SUSPENSE" in by_id[r["account_id"]].tags]
+    tagged = any("SUSPENSE" in r.tags for r in req.rows)
+    if not tagged:
+        out.append(_check("SUSPENSE_CLEARED", "Suspense accounts cleared", "NOT_CONFIGURED", None, None,
+                          "No account is tagged as suspense, so suspense balances cannot be checked.",
+                          "Tag the company's suspense accounts (Chart of Accounts, tag Suspense)."))
+    for r in suspense:
+        net = Decimal(r["closing_debit"]) - Decimal(r["closing_credit"])
+        out.append(_check("SUSPENSE_CLEARED", f"Suspense cleared: {r['code']} {r['name']}", "PASS" if net == ZERO else "FAIL", ZERO, net,
+                          "A suspense account holds items not yet classified; it should be empty at the period end.",
+                          "None." if net == ZERO else "Reclassify each item in this account to its proper account with a journal.",
+                          {"account_id": r["account_id"], "code": r["code"], "name": r["name"]}))
+    for r in rows:
+        src = by_id.get(r.get("account_id"))
+        if not src or not src.normal_side:
+            continue
+        net = Decimal(r["closing_debit"]) - Decimal(r["closing_credit"])
+        against = (src.normal_side == "DEBIT" and net < ZERO) or (src.normal_side == "CREDIT" and net > ZERO)
+        if against:
+            side = "credit" if net < ZERO else "debit"
+            out.append(_check("BALANCE_SIDE", f"Balance against its kind: {r['code']} {r['name']}", "REVIEW", ZERO, net,
+                              f"A {src.normal_side.lower()}-side account carries a {side} balance of {to_storage(abs(net))}. Correct for a contra account (such as accumulated depreciation or an allowance); otherwise a posting is probably reversed.",
+                              "Confirm it is a contra account, or find the reversed posting in the General Ledger.",
+                              {"account_id": r["account_id"], "code": r["code"], "name": r["name"]}))
+    return out
 
 
 class LedgerEntry(BaseModel):

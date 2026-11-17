@@ -77,24 +77,29 @@ export function EmptyWorkspaceOnboarding({ data, onCreated }: EmptyWorkspaceOnbo
       }
       const base64 = btoa(binary);
 
-      setUploadStatus('Ingesting statements, verifying balance, and posting ledger...');
-      const res = await api<{ success: boolean; entityId: string; entityName: string }>('/statement-imports/onboard', {
+      setUploadStatus('Reading the statements, matching lines to accounts and checking that they balance…');
+      // The company's country, currency, standard and fiscal year: chosen here, else read from the workbook's
+      // Company_Profile sheet. The server refuses a file that states none of them rather than assume one.
+      const chosen = Object.fromEntries(Object.entries({
+        jurisdictionCode: form.jurisdictionCode, standardCode: form.standardCode, functionalCurrency: form.functionalCurrency,
+        fiscalYearStartMonth: form.fiscalYearStartMonth ? Number(form.fiscalYearStartMonth) : '',
+      }).filter(([, v]) => v !== ''));
+      return api<{ success: boolean; entityId: string; entityName: string; uploadId: string; needs_review?: number }>('/statement-imports/onboard', {
         method: 'POST',
-        body: {
-          fileName: selectedFile.name,
-          content: base64,
-          encoding: 'base64',
-        },
+        body: { fileName: selectedFile.name, content: base64, encoding: 'base64', ...chosen },
       });
-
-      setUploadStatus('Synthesizing valuation models & statutory compliance...');
-      return res;
     },
     onSuccess: (res) => {
       if (res?.entityId) {
         window.localStorage.setItem('workspace.entity', res.entityId);
       }
-      setUploadStatus('Complete! Opening workspace...');
+      // Some lines were matched by wording only: nothing is posted until a person confirms them on the upload page.
+      if (res?.needs_review) {
+        setUploadStatus(`${res.needs_review} line(s) need your confirmation before anything is posted. Opening the upload…`);
+        window.location.assign(`/data/statements?import=${res.uploadId}`);
+        return;
+      }
+      setUploadStatus('Posted. Opening the workspace…');
       setTimeout(() => {
         onCreated();
       }, 500);
@@ -167,7 +172,7 @@ export function EmptyWorkspaceOnboarding({ data, onCreated }: EmptyWorkspaceOnbo
                 <div>
                   <h3 className="font-semibold text-ink text-[15px]">Automated Workbook Ingestion</h3>
                   <p className="text-xs text-ink-2 mt-0.5">
-                    Drop your complete client workbook. FinAI automatically extracts the company profile, balances the trial balance, reconciles subledgers, and builds valuation models.
+                    Drop the company's workbook. Its sheets are read, lines are matched to accounts, and the figures are checked before posting. Lines matched only by wording wait for you to confirm them.
                   </p>
                 </div>
                 <a
@@ -178,6 +183,34 @@ export function EmptyWorkspaceOnboarding({ data, onCreated }: EmptyWorkspaceOnbo
                   <Download size={14} />
                   <span>Download CA Master Template (.xlsx)</span>
                 </a>
+              </div>
+
+              {/* The company's settings: optional where the workbook's Company_Profile sheet states them. */}
+              <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <Field label="Country" hint="Blank: from the workbook">
+                  <select className="field w-full" value={form.jurisdictionCode} onChange={setFormField('jurisdictionCode')}>
+                    <option value="">From the workbook</option>
+                    {data.jurisdictions.map((j) => <option key={j.code} value={j.code}>{j.name}</option>)}
+                  </select>
+                </Field>
+                <Field label="Accounting standard" hint="Blank: from the workbook">
+                  <select className="field w-full" value={form.standardCode} onChange={setFormField('standardCode')}>
+                    <option value="">From the workbook</option>
+                    {data.standards.map((x) => <option key={x.code} value={x.code}>{x.name}</option>)}
+                  </select>
+                </Field>
+                <Field label="Functional currency" hint="Blank: from the workbook">
+                  <select className="field w-full" value={form.functionalCurrency} onChange={setFormField('functionalCurrency')}>
+                    <option value="">From the workbook</option>
+                    {data.currencies.map((c) => <option key={c.code} value={c.code}>{c.code} — {c.name}</option>)}
+                  </select>
+                </Field>
+                <Field label="Fiscal year starts" hint="Blank: from the workbook">
+                  <select className="field w-full" value={form.fiscalYearStartMonth} onChange={setFormField('fiscalYearStartMonth')}>
+                    <option value="">From the workbook</option>
+                    {monthNames(data.user.locale).map((m, i) => <option key={m} value={String(i + 1)}>{m}</option>)}
+                  </select>
+                </Field>
               </div>
 
               {/* Upload Dropzone */}
@@ -198,7 +231,7 @@ export function EmptyWorkspaceOnboarding({ data, onCreated }: EmptyWorkspaceOnbo
                   <div className="flex flex-col items-center justify-center py-4">
                     <Loader2 size={36} className="animate-spin text-accent" />
                     <p className="mt-3 text-sm font-semibold text-ink">{uploadStatus}</p>
-                    <p className="mt-1 text-xs text-ink-2">Processing deterministic accounting equations...</p>
+                    
                   </div>
                 ) : (
                   <label className="cursor-pointer flex flex-col items-center justify-center">

@@ -92,16 +92,42 @@ export function readXlsx(buffer: Buffer): string[][] {
   return readXlsxSheets(buffer)[0].rows;
 }
 
-/** Every table in a file: each sheet of a workbook, or the one table of a CSV. */
-export function readSheets(fileName: string, content: string, encoding: 'text' | 'base64'): ParsedSheet[] {
-  if (/\.xlsx$/i.test(fileName)) return readXlsxSheets(Buffer.from(content, encoding === 'base64' ? 'base64' : 'utf8'));
-  return [{ name: fileName.replace(/\.[^.]+$/, ''), rows: readTable(fileName, content, encoding), hidden: false }];
+/**
+ * How a CSV file writes its table: the delimiter, and the decimal and thousands separators of its numbers
+ * (1.234,56 in much of Europe, 1'234.56 in Switzerland). Workbooks carry numbers as numbers and need none of this.
+ */
+export interface CsvFormat { delimiter: string; decimal: '.' | ','; thousands: '' | ',' | '.' | ' ' | "'" }
+
+const escapeRe = (c: string) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Rewrites the numbers of a CSV written in its own format as plain decimals (1.234,56 becomes 1234.56). Only a cell
+ * that is wholly a number in that format is touched, so dates (31.12.2025) and text keep their wording; anything else
+ * is left for the amount reader, which refuses what it cannot read rather than guess.
+ */
+export function normaliseNumbers(rows: string[][], f: CsvFormat): string[][] {
+  if (f.decimal === '.' && (f.thousands === ',' || f.thousands === '')) return rows;
+  const groups = f.thousands ? `(?:${escapeRe(f.thousands)}\\d{3})*` : '';
+  const shape = new RegExp(`^\\s*([(-]?)(\\d{1,3}${groups}|\\d+)(?:${escapeRe(f.decimal)}(\\d+))?(\\)?)\\s*$`);
+  return rows.map((row) => row.map((cell) => {
+    const m = cell.match(shape);
+    if (!m) return cell;
+    const whole = f.thousands ? m[2].split(f.thousands).join('') : m[2];
+    return `${m[1]}${whole}${m[3] !== undefined ? `.${m[3]}` : ''}${m[4]}`;
+  }));
 }
 
-export function readTable(fileName: string, content: string, encoding: 'text' | 'base64'): string[][] {
+/** Every table in a file: each sheet of a workbook, or the one table of a CSV. */
+export function readSheets(fileName: string, content: string, encoding: 'text' | 'base64', csv?: CsvFormat): ParsedSheet[] {
+  if (/\.xlsx$/i.test(fileName)) return readXlsxSheets(Buffer.from(content, encoding === 'base64' ? 'base64' : 'utf8'));
+  return [{ name: fileName.replace(/\.[^.]+$/, ''), rows: readTable(fileName, content, encoding, csv), hidden: false }];
+}
+
+export function readTable(fileName: string, content: string, encoding: 'text' | 'base64', csv?: CsvFormat): string[][] {
   if (/\.xlsx$/i.test(fileName)) return readXlsx(Buffer.from(content, encoding === 'base64' ? 'base64' : 'utf8'));
   if (/\.xls$/i.test(fileName)) throw new Error('Save the workbook as .xlsx or .csv first. The older .xls format is not read.');
-  return parseCsv(encoding === 'base64' ? Buffer.from(content, 'base64').toString('utf8') : content);
+  const rows = parseCsv(encoding === 'base64' ? Buffer.from(content, 'base64').toString('utf8') : content, csv?.delimiter ?? ',');
+  return csv ? normaliseNumbers(rows, csv) : rows;
 }
 
 /** Expands a non-negative decimal or scientific-notation string into a plain decimal string. */

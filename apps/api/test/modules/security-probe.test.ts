@@ -79,7 +79,10 @@ describe('security probe over every route', () => {
     const fingerprint = async () => {
       const parts: string[] = [];
       for (const o of owned) {
-        const [r] = await w.db.query(`SELECT COUNT(*) AS n, COALESCE(BIT_XOR(CRC32(CONCAT_WS('|', ${o.cols}))), 0) AS x FROM \`${o.t}\` WHERE tenant_id = ?`, [ourTenant]);
+        // Request counts are buffered in memory and flushed on a timer (metering.ts), so our own counter can change while
+        // any request is in flight; it is left out. Every other usage row still counts.
+        const own = o.t === 'usage_daily' ? " AND meter_code <> 'API_REQUESTS'" : '';
+        const [r] = await w.db.query(`SELECT COUNT(*) AS n, COALESCE(BIT_XOR(CRC32(CONCAT_WS('|', ${o.cols}))), 0) AS x FROM \`${o.t}\` WHERE tenant_id = ?${own}`, [ourTenant]);
         parts.push(`${o.t}:${r.n}:${r.x}`);
       }
       return parts;

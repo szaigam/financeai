@@ -30,7 +30,10 @@ describe('a financial year that does not match the statements', () => {
     const entityId = ok(await admin.get('/context')).entities.find((e: any) => e.name === 'April Co').id;
     const uploadId = ok(await admin.post('/statement-imports', { entityId, title: 'December years' }), 201).id;
     ok(await admin.post(`/statement-imports/${uploadId}/files`, { kindCode: 'BALANCE', fileName: 'bs.csv', content: BALANCE }), 201);
+    ok(await admin.post(`/statement-imports/${uploadId}/confirm-mappings`, {}));
     ok(await admin.post(`/statement-imports/${uploadId}/auto-map`));
+    // Matches found only by wording wait for a person; the test confirms them as a person would.
+    ok(await admin.post(`/statement-imports/${uploadId}/confirm-mappings`, {}));
 
     const before = ok(await admin.get(`/statement-imports/${uploadId}/preview`));
     assert.ok(before.problems.some((p: string) => /financial year ends in March/.test(p)));
@@ -53,7 +56,10 @@ describe('a financial year that does not match the statements', () => {
     await w.db.run(`UPDATE accounting_periods SET status = 'CLOSED' WHERE entity_id = ? ORDER BY start_date LIMIT 1`, [entityId]);
     const uploadId = ok(await admin.post('/statement-imports', { entityId, title: 'December years' }), 201).id;
     ok(await admin.post(`/statement-imports/${uploadId}/files`, { kindCode: 'BALANCE', fileName: 'bs.csv', content: BALANCE }), 201);
+    ok(await admin.post(`/statement-imports/${uploadId}/confirm-mappings`, {}));
     ok(await admin.post(`/statement-imports/${uploadId}/auto-map`));
+    // Matches found only by wording wait for a person; the test confirms them as a person would.
+    ok(await admin.post(`/statement-imports/${uploadId}/confirm-mappings`, {}));
     const preview = ok(await admin.get(`/statement-imports/${uploadId}/preview`));
     assert.equal(preview.fiscal_year_fix.allowed, false);
     assert.match(preview.fiscal_year_fix.reason, /Reopen the closed periods/);

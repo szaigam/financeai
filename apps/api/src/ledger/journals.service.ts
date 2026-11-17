@@ -5,6 +5,7 @@ import { z } from 'zod';
 import type { Actor } from '../auth/auth.js';
 import { CalcClient } from '../calc.js';
 import { DB, type Db, type Queryable, timestamp } from '../db/db.js';
+import { possibleDuplicatesOf } from './duplicates.js';
 import { audit, canAccessEntity, loadEntity } from './entities.js';
 
 export const amount = z.string().regex(/^\d{1,15}(\.\d{1,4})?$/, 'Use a positive amount with up to 4 decimals');
@@ -275,6 +276,8 @@ export class JournalsService {
       posted_by_name: nameOf(journal.posted_by),
       lines,
       history,
+      // Same company, date and lines as this one: shown for a person to judge, never blocked automatically.
+      possible_duplicates: await possibleDuplicatesOf(this.db, actor.tenantId, id),
     };
   }
 

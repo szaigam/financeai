@@ -1,6 +1,7 @@
 import type { Actor } from '../../auth/auth.js';
 import { type Queryable, timestamp } from '../../db/db.js';
 import { audit } from '../../ledger/entities.js';
+import { methodsNeedingReview, saveMapping } from './mapping-store.js';
 import { meaningReader } from './meanings.js';
 import { lineKey } from './spreadsheet.js';
 
@@ -21,17 +22,22 @@ function nextCodeFor(subtype: string, accounts: any[], taken: Set<string>, start
   return String(next);
 }
 
-export interface AutoMapResult { mapped: number; created: { code: string; name: string; subtype: string }[]; unmatched: string[] }
+export interface AutoMapResult {
+  mapped: number; created: { code: string; name: string; subtype: string }[]; unmatched: string[];
+  /** Lines mapped by a method that needs a person to confirm it (mapping_methods.needs_review); the upload waits for them. */
+  to_review: number;
+}
 
 /**
  * Maps each unmapped line of an upload to an account, in this order: an account of the same name; the account holding the
  * role a rule names (retained earnings); an account with the same code, the same kind and a word of its name in common; otherwise a
  * new account with the file's own code and name. Lines no rule recognises are left for a person. Every choice is saved as
- * the company's mapping, so the next upload of the same lines needs nothing.
+ * the company's mapping with the method that found it. A method marked needs_review (mapping_methods) leaves the mapping
+ * waiting for a person, so an uncertain match is never posted unseen; confirmed mappings serve the next upload.
  */
 export async function autoMap(db: Queryable, actor: Actor, upload: { id: string; entity_id: string } | Record<string, any>, kindCode: string): Promise<AutoMapResult> {
   const [kind] = await db.query('SELECT code, statement FROM statement_kinds WHERE code = ?', [kindCode]);
-  const result: AutoMapResult = { mapped: 0, created: [], unmatched: [] };
+  const result: AutoMapResult = { mapped: 0, created: [], unmatched: [], to_review: 0 };
   if (!kind?.statement) return result;
   const [lines, saved, rules, patterns, accounts, controls] = await Promise.all([
     db.query('SELECT line_key, label FROM statement_import_lines WHERE import_id = ? AND kind_code = ? ORDER BY line_no', [upload.id, kindCode]),
@@ -52,13 +58,11 @@ export async function autoMap(db: Queryable, actor: Actor, upload: { id: string;
   const canCreate = actor.permissions.includes('accounts.manage');
   const codes = new Set(accounts.map((a) => a.code));
 
-  const save = async (key: string, treatment: string, accountId: string | null) => {
-    await db.run(
-      `INSERT INTO statement_line_maps (entity_id, kind_code, line_key, treatment, account_id, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
-       ON DUPLICATE KEY UPDATE treatment = VALUES(treatment), account_id = VALUES(account_id), updated_by = VALUES(updated_by), updated_at = VALUES(updated_at)`,
-      [upload.entity_id, kindCode, key, treatment, accountId, actor.id, timestamp()],
-    );
+  const review = await methodsNeedingReview(db);
+  const save = async (key: string, treatment: string, accountId: string | null, method: string) => {
+    await saveMapping(db, actor, { entityId: upload.entity_id, kindCode, lineKey: key, treatment, accountId, method, importId: upload.id }, review);
     result.mapped++;
+    if (review.has(method)) result.to_review++;
   };
 
   for (const line of lines) {
@@ -71,9 +75,9 @@ export async function autoMap(db: Queryable, actor: Actor, upload: { id: string;
     const isMemoOrRatio = shareCount || /%|percent|margin\s*\(|\bas\s+a\s+%|\bper\s+share\b|\beps\b|\bratio\b/i.test(name) || patterns.some((p) => lineKey(name).startsWith(p.pattern))
       // A total or result line (profit before tax, total assets) is checked against, never posted.
       || Boolean(readMeaning(kindCode, line.line_key)?.is_total);
-    if (isMemoOrRatio) { await save(line.line_key, 'IGNORE', null); continue; }
+    if (isMemoOrRatio) { await save(line.line_key, 'IGNORE', null, 'TOTAL_OR_MEMO'); continue; }
     const same = accounts.find((a) => norm(a.name) === plain && fits(a.statement));
-    if (same) { await save(line.line_key, 'ACCOUNT', same.id); continue; }
+    if (same) { await save(line.line_key, 'ACCOUNT', same.id, 'EXACT_NAME'); continue; }
     const rule = rules.find((r) => {
       const st = subtypes.get(r.subtype_code);
       return Boolean(st && fits(st.statement) && plain.includes(norm(r.phrase)));
@@ -82,10 +86,10 @@ export async function autoMap(db: Queryable, actor: Actor, upload: { id: string;
     if (!rule || !subtype || !fits(subtype.statement)) { result.unmatched.push(line.label); continue; }
     if (rule.control_role) {
       const role = controls.find((c) => c.role_code === rule.control_role);
-      if (role) { await save(line.line_key, 'ACCOUNT', role.account_id); continue; }
+      if (role) { await save(line.line_key, 'ACCOUNT', role.account_id, 'CONTROL_ROLE'); continue; }
     }
     const byCode = code ? accounts.find((a) => a.code === code && a.subtype === rule.subtype_code && !controlled.has(a.id) && shareWord(a.name, name)) : null;
-    if (byCode) { await save(line.line_key, 'ACCOUNT', byCode.id); continue; }
+    if (byCode) { await save(line.line_key, 'ACCOUNT', byCode.id, 'CODE_AND_WORD'); continue; }
     if (!canCreate) { result.unmatched.push(line.label); continue; }
     // The file's own code where it is free, else the same code with a suffix. A line without a code takes the next number
     // after the highest code of its kind, so a new revenue account sits beside the other revenue accounts.
@@ -98,10 +102,10 @@ export async function autoMap(db: Queryable, actor: Actor, upload: { id: string;
     codes.add(newCode);
     accounts.push({ id, code: newCode, name, subtype: rule.subtype_code, statement: subtype.statement, default_cash_flow_tag: subtype.default_cash_flow_tag });
     result.created.push({ code: newCode, name, subtype: rule.subtype_code });
-    await save(line.line_key, 'ACCOUNT', id);
+    await save(line.line_key, 'ACCOUNT', id, 'NEW_ACCOUNT');
   }
   if (result.mapped || result.created.length) {
-    await audit(db, actor, 'statements.auto_mapped', 'statement_import', upload.id, { kind: kindCode, mapped: result.mapped, created: result.created.map((c) => c.code), unmatched: result.unmatched.length });
+    await audit(db, actor, 'statements.auto_mapped', 'statement_import', upload.id, { kind: kindCode, mapped: result.mapped, created: result.created.map((c) => c.code), unmatched: result.unmatched.length, to_review: result.to_review });
   }
   return result;
 }

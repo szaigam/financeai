@@ -57,6 +57,7 @@ describe('uploading a trial balance', () => {
   it('reads a trial balance whatever statement was chosen, and maps every line', async () => {
     upload = ok(await admin.post('/statement-imports', { entityId: w.entityId, title: 'FY 2024 trial balance' }), 201).id;
     const read = ok(await admin.post(`/statement-imports/${upload}/files`, { kindCode: 'INCOME', fileName: 'finai_standard_trial_balance.csv', content: TB }), 201);
+    ok(await admin.post(`/statement-imports/${upload}/confirm-mappings`, {}));
     assert.equal(read.kind_code, 'TRIAL_BALANCE');
     assert.equal(read.detected_trial_balance, true);
     assert.equal(read.lines, 22);
@@ -101,6 +102,7 @@ describe('uploading a trial balance', () => {
   it('remembers the mapping, so the next upload of the same lines needs nothing', async () => {
     const next = ok(await admin.post('/statement-imports', { entityId: w.entityId, title: 'Again' }), 201).id;
     const read = ok(await admin.post(`/statement-imports/${next}/files`, { kindCode: 'TRIAL_BALANCE', fileName: 'tb.csv', content: TB }), 201);
+    ok(await admin.post(`/statement-imports/${next}/confirm-mappings`, {}));
     assert.equal(read.auto_map.mapped, 0, 'already saved for this company');
     assert.equal(read.auto_map.created.length, 0);
     assert.ok(ok(await admin.get(`/statement-imports/${next}`)).lines.every((l: any) => l.treatment && l.remembered));
@@ -111,6 +113,7 @@ describe('uploading a trial balance', () => {
     const next = ok(await admin.post('/statement-imports', { entityId: w.entityId, title: 'Corrected' }), 201).id;
     const corrected = TB.replace('1010,Cash and Cash Equivalents,450000.00', '1010,Cash and Cash Equivalents,460000.00').replace('4010,Gross Revenue,0.00,3200000.00', '4010,Gross Revenue,0.00,3210000.00');
     ok(await admin.post(`/statement-imports/${next}/files`, { kindCode: 'TRIAL_BALANCE', fileName: 'tb.csv', content: corrected }), 201);
+    ok(await admin.post(`/statement-imports/${next}/confirm-mappings`, {}));
     const done = ok(await admin.post(`/statement-imports/${next}/analyse`));
     assert.equal(done.status, 'POSTED');
     assert.equal(done.posted, 1);
@@ -133,6 +136,7 @@ describe('uploading a trial balance', () => {
     const next = ok(await admin.post('/statement-imports', { entityId: w.entityId, title: 'Needs approval' }), 201).id;
     const changed = TB.replace('1010,Cash and Cash Equivalents,450000.00', '1010,Cash and Cash Equivalents,470000.00').replace('4010,Gross Revenue,0.00,3200000.00', '4010,Gross Revenue,0.00,3220000.00');
     ok(await admin.post(`/statement-imports/${next}/files`, { kindCode: 'TRIAL_BALANCE', fileName: 'tb.csv', content: changed }), 201);
+    ok(await admin.post(`/statement-imports/${next}/confirm-mappings`, {}));
     assert.equal(ok(await admin.get(`/statement-imports/${next}`)).approval_required, true);
     const sent = ok(await admin.post(`/statement-imports/${next}/analyse`));
     assert.equal(sent.status, 'SUBMITTED');
@@ -151,10 +155,12 @@ describe('uploading a trial balance', () => {
     ok(await admin.patch('/org/settings', { uploadApprovalRequired: true }));
     const waiting = ok(await admin.post('/statement-imports', { entityId: w.entityId, title: 'Waiting' }), 201).id;
     ok(await admin.post(`/statement-imports/${waiting}/files`, { kindCode: 'TRIAL_BALANCE', fileName: 'tb.csv', content: figures }), 201);
+    ok(await admin.post(`/statement-imports/${waiting}/confirm-mappings`, {}));
     assert.equal(ok(await admin.post(`/statement-imports/${waiting}/analyse`)).status, 'SUBMITTED');
     ok(await admin.patch('/org/settings', { uploadApprovalRequired: false }));
     const same = ok(await admin.post('/statement-imports', { entityId: w.entityId, title: 'Same figures' }), 201).id;
     ok(await admin.post(`/statement-imports/${same}/files`, { kindCode: 'TRIAL_BALANCE', fileName: 'tb.csv', content: figures }), 201);
+    ok(await admin.post(`/statement-imports/${same}/confirm-mappings`, {}));
     assert.equal(ok(await admin.post(`/statement-imports/${same}/analyse`)).status, 'POSTED');
     const late = ok(await admin.post(`/statement-imports/${waiting}/analyse`));
     assert.equal(late.posted, 0, 'the figures are already in the ledger');
@@ -170,6 +176,7 @@ describe('uploading a trial balance', () => {
   it('gives a line without a code the next number among accounts of its kind', async () => {
     const next = ok(await admin.post('/statement-imports', { entityId: w.entityId, title: 'Statement without codes' }), 201).id;
     const read = ok(await admin.post(`/statement-imports/${next}/files`, { kindCode: 'INCOME', fileName: 'pl.csv', content: 'Line,FY2025\nConsulting revenue,1000\nTotal revenue,1000\n' }), 201);
+    ok(await admin.post(`/statement-imports/${next}/confirm-mappings`, {}));
     assert.equal(read.kind_code, 'INCOME');
     const created = read.auto_map.created.find((c: any) => c.name === 'Consulting revenue');
     assert.ok(created, JSON.stringify(read.auto_map));
@@ -181,6 +188,7 @@ describe('uploading a trial balance', () => {
   it('refuses a trial balance in another currency, saying why', async () => {
     const jpy = ok(await admin.post('/statement-imports', { entityId: w.jpyEntityId, title: 'Wrong currency' }), 201).id;
     const refused = await admin.post(`/statement-imports/${jpy}/files`, { kindCode: 'TRIAL_BALANCE', fileName: 'tb.csv', content: TB });
+    ok(await admin.post(`/statement-imports/${jpy}/confirm-mappings`, {}));
     assert.equal(refused.status, 422);
     assert.match(refused.body.message, /in USD, but .* keeps its books in JPY/);
   });
@@ -197,6 +205,7 @@ describe('reading workbooks and several files', () => {
       { name: 'Balance sheet', rows: [['Line', 'FY2025'], ['Cash', '20000'], ['Share capital', '5000'], ['Retained earnings', '15000']] },
     ]);
     const read = ok(await admin.post(`/statement-imports/${id}/files`, { kindCode: 'AUTO', fileName: 'report.xlsx', content, encoding: 'base64' }), 201);
+    ok(await admin.post(`/statement-imports/${id}/confirm-mappings`, {}));
     const by = (sheet: string) => read.sheets.find((x: any) => x.sheet === sheet);
     assert.equal(by('Profit and loss').kind_code, 'INCOME');
     assert.equal(by('Profit and loss').columns, 2);
@@ -208,7 +217,9 @@ describe('reading workbooks and several files', () => {
   it('adds an earlier year from a second file beside the first, and replaces a year sent again', async () => {
     const [{ id }] = (await w.db.query(`SELECT id FROM statement_imports WHERE title = 'Workbook'`));
     ok(await admin.post(`/statement-imports/${id}/files`, { kindCode: 'AUTO', fileName: 'income-2023.csv', content: 'Income statement,FY2023\nRevenue,8000\nOperating expenses,5000\n' }), 201);
+    ok(await admin.post(`/statement-imports/${id}/confirm-mappings`, {}));
     ok(await admin.post(`/statement-imports/${id}/files`, { kindCode: 'AUTO', fileName: 'income-2025-restated.csv', content: 'Income statement,FY2025\nRevenue,10500\nOperating expenses,7000\n' }), 201);
+    ok(await admin.post(`/statement-imports/${id}/confirm-mappings`, {}));
     const view = ok(await admin.get(`/statement-imports/${id}`));
     const income = view.columns.filter((c: any) => c.kind_code === 'INCOME').map((c: any) => c.heading);
     assert.deepEqual(income.sort(), ['FY2023', 'FY2024', 'FY2025']);
@@ -226,6 +237,7 @@ describe('reading workbooks and several files', () => {
     const tb = (year: string, cash: string) => [['Account code', 'Account name', 'Debit', 'Credit', 'Period'], ['1010', 'Cash at bank', cash, '0', year], ['3010', 'Share capital', '0', cash, year]];
     const content = base64([{ name: 'TB 2024', rows: tb('FY 2024', '700') }, { name: 'TB 2025', rows: tb('FY 2025', '900') }]);
     const read = ok(await admin.post(`/statement-imports/${id}/files`, { kindCode: 'AUTO', fileName: 'tb.xlsx', content, encoding: 'base64' }), 201);
+    ok(await admin.post(`/statement-imports/${id}/confirm-mappings`, {}));
     assert.equal(read.detected_trial_balance, true);
     const view = ok(await admin.get(`/statement-imports/${id}`));
     assert.deepEqual(view.columns.map((c: any) => c.heading), ['FY 2024', 'FY 2025']);
@@ -236,6 +248,7 @@ describe('reading workbooks and several files', () => {
     const id = ok(await admin.post('/statement-imports', { entityId: w.jpyEntityId, title: 'Summary' }), 201).id;
     const content = ['Metric,FY 2024', 'Dataset Version,1', 'FX Translation Rate,1', 'Gross Revenue,315000', 'Net Operating Revenue,190000', 'Operating Profit (EBITDA),99500', 'Operating Income (EBIT),76500', 'Net Income (PAT),33800'].join('\n');
     ok(await admin.post(`/statement-imports/${id}/files`, { kindCode: 'INCOME', fileName: 'summary.csv', content }), 201);
+    ok(await admin.post(`/statement-imports/${id}/confirm-mappings`, {}));
     const lines = ok(await admin.get(`/statement-imports/${id}`)).lines;
     const treatment = (label: string) => lines.find((l: any) => l.label === label).treatment;
     assert.equal(treatment('Gross Revenue'), 'ACCOUNT');

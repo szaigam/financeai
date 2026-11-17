@@ -111,7 +111,15 @@ export class ReportsService {
     put(prior, 'prior_year_debit', 'prior_year_credit');
     put(ytd, 'year_to_open_debit', 'year_to_open_credit');
     put(current, 'period_debit', 'period_credit');
-    const rows = [...merged.values()].sort((a, b) => a.code.localeCompare(b.code));
+    // The side each account's kind normally carries and its tags, for the engine's checks (wrong-side and suspense balances).
+    const [sides, tags] = await Promise.all([
+      this.db.query('SELECT a.id, s.normal_side FROM accounts a JOIN account_subtypes s ON s.code = a.subtype WHERE a.tenant_id = ?', [actor.tenantId]),
+      this.db.query('SELECT account_id, view_code FROM plan_account_tags WHERE tenant_id = ?', [actor.tenantId]),
+    ]);
+    const sideOf = new Map(sides.map((r: any) => [r.id, r.normal_side]));
+    const rows = [...merged.values()].sort((a, b) => a.code.localeCompare(b.code)).map((r) => ({
+      ...r, normal_side: sideOf.get(r.account_id) ?? null, tags: tags.filter((t: any) => t.account_id === r.account_id).map((t: any) => t.view_code),
+    }));
     return {
       ...this.meta(entity, period),
       ...(await this.calc.call('/v1/trial-balance', {

@@ -114,13 +114,13 @@ export function AiCopilotPanel({ overviewData, dashboardData, opsData }: AiCopil
       info="Deterministic financial commentary generated directly from verified general ledger balances, ratio registries, and cash runway models. No hallucinated metrics."
       actions={
         <div className="flex items-center gap-2">
-          <span className="flex items-center gap-1.5 rounded-full bg-[#163A5F]/10 px-2.5 py-1 text-[11px] font-semibold text-[#163A5F]">
-            <ShieldCheck size={13} className="text-[#15803D]" /> Traceable to Ledger
+          <span className="flex items-center gap-1.5 rounded-full bg-navy/10 px-2.5 py-1 text-[11px] font-semibold text-navy">
+            <ShieldCheck size={13} className="text-positive" /> Traceable to Ledger
           </span>
           {can('copilot.use') && (
             <Link
               href={`/copilot?persona=${selectedPersona}`}
-              className="inline-flex items-center gap-1.5 rounded-[8px] bg-gradient-to-r from-[#163A5F] to-[#2563EB] px-3 py-1 text-[12px] font-medium text-white shadow-sm hover:opacity-90"
+              className="inline-flex items-center gap-1.5 rounded-[8px] bg-gradient-to-r from-navy to-accent px-3 py-1 text-[12px] font-medium text-white shadow-sm hover:opacity-90"
             >
               Open Full Copilot <ArrowRight size={13} />
             </Link>
@@ -132,22 +132,22 @@ export function AiCopilotPanel({ overviewData, dashboardData, opsData }: AiCopil
         {/* Left Column: Strategic Observations */}
         <div className="space-y-3 lg:col-span-7">
           <div className="flex items-center justify-between pb-1">
-            <h3 className="text-[13px] font-semibold uppercase tracking-wider text-[#64748B]">Executive Observations</h3>
-            <span className="text-[11px] text-[#64748B]">Period: {period?.name}</span>
+            <h3 className="text-[13px] font-semibold uppercase tracking-wider text-ink-2">Executive Observations</h3>
+            <span className="text-[11px] text-ink-2">Period: {period?.name}</span>
           </div>
 
           <div className="space-y-2.5">
             {observations.map((obs, idx) => (
               <div
                 key={idx}
-                className="flex items-start gap-3 rounded-[10px] border border-[#E2E8F0] bg-[#FFFFFF] p-3 shadow-xs"
+                className="flex items-start gap-3 rounded-[10px] border border-line bg-surface p-3 shadow-xs"
               >
                 <div className={`mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full ${
                   obs.type === 'positive'
-                    ? 'bg-[#15803D]/10 text-[#15803D]'
+                    ? 'bg-positive/10 text-positive'
                     : obs.type === 'warning'
-                    ? 'bg-[#B45309]/10 text-[#B45309]'
-                    : 'bg-[#2563EB]/10 text-[#2563EB]'
+                    ? 'bg-warning/10 text-warning'
+                    : 'bg-accent/10 text-accent'
                 }`}>
                   {obs.type === 'positive' ? (
                     <CheckCircle2 size={14} />
@@ -158,42 +158,42 @@ export function AiCopilotPanel({ overviewData, dashboardData, opsData }: AiCopil
                   )}
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="text-[13px] font-semibold text-[#172B4D]">{obs.title}</p>
-                  <p className="mt-0.5 text-[12px] leading-relaxed text-[#64748B]">{obs.desc}</p>
+                  <p className="text-[13px] font-semibold text-ink">{obs.title}</p>
+                  <p className="mt-0.5 text-[12px] leading-relaxed text-ink-2">{obs.desc}</p>
                 </div>
               </div>
             ))}
           </div>
 
-          <div className="mt-3 rounded-[10px] bg-[#F7F9FC] p-3 text-[12px] text-[#64748B]">
-            <span className="font-medium text-[#172B4D]">Deterministic Provenance: </span>
+          <div className="mt-3 rounded-[10px] bg-canvas p-3 text-[12px] text-ink-2">
+            <span className="font-medium text-ink">Deterministic Provenance: </span>
             All observations above are derived from posted journal transactions in {entity.name}. No subjective estimation or third-party statistical approximation is applied.
           </div>
         </div>
 
         {/* Right Column: Interactive Role-Specific Inquiries */}
-        <div className="flex flex-col justify-between rounded-[12px] border border-[#E2E8F0] bg-[#F8FAFC] p-4 lg:col-span-5">
+        <div className="flex flex-col justify-between rounded-[12px] border border-line bg-canvas p-4 lg:col-span-5">
           <div>
             <div className="flex items-center gap-2">
-              <div className="flex size-7 items-center justify-center rounded-[8px] bg-[#2563EB] text-white">
+              <div className="flex size-7 items-center justify-center rounded-[8px] bg-accent text-white">
                 <Bot size={16} />
               </div>
               <div>
-                <h3 className="text-[14px] font-semibold text-[#172B4D]">AI Financial Inquiries</h3>
-                <p className="text-[11px] text-[#64748B]">Select executive role to launch deep-dive analysis</p>
+                <h3 className="text-[14px] font-semibold text-ink">AI Financial Inquiries</h3>
+                <p className="text-[11px] text-ink-2">Select executive role to launch deep-dive analysis</p>
               </div>
             </div>
 
             {/* Persona Switcher */}
-            <div className="mt-3 grid grid-cols-4 gap-1 rounded-[8px] bg-[#E2E8F0] p-1 text-[11px] font-medium">
+            <div className="mt-3 grid grid-cols-4 gap-1 rounded-[8px] bg-line p-1 text-[11px] font-medium">
               {(['cfo', 'controller', 'fpa', 'auditor'] as const).map((role) => (
                 <button
                   key={role}
                   onClick={() => setSelectedPersona(role)}
                   className={`rounded-[6px] py-1 text-center transition-all ${
                     selectedPersona === role
-                      ? 'bg-white font-semibold text-[#163A5F] shadow-xs'
-                      : 'text-[#64748B] hover:text-[#172B4D]'
+                      ? 'bg-white font-semibold text-navy shadow-xs'
+                      : 'text-ink-2 hover:text-ink'
                   }`}
                 >
                   {role.toUpperCase()}
@@ -207,23 +207,23 @@ export function AiCopilotPanel({ overviewData, dashboardData, opsData }: AiCopil
                 <Link
                   key={index}
                   href={`/copilot?persona=${selectedPersona}&prompt=${encodeURIComponent(item.prompt)}`}
-                  className="group flex items-start gap-2 rounded-[8px] border border-[#E2E8F0] bg-white p-2.5 text-start transition-all hover:border-[#2563EB] hover:bg-[#EFF6FF]"
+                  className="group flex items-start gap-2 rounded-[8px] border border-line bg-white p-2.5 text-start transition-all hover:border-accent hover:bg-accent-soft"
                 >
-                  <MessageSquare size={14} className="mt-0.5 shrink-0 text-[#2563EB]" />
+                  <MessageSquare size={14} className="mt-0.5 shrink-0 text-accent" />
                   <div className="min-w-0 flex-1">
-                    <p className="text-[12px] font-semibold text-[#172B4D] group-hover:text-[#2563EB]">{item.label}</p>
-                    <p className="line-clamp-2 text-[11px] text-[#64748B]">{item.prompt}</p>
+                    <p className="text-[12px] font-semibold text-ink group-hover:text-accent">{item.label}</p>
+                    <p className="line-clamp-2 text-[11px] text-ink-2">{item.prompt}</p>
                   </div>
-                  <ArrowRight size={13} className="shrink-0 text-[#64748B] opacity-0 transition-opacity group-hover:opacity-100" />
+                  <ArrowRight size={13} className="shrink-0 text-ink-2 opacity-0 transition-opacity group-hover:opacity-100" />
                 </Link>
               ))}
             </div>
           </div>
 
-          <div className="mt-4 pt-3 border-t border-[#E2E8F0]">
+          <div className="mt-4 pt-3 border-t border-line">
             <Link
               href={`/copilot?persona=${selectedPersona}`}
-              className="flex w-full items-center justify-center gap-2 rounded-[8px] bg-[#163A5F] py-2 text-[12px] font-medium text-white shadow-xs transition-colors hover:bg-[#163A5F]/90"
+              className="flex w-full items-center justify-center gap-2 rounded-[8px] bg-navy py-2 text-[12px] font-medium text-white shadow-xs transition-colors hover:bg-navy/90"
             >
               <Sparkles size={14} /> Ask Custom Financial Question
             </Link>

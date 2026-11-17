@@ -3,37 +3,29 @@
 import dynamic from 'next/dynamic';
 import React, { useEffect, useRef, useState } from 'react';
 import type { EChartsOption } from 'echarts';
+import { CHART_TOKENS, SERIES_PALETTE } from '@/lib/chart-theme';
 
-// FinAI Official Palette Design Tokens
+// The shared chart palette (lib/chart-theme.ts), under the names this module has always exported.
 export const FINAI_THEME = {
-  primaryNavy: '#163A5F',
-  primaryBlue: '#2563EB',
-  secondaryNavy: '#0F2744',
-  successGreen: '#15803D',
-  warningAmber: '#B45309',
-  dangerRed: '#B91C1C',
-  purple: '#7C3AED',
-  teal: '#0D9488',
-  cyan: '#06B6D4',
-  textDark: '#172B4D',
-  textMuted: '#64748B',
-  border: '#E2E8F0',
-  gridLine: '#F1F5F9',
-  cardBg: '#FFFFFF',
-  surface: '#F7F9FC',
-  fontFamily: "'Inter Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+  primaryNavy: CHART_TOKENS.navy,
+  primaryBlue: CHART_TOKENS.accent,
+  secondaryNavy: CHART_TOKENS.navyDark,
+  successGreen: CHART_TOKENS.positive,
+  warningAmber: CHART_TOKENS.warning,
+  dangerRed: CHART_TOKENS.negative,
+  purple: SERIES_PALETTE[2],
+  teal: CHART_TOKENS.teal,
+  cyan: SERIES_PALETTE[5],
+  textDark: CHART_TOKENS.ink,
+  textMuted: CHART_TOKENS.inkMuted,
+  border: CHART_TOKENS.line,
+  gridLine: CHART_TOKENS.grid,
+  cardBg: CHART_TOKENS.surface,
+  surface: CHART_TOKENS.canvas,
+  fontFamily: CHART_TOKENS.font,
 };
 
-export const FINAI_CHART_COLORS = [
-  '#2563EB', // Blue
-  '#15803D', // Green
-  '#7C3AED', // Purple
-  '#0D9488', // Teal
-  '#B45309', // Amber
-  '#06B6D4', // Cyan
-  '#EC4899', // Pink
-  '#6366F1', // Indigo
-];
+export const FINAI_CHART_COLORS: string[] = [...SERIES_PALETTE];
 
 // Dynamically import ReactECharts to prevent SSR canvas issues
 const ReactEChartsCore = dynamic(
@@ -104,7 +96,7 @@ export function EChartBase({
           }
         : undefined,
     tooltip: {
-      backgroundColor: '#FFFFFF',
+      backgroundColor: CHART_TOKENS.surface,
       borderColor: FINAI_THEME.border,
       borderWidth: 1,
       padding: [10, 14],

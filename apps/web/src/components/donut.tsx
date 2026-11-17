@@ -1,9 +1,10 @@
 'use client';
 
 import { SERIES_COLORS } from '@/components/chart';
+import { CHART_TOKENS } from '@/lib/chart-theme';
 
 /** Neutral for the folded "Other" slice; categorical hues come only from the validated palette. */
-const OTHER = '#CBD5E1';
+const OTHER = CHART_TOKENS.axis;
 
 export interface Slice { label: string; value: number; display: string }
 

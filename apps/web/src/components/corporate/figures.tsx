@@ -51,11 +51,11 @@ export function RangeBar({ low, mid, high, format, midLabel }: { low: string; mi
           className="absolute -top-12 -translate-x-1/2 whitespace-nowrap rounded-xl border border-blue-200 bg-white px-3 py-1 text-center shadow-xs"
           style={{ left: `${at}%` }}
         >
-          <span className="block text-[13px] font-bold tabular text-[#2563eb]">{format(mid)}</span>
+          <span className="block text-[13px] font-bold tabular text-accent">{format(mid)}</span>
           <span className="block text-[10px] font-medium text-slate-500">({midLabel})</span>
         </div>
         <span
-          className="absolute top-1/2 size-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-[#2563eb] shadow-sm"
+          className="absolute top-1/2 size-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-accent shadow-sm"
           style={{ left: `${at}%` }}
           aria-hidden
         />

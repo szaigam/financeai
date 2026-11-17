@@ -21,7 +21,7 @@ export function ModuleNavTabs({ tabs }: { tabs: TabItem[] }) {
             href={tab.href}
             className={`inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-[13px] transition ${
               active
-                ? 'bg-[#2563eb] text-white shadow-2xs font-semibold'
+                ? 'bg-accent text-white shadow-2xs font-semibold'
                 : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-medium'
             }`}
           >

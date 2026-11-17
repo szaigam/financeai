@@ -1,15 +1,14 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { CHART_TOKENS, SERIES_PALETTE, STATUS_PALETTE } from '@/lib/chart-theme';
 
-/** Palette checked with the dataviz validator against the chart surface (categorical, light). */
-// Series one is the palette's primary blue; navy is too close to it to tell two lines apart, so teal and purple stay.
-export const SERIES_COLORS = ['#2563EB', '#0D9488', '#7C3AED', '#15803D', '#B45309'];
-export const STATUS_COLORS = { positive: '#15803D', negative: '#B91C1C' };
-const INK = '#64748B';
-const GRID = '#EEF1F5';
-// ECharts measures legend text itself, so it needs a real family name rather than 'inherit'.
-const FONT = "'Inter Variable', system-ui, sans-serif";
+/** The shared palette (lib/chart-theme.ts): the validated categorical colours, then the extras for many-series charts. */
+export const SERIES_COLORS: readonly string[] = SERIES_PALETTE;
+export const STATUS_COLORS = STATUS_PALETTE;
+const INK = CHART_TOKENS.inkMuted;
+const GRID = CHART_TOKENS.grid;
+const FONT = CHART_TOKENS.font;
 
 export interface ChartSeries {
   name: string;
@@ -66,8 +65,8 @@ export function Chart({ labels, series, summary, format, tooltipValue, onSelect,
         tooltip: {
           trigger: 'axis',
           axisPointer: { type: series.some((s) => s.type === 'bar') ? 'shadow' : 'line' },
-          borderColor: '#E2E8F0',
-          textStyle: { color: '#172B4D', fontSize: 12 },
+          borderColor: CHART_TOKENS.line,
+          textStyle: { color: CHART_TOKENS.ink, fontSize: 12 },
           formatter: (items: any[]) => {
             const rows = items.map((item) =>
               `<div style="display:flex;justify-content:space-between;gap:16px"><span>${item.marker}${item.seriesName}</span><b style="font-variant-numeric:tabular-nums">${tooltipValue(item.seriesIndex, item.dataIndex)}</b></div>`);
@@ -76,7 +75,7 @@ export function Chart({ labels, series, summary, format, tooltipValue, onSelect,
         },
         xAxis: {
           type: 'category', data: labels, axisTick: { show: false },
-          axisLine: { lineStyle: { color: '#CBD5E1' } },
+          axisLine: { lineStyle: { color: CHART_TOKENS.axis } },
           axisLabel: { color: INK, hideOverlap: true, formatter: (v: string) => v.replace(/ \d{2}(\d{2})$/, " '$1") },
         },
         // Bars need a zero baseline; a truncated axis would exaggerate every movement.
@@ -108,7 +107,7 @@ export function Chart({ labels, series, summary, format, tooltipValue, onSelect,
           areaStyle: s.area ? { opacity: 0.1 } : undefined,
           markArea: index === 0 && shadeFrom && shadeFrom.index < labels.length ? {
             silent: true, itemStyle: { color: 'rgba(147, 51, 234, 0.07)' },
-            label: { show: true, position: 'insideTop', color: '#6b21a8', fontSize: 12, fontWeight: 600 },
+            label: { show: true, position: 'insideTop', color: SERIES_PALETTE[2], fontSize: 12, fontWeight: 600 },
             data: [[{ name: shadeFrom.label, xAxis: labels[shadeFrom.index] }, { xAxis: labels[labels.length - 1] }]],
           } : undefined,
         })),

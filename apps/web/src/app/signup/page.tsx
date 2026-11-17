@@ -30,10 +30,10 @@ export default function SignupPage() {
   if (!options.data.enabled) return <p className="p-10 text-center">Sign-up is not available.</p>;
 
   return (
-    <main className="grid min-h-screen place-items-center bg-[#f7f9fc] p-4 py-12">
+    <main className="grid min-h-screen place-items-center bg-canvas p-4 py-12">
       <form onSubmit={submit} className="w-full max-w-xl space-y-4 rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
         <div className="flex items-center gap-3">
-          <span className="flex size-10 items-center justify-center rounded-xl bg-[#2563eb] text-base font-bold text-white shadow-xs">F</span>
+          <span className="flex size-10 items-center justify-center rounded-xl bg-accent text-base font-bold text-white shadow-xs">F</span>
           <div>
             <h1 className="text-xl font-bold tracking-tight text-slate-900">Create your organisation</h1>
             <p className="text-[12px] font-medium text-slate-500">You become its primary administrator</p>

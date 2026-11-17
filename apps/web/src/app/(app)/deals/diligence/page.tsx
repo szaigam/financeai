@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  AlertTriangle, Check, CheckCircle2, CircleDot, ClipboardCheck, ClipboardList, Clock, Download, FileText, Filter, Flag, Layers, Lightbulb, ListChecks, MoreHorizontal, Plus, Printer, ShieldAlert, Sparkles, type LucideIcon,
+  AlertTriangle, Check, CheckCircle2, CircleDot, ClipboardCheck, ClipboardList, Clock, Download, FileText, Filter, Flag, Layers, Lightbulb, ListChecks, Plus, Printer, ShieldAlert, Sparkles, type LucideIcon,
 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
@@ -10,7 +10,7 @@ import { Suspense, useState } from 'react';
 import { Takeaways } from '@/components/corporate/figures';
 import { Donut } from '@/components/donut';
 import { Metric, Panel } from '@/components/finance';
-import { Card, Drawer, EmptyState, ErrorState, Field, FormError, Skeleton } from '@/components/ui';
+import { Card, Drawer, EmptyState, ErrorState, Field, FormError, PageHeader, Skeleton, ToolbarSelect } from '@/components/ui';
 import { api, formatDate } from '@/lib/api';
 import { useWorkspace } from '@/lib/context';
 import { downloadCsv } from '@/lib/csv';
@@ -37,7 +37,7 @@ function Bar({ pct }: { pct: number | null }) {
   return (
     <span className="flex items-center gap-2.5">
       <span className="h-2 w-28 rounded-full bg-slate-100 overflow-hidden" aria-hidden>
-        <span className="block h-2 rounded-full bg-[#10b981] transition-all" style={{ width: `${pct ?? 0}%` }} />
+        <span className="block h-2 rounded-full bg-positive-fill transition-all" style={{ width: `${pct ?? 0}%` }} />
       </span>
       <span className="tabular font-semibold text-[12px] text-slate-700">{pct === null ? '—' : `${pct}%`}</span>
     </span>
@@ -108,6 +108,7 @@ function Diligence() {
     router.replace(`${path}?${next.toString()}`, { scroll: false });
   };
   const d = dd.data;
+  const selectedDeal = deals.data?.find((x) => x.id === dealId);
   const manage = can('deals.manage');
   const levels = d?.options.risk_levels ?? [];
   const areaLabel = (code: string) => d?.options.areas.find((a: any) => a.code === code)?.label ?? code;
@@ -126,46 +127,24 @@ function Diligence() {
 
   return (
     <>
-      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
-        <div className="flex items-start gap-3.5">
-          <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-blue-50/90 text-[#2563eb] border border-blue-100/70 shadow-2xs">
-            <ClipboardCheck size={22} aria-hidden />
-          </span>
-          <div>
-            <div className="mb-1 text-[12px] font-medium text-slate-500">
-              Investment Banking / Due Diligence
-            </div>
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900">Due Diligence</h1>
-            <p className="mt-0.5 text-[13px] text-slate-500">
-              Conduct, track and manage financial, legal, tax and operational due diligence for transactions.
-            </p>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1 text-[13px] shadow-xs">
-            <span className="text-slate-500 font-medium">Deal</span>
-            <select
-              className="bg-transparent font-semibold text-slate-800 outline-none cursor-pointer"
-              value={dealId ?? ''}
-              onChange={(e) => go({ deal: e.target.value })}
-            >
+      <PageHeader
+        title="Due Diligence"
+        icon={ClipboardCheck}
+        badge={selectedDeal?.stage_label && <span className="rounded-full border border-line bg-subtle px-2.5 py-0.5 text-[12px] font-semibold text-ink-2">{selectedDeal.stage_label}</span>}
+        actions={(
+          <>
+            <ToolbarSelect label="Deal" value={dealId ?? ''} disabled={!deals.data?.length} onChange={(v) => go({ deal: v })}>
+              {!deals.data?.length && <option value="">No deals</option>}
               {deals.data?.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
-            </select>
-          </div>
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200/60 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700">
-            In Progress
-          </span>
-          <button className="btn h-9 px-2.5 rounded-xl border-slate-200 text-slate-500 hover:text-slate-800" aria-label="More options">
-            <MoreHorizontal size={16} />
-          </button>
-          {manage && d && (
-            <button className="btn btn-primary h-9 rounded-xl px-4 font-semibold shadow-sm" onClick={() => setAdding('item')}>
-              <Plus size={16} aria-hidden />
-              New Due Diligence
-            </button>
-          )}
-        </div>
-      </div>
+            </ToolbarSelect>
+            {manage && d && (
+              <button className="btn btn-primary" onClick={() => setAdding('item')}>
+                <Plus size={16} aria-hidden /> Add checklist item
+              </button>
+            )}
+          </>
+        )}
+      />
       <nav aria-label="Due diligence sections" className="mb-4 flex gap-2 overflow-x-auto border-b border-slate-200/80">
         {TABS.map(([id, label]) => (
           <button
@@ -174,7 +153,7 @@ function Diligence() {
             onClick={() => go({ tab: id === 'overview' ? null : id })}
             className={`whitespace-nowrap border-b-2 px-3.5 py-2.5 text-[14px] font-semibold transition-all ${
               id === tab
-                ? 'border-[#2563eb] text-[#2563eb]'
+                ? 'border-accent text-accent'
                 : 'border-transparent text-slate-500 hover:text-slate-800'
             }`}
           >
@@ -219,7 +198,7 @@ function Diligence() {
                 <Panel
                   title={`Key Findings (${open.length})`}
                   icon={AlertTriangle}
-                  actions={open.length > 0 ? <button className="text-[13px] font-semibold text-[#2563eb] hover:underline flex items-center gap-1" onClick={() => go({ tab: 'findings' })}>View All →</button> : undefined}
+                  actions={open.length > 0 ? <button className="text-[13px] font-semibold text-accent hover:underline flex items-center gap-1" onClick={() => go({ tab: 'findings' })}>View All →</button> : undefined}
                 >
                   {open.length ? (
                     <ul className="divide-y divide-slate-100 text-[13px]">{open.slice(0, 3).map((f: any) => (
@@ -236,12 +215,12 @@ function Diligence() {
                 <Panel
                   title="AI Due Diligence Insights"
                   icon={Sparkles}
-                  actions={<span className="rounded-full bg-[#2563eb] px-2.5 py-0.5 text-[11px] font-bold text-white uppercase tracking-wider">AI</span>}
+                  actions={<span className="rounded-full bg-accent px-2.5 py-0.5 text-[11px] font-bold text-white uppercase tracking-wider">AI</span>}
                 >
                   <ul className="space-y-3 text-[13px] text-slate-700">
                     {insights.map((insight, idx) => (
                       <li key={idx} className="flex items-start gap-2.5">
-                        <span className="mt-1.5 size-2 shrink-0 rounded-full bg-[#2563eb]" />
+                        <span className="mt-1.5 size-2 shrink-0 rounded-full bg-accent" />
                         <span className="leading-snug">{insight}</span>
                       </li>
                     ))}
@@ -267,7 +246,7 @@ function Diligence() {
                 <div className="mb-4 flex flex-wrap gap-1.5 border-b border-slate-100 pb-3">
                   <button
                     onClick={() => setChecklistArea('ALL')}
-                    className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-all ${checklistArea === 'ALL' ? 'bg-[#2563eb] text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
+                    className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-all ${checklistArea === 'ALL' ? 'bg-accent text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
                   >
                     All Workstreams ({d.tasks.length})
                   </button>
@@ -278,7 +257,7 @@ function Diligence() {
                       <button
                         key={a.code}
                         onClick={() => setChecklistArea(a.code)}
-                        className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-all ${checklistArea === a.code ? 'bg-[#2563eb] text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
+                        className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-all ${checklistArea === a.code ? 'bg-accent text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
                       >
                         {a.label} ({count})
                       </button>
@@ -335,7 +314,7 @@ function Diligence() {
                   <div className="flex flex-wrap gap-1.5">
                     <button
                       onClick={() => setFindingRisk('ALL')}
-                      className={`rounded-lg px-2.5 py-1 text-xs font-semibold ${findingRisk === 'ALL' ? 'bg-[#2563eb] text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
+                      className={`rounded-lg px-2.5 py-1 text-xs font-semibold ${findingRisk === 'ALL' ? 'bg-accent text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
                     >
                       All Severities ({d.findings.length})
                     </button>
@@ -343,7 +322,7 @@ function Diligence() {
                       <button
                         key={l.code}
                         onClick={() => setFindingRisk(l.code)}
-                        className={`rounded-lg px-2.5 py-1 text-xs font-semibold ${findingRisk === l.code ? 'bg-[#2563eb] text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
+                        className={`rounded-lg px-2.5 py-1 text-xs font-semibold ${findingRisk === l.code ? 'bg-accent text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
                       >
                         {l.label} ({d.findings.filter((f: any) => f.risk_code === l.code).length})
                       </button>
@@ -398,7 +377,7 @@ function Diligence() {
                 <div className="mb-4 flex flex-wrap gap-1.5 border-b border-slate-100 pb-3">
                   <button
                     onClick={() => setDocArea('ALL')}
-                    className={`rounded-lg px-2.5 py-1 text-xs font-semibold ${docArea === 'ALL' ? 'bg-[#2563eb] text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
+                    className={`rounded-lg px-2.5 py-1 text-xs font-semibold ${docArea === 'ALL' ? 'bg-accent text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
                   >
                     All Categories ({d.documents.length})
                   </button>
@@ -409,7 +388,7 @@ function Diligence() {
                       <button
                         key={a.code}
                         onClick={() => setDocArea(a.code)}
-                        className={`rounded-lg px-2.5 py-1 text-xs font-semibold ${docArea === a.code ? 'bg-[#2563eb] text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
+                        className={`rounded-lg px-2.5 py-1 text-xs font-semibold ${docArea === a.code ? 'bg-accent text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
                       >
                         {a.label} ({count})
                       </button>
@@ -493,12 +472,12 @@ function Diligence() {
                   <div className="flex flex-wrap items-center justify-between gap-4">
                     <div>
                       <h3 className="text-base font-bold text-slate-900">{d.deal.name}</h3>
-                      <p className="text-xs text-slate-500 mt-0.5">Target / Counterparty: <span className="font-semibold text-slate-700">{d.deal.counterparty}</span> · Stage: <span className="font-semibold text-[#2563eb]">{d.deal.stage_code}</span></p>
+                      <p className="text-xs text-slate-500 mt-0.5">Target / Counterparty: <span className="font-semibold text-slate-700">{d.deal.counterparty}</span> · Stage: <span className="font-semibold text-accent">{d.deal.stage_code}</span></p>
                     </div>
                     <div className="flex gap-3 text-center">
                       <div className="rounded-lg bg-white p-2.5 border border-slate-200/80 min-w-24 shadow-2xs">
                         <span className="block text-[11px] text-slate-500 font-medium">Readiness</span>
-                        <span className="text-lg font-bold text-[#15803d]">{t.progress_pct ?? 0}%</span>
+                        <span className="text-lg font-bold text-positive">{t.progress_pct ?? 0}%</span>
                       </div>
                       <div className="rounded-lg bg-white p-2.5 border border-slate-200/80 min-w-24 shadow-2xs">
                         <span className="block text-[11px] text-slate-500 font-medium">Red Flags</span>
@@ -510,7 +489,7 @@ function Diligence() {
                       </div>
                       <div className="rounded-lg bg-white p-2.5 border border-slate-200/80 min-w-24 shadow-2xs">
                         <span className="block text-[11px] text-slate-500 font-medium">VDR Docs</span>
-                        <span className="text-lg font-bold text-[#2563eb]">{t.documents}</span>
+                        <span className="text-lg font-bold text-accent">{t.documents}</span>
                       </div>
                     </div>
                   </div>
@@ -704,9 +683,9 @@ function QuickActions({ onAdd }: { onAdd: ((k: Form) => void) | null }) {
           <button
             key={key}
             onClick={action}
-            className="flex items-center gap-3 rounded-2xl border border-slate-200/80 bg-white p-3.5 text-start transition-all hover:border-[#2563eb]/50 hover:shadow-xs"
+            className="flex items-center gap-3 rounded-2xl border border-slate-200/80 bg-white p-3.5 text-start transition-all hover:border-accent/50 hover:shadow-xs"
           >
-            <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-[#2563eb]">
+            <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-accent">
               <Icon size={18} aria-hidden />
             </span>
             <span className="min-w-0">

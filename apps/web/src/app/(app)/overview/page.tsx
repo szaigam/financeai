@@ -32,7 +32,7 @@ import { KpiCardGrid } from '@/components/overview/kpi-card-grid';
 import { PerformanceAnalytics } from '@/components/overview/performance-analytics';
 import { RiskAndDataQuality } from '@/components/overview/risk-data-quality';
 import { WorkingCapitalAndRatios } from '@/components/overview/working-capital-ratios';
-import { Card, EmptyState, ErrorState, Money, Skeleton } from '@/components/ui';
+import { Card, EmptyState, ErrorState, Money, PageHeader, Skeleton } from '@/components/ui';
 import { api, formatDate } from '@/lib/api';
 import { useWorkspace } from '@/lib/context';
 
@@ -536,26 +536,22 @@ export default function OverviewPage() {
   ];
   const header = (
     <div className="mb-5 space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="flex items-start gap-3.5">
-          <span className="flex size-12 shrink-0 items-center justify-center rounded-[12px] border border-blue-100 bg-accent-soft text-accent">
-            <BarChart3 size={24} aria-hidden />
-          </span>
-          <div>
-            <h1 className="text-[24px] font-bold tracking-tight text-ink">Finance &amp; Accounts Command Centre</h1>
-            <p className="mt-0.5 text-[13px] text-ink-2">
-              {entity.name} · {period?.name ?? 'No period selected'} · {filters.targetCurrency || entity.functional_currency} · {entity.accounting_standard}
-              {ops.data?.last_posted_at ? ` · Last journal posted ${formatDate(ops.data.last_posted_at, user.locale, user.timeZone)}` : ''}
-            </p>
-          </div>
-        </div>
-        <div className="no-print flex flex-wrap items-center gap-2">
-          {can('journal.create') && <Link href="/accounts/journals/new" className="btn btn-primary"><Plus size={15} aria-hidden /> Journal Entry</Link>}
-          {actions.map((a) => <Link key={a.code} href={a.route!} className="btn">{a.code === 'statement-upload' ? <Upload size={15} aria-hidden /> : a.code === 'close' ? <CalendarCheck size={15} aria-hidden /> : <FileBarChart size={15} aria-hidden />}{a.label}</Link>)}
-          {o && <button onClick={() => setIsExportOpen(true)} className="btn"><Download size={15} aria-hidden /> Export</button>}
-          {viewMode === 'custom-grid' && o && <DashboardActions editing={editing} onEdit={() => setEditing((v) => !v)} />}
-        </div>
-      </div>
+      <PageHeader
+        title="Finance & Accounts Command Centre"
+        description={<>
+          {entity.name} · {period?.name ?? 'No period selected'} · {filters.targetCurrency || entity.functional_currency} · {entity.accounting_standard}
+          {ops.data?.last_posted_at ? ` · Last journal posted ${formatDate(ops.data.last_posted_at, user.locale, user.timeZone)}` : ''}
+        </>}
+        icon={BarChart3}
+        actions={(
+          <>
+            {can('journal.create') && <Link href="/accounts/journals/new" className="btn btn-primary"><Plus size={15} aria-hidden /> Journal Entry</Link>}
+            {actions.map((a) => <Link key={a.code} href={a.route!} className="btn">{a.code === 'statement-upload' ? <Upload size={15} aria-hidden /> : a.code === 'close' ? <CalendarCheck size={15} aria-hidden /> : <FileBarChart size={15} aria-hidden />}{a.label}</Link>)}
+            {o && <button onClick={() => setIsExportOpen(true)} className="btn"><Download size={15} aria-hidden /> Export</button>}
+            {viewMode === 'custom-grid' && o && <DashboardActions editing={editing} onEdit={() => setEditing((v) => !v)} />}
+          </>
+        )}
+      />
       <div className="no-print flex flex-wrap items-center justify-between gap-3">
         <nav aria-label="Finance and accounts modules" className="flex max-w-full gap-1 overflow-x-auto rounded-[12px] border border-line bg-surface p-1 shadow-[0_1px_2px_rgba(23,43,77,0.04)]">
           {tabs.map((t) => {

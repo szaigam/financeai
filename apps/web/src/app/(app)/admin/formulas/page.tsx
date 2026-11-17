@@ -464,7 +464,7 @@ export default function FormulasPage() {
             onClick={() => setTab(key)}
             className={`rounded-xl border px-3.5 py-2 text-[13px] font-medium transition ${
               tab === key
-                ? 'border-[#2563eb] bg-blue-50 text-[#1d4ed8]'
+                ? 'border-accent bg-blue-50 text-accent-hover'
                 : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
             }`}
           >

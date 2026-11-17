@@ -13,6 +13,7 @@ import { Donut } from '@/components/donut';
 import { Metric, Panel, useMoney } from '@/components/finance';
 import { Card, EmptyState, ErrorState, Skeleton } from '@/components/ui';
 import { api } from '@/lib/api';
+import { CHART_TOKENS } from '@/lib/chart-theme';
 
 type Peer = Record<string, string | null>;
 const PAGE_SIZE = 10;
@@ -128,7 +129,7 @@ function Pager({ page, pages, total, onPage }: { page: number; pages: number; to
               key={i}
               onClick={() => onPage(i)}
               className={`h-8 w-8 rounded-lg text-xs font-semibold transition-all ${
-                isActive ? 'bg-[#2563eb] text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'
+                isActive ? 'bg-accent text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
               {i + 1}
@@ -174,7 +175,7 @@ function ValuationSensitivityMatrix({ d, money }: { d: any; money: ReturnType<ty
               <tr>
                 <th>Multiple applied</th>
                 {sens.shifts.map((s) => (
-                  <th key={s} className="num text-center">{isBase(s) ? <span className="text-[#2563eb] font-bold">Base (median)</span> : signedPct(s)}</th>
+                  <th key={s} className="num text-center">{isBase(s) ? <span className="text-accent font-bold">Base (median)</span> : signedPct(s)}</th>
                 ))}
               </tr>
             </thead>
@@ -183,7 +184,7 @@ function ValuationSensitivityMatrix({ d, money }: { d: any; money: ReturnType<ty
                 <tr key={row.code}>
                   <td className="font-semibold text-slate-800">{row.label} <span className="text-slate-500 font-normal">({times(row.multiple)})</span></td>
                   {row.cells.map((c, i) => (
-                    <td key={sens.shifts[i]} className={`num tabular ${isBase(sens.shifts[i]) ? 'bg-blue-50/60 font-bold text-[#2563eb]' : ''}`}>
+                    <td key={sens.shifts[i]} className={`num tabular ${isBase(sens.shifts[i]) ? 'bg-blue-50/60 font-bold text-accent' : ''}`}>
                       <div className="text-[13px] font-semibold">{money.compact(Number(c.enterprise_value))}</div>
                       <div className="text-[11px] text-slate-500">Eq: {money.compact(Number(c.equity_value))}{c.per_share !== null ? ` · ${money.full(c.per_share)}/sh` : ''}</div>
                     </td>
@@ -191,9 +192,9 @@ function ValuationSensitivityMatrix({ d, money }: { d: any; money: ReturnType<ty
                 </tr>
               ))}
               <tr className="bg-slate-50 font-bold border-t-2 border-slate-200">
-                <td className="text-[#2563eb]">Composite implied EV</td>
+                <td className="text-accent">Composite implied EV</td>
                 {sens.composite.map((c, i) => (
-                  <td key={sens.shifts[i]} className={`num tabular ${isBase(sens.shifts[i]) ? 'bg-blue-100/70 font-extrabold text-[#2563eb]' : 'text-slate-900'}`}>
+                  <td key={sens.shifts[i]} className={`num tabular ${isBase(sens.shifts[i]) ? 'bg-blue-100/70 font-extrabold text-accent' : 'text-slate-900'}`}>
                     <div className="text-[14px]">{money.compact(Number(c.enterprise_value))}</div>
                     <div className="text-[11px] text-slate-600">Eq: {money.compact(Number(c.equity_value))}</div>
                   </td>
@@ -265,7 +266,7 @@ function Comps({ view, tab = 'summary' }: { view: ModelView; tab?: string }) {
                   <td>
                     <input
                       type="checkbox"
-                      className="rounded border-slate-300 text-[#2563eb] focus:ring-[#2563eb]"
+                      className="rounded border-slate-300 text-accent focus:ring-accent"
                       aria-label={`Use ${p.name}`}
                       checked={isChecked}
                       onChange={() => toggle(i)}
@@ -310,8 +311,8 @@ function Comps({ view, tab = 'summary' }: { view: ModelView; tab?: string }) {
           <Panel title="Trading Multiples Comparison" icon={BarChart3} info="Target multiples compared to peer medians.">
             <Chart labels={d.stats.map((s: any) => s.label)} height={260} format={(v) => `${v.toFixed(1)}x`} summary="Target multiples against the peer median."
               series={[
-                ...(d.comparison.length ? [{ name: 'Target Company', type: 'bar' as const, color: '#3b82f6', values: d.stats.map((s: any) => { const c = d.comparison.find((x: any) => x.code === s.code); return c?.target ? Number(c.target) : null; }) }] : []),
-                { name: 'Peer Median', type: 'bar', color: '#2563eb', values: d.stats.map((s: any) => Number(s.median)) },
+                ...(d.comparison.length ? [{ name: 'Target Company', type: 'bar' as const, color: CHART_TOKENS.accent, values: d.stats.map((s: any) => { const c = d.comparison.find((x: any) => x.code === s.code); return c?.target ? Number(c.target) : null; }) }] : []),
+                { name: 'Peer Median', type: 'bar', color: CHART_TOKENS.accent, values: d.stats.map((s: any) => Number(s.median)) },
               ]}
               tooltipValue={(si, i) => {
                 const s = d.stats[i];
@@ -347,8 +348,8 @@ function Comps({ view, tab = 'summary' }: { view: ModelView; tab?: string }) {
         <Panel title="Trading Multiples Comparison (Target vs Peer Median)" icon={BarChart3}>
           <Chart labels={d.stats.map((s: any) => s.label)} height={260} format={(v) => `${v.toFixed(1)}x`} summary="Target multiples against the peer median."
             series={[
-              ...(d.comparison.length ? [{ name: 'Target Company', type: 'bar' as const, color: '#3b82f6', values: d.stats.map((s: any) => { const c = d.comparison.find((x: any) => x.code === s.code); return c?.target ? Number(c.target) : null; }) }] : []),
-              { name: 'Peer Median', type: 'bar', color: '#2563eb', values: d.stats.map((s: any) => Number(s.median)) },
+              ...(d.comparison.length ? [{ name: 'Target Company', type: 'bar' as const, color: CHART_TOKENS.accent, values: d.stats.map((s: any) => { const c = d.comparison.find((x: any) => x.code === s.code); return c?.target ? Number(c.target) : null; }) }] : []),
+              { name: 'Peer Median', type: 'bar', color: CHART_TOKENS.accent, values: d.stats.map((s: any) => Number(s.median)) },
             ]}
             tooltipValue={(si, i) => {
               const s = d.stats[i];
@@ -411,7 +412,7 @@ function Comps({ view, tab = 'summary' }: { view: ModelView; tab?: string }) {
               height={260}
               format={(v) => `${v.toFixed(1)}%`}
               summary="EBITDA margin comparison across comparable companies."
-              series={[{ name: 'EBITDA Margin %', type: 'bar', color: '#10b981', values: marginSorted.map((p) => Number(p.ebitda_margin || 0)) }]}
+              series={[{ name: 'EBITDA Margin %', type: 'bar', color: CHART_TOKENS.positive, values: marginSorted.map((p) => Number(p.ebitda_margin || 0)) }]}
               tooltipValue={(_, i) => `${Number(marginSorted[i].ebitda_margin || 0).toFixed(1)}%`}
             />
           </Panel>
@@ -457,8 +458,8 @@ function Comps({ view, tab = 'summary' }: { view: ModelView; tab?: string }) {
           <Panel title="Target vs Peer Median Multiples" icon={BarChart3}>
             <Chart labels={d.stats.map((s: any) => s.label)} height={260} format={(v) => `${v.toFixed(1)}x`} summary="Target multiples against peer median."
               series={[
-                ...(d.comparison.length ? [{ name: 'Target Company', type: 'bar' as const, color: '#3b82f6', values: d.stats.map((s: any) => { const c = d.comparison.find((x: any) => x.code === s.code); return c?.target ? Number(c.target) : null; }) }] : []),
-                { name: 'Peer Median', type: 'bar', color: '#2563eb', values: d.stats.map((s: any) => Number(s.median)) },
+                ...(d.comparison.length ? [{ name: 'Target Company', type: 'bar' as const, color: CHART_TOKENS.accent, values: d.stats.map((s: any) => { const c = d.comparison.find((x: any) => x.code === s.code); return c?.target ? Number(c.target) : null; }) }] : []),
+                { name: 'Peer Median', type: 'bar', color: CHART_TOKENS.accent, values: d.stats.map((s: any) => Number(s.median)) },
               ]}
               tooltipValue={(si, i) => {
                 const s = d.stats[i];
@@ -689,7 +690,7 @@ function Precedents({ view, tab = 'summary' }: { view: ModelView; tab?: string }
                 {sizes.map((s) => (
                   <li key={s.label} className="grid grid-cols-[9rem_1fr_4.5rem] items-center gap-2">
                     <span className="tabular font-medium text-slate-700">{s.label}</span>
-                    <span className="h-2 rounded-full bg-slate-100 overflow-hidden"><span className="block h-2 rounded-full bg-[#2563eb]" style={{ width: `${(s.count / values.length) * 100}%` }} /></span>
+                    <span className="h-2 rounded-full bg-slate-100 overflow-hidden"><span className="block h-2 rounded-full bg-accent" style={{ width: `${(s.count / values.length) * 100}%` }} /></span>
                     <span className="text-end tabular text-slate-500 font-medium">{s.count} ({((s.count / values.length) * 100).toFixed(0)}%)</span>
                   </li>
                 ))}
@@ -796,7 +797,7 @@ function Precedents({ view, tab = 'summary' }: { view: ModelView; tab?: string }
             {sizes.map((s) => (
               <li key={s.label} className="grid grid-cols-[10rem_1fr_5rem] items-center gap-3">
                 <span className="tabular font-medium text-slate-700">{s.label}</span>
-                <span className="h-2 rounded-full bg-slate-100 overflow-hidden"><span className="block h-2 rounded-full bg-[#2563eb]" style={{ width: `${(s.count / values.length) * 100}%` }} /></span>
+                <span className="h-2 rounded-full bg-slate-100 overflow-hidden"><span className="block h-2 rounded-full bg-accent" style={{ width: `${(s.count / values.length) * 100}%` }} /></span>
                 <span className="text-end tabular text-slate-500 font-semibold">{s.count} ({((s.count / values.length) * 100).toFixed(0)}%)</span>
               </li>
             ))}

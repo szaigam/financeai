@@ -5,6 +5,7 @@ import type { EChartsOption } from 'echarts';
 import { EChartBase, FINAI_THEME } from './echart-base';
 import { formatMoney } from '@/lib/api';
 import { useWorkspace } from '@/lib/context';
+import { CHART_TOKENS } from '@/lib/chart-theme';
 
 interface BoxPlotData {
   category: string;
@@ -90,7 +91,7 @@ export function BoxPlotChart({
           type: 'boxplot',
           data: boxData,
           itemStyle: {
-            color: '#EFF6FF',
+            color: CHART_TOKENS.accentSoft,
             borderColor: FINAI_THEME.primaryBlue,
             borderWidth: 1.5,
           },

@@ -22,6 +22,7 @@ import {
   type TrendMonthItem,
   type WorkingCapitalReportData,
 } from './types';
+import { CHART_TOKENS, SERIES_PALETTE } from '@/lib/chart-theme';
 
 interface ChartsProps {
   data: WorkingCapitalReportData;
@@ -104,7 +105,7 @@ export function WorkingCapitalCharts({
           type: 'line',
           smooth: true,
           data: dsoVals,
-          itemStyle: { color: '#2563EB' },
+          itemStyle: { color: CHART_TOKENS.accent },
           lineStyle: { width: 2.5 },
           showSymbol: false,
         },
@@ -113,7 +114,7 @@ export function WorkingCapitalCharts({
           type: 'line',
           smooth: true,
           data: dioVals,
-          itemStyle: { color: '#0D9488' },
+          itemStyle: { color: CHART_TOKENS.teal },
           lineStyle: { width: 2.5 },
           showSymbol: false,
         },
@@ -122,7 +123,7 @@ export function WorkingCapitalCharts({
           type: 'line',
           smooth: true,
           data: dpoVals,
-          itemStyle: { color: '#7C3AED' },
+          itemStyle: { color: SERIES_PALETTE[2] },
           lineStyle: { width: 2.5 },
           showSymbol: false,
         },
@@ -135,17 +136,18 @@ export function WorkingCapitalCharts({
   // -------------------------------------------------------------
   const currentAssetsDoughnutOption: EChartsOption = useMemo(() => {
     const m = data.measures || {};
-    const cash = Number(m.cash || 0);
-    const ar = Number(m.receivables || 0);
-    const inv = Number(m.inventory || 0);
-    const totalCa = Number(m.current_assets || 0);
-    const other = Math.max(0, totalCa - (cash + ar + inv));
+    // Slices come from the engine; a missing measure is left out, never drawn as zero.
+    const cash = Number(m.cash);
+    const ar = Number(m.receivables);
+    const inv = Number(m.inventory);
+    const other = Number(m.other_current_assets);
+    const totalCa = Number(m.current_assets);
 
     const pieData = [
-      { name: 'Cash & Equivalents', value: cash, itemStyle: { color: '#2563EB' } },
-      { name: 'Trade Receivables', value: ar, itemStyle: { color: '#0D9488' } },
-      { name: 'Inventory', value: inv, itemStyle: { color: '#7C3AED' } },
-      { name: 'Other Current Assets', value: other, itemStyle: { color: '#F59E0B' } },
+      { name: 'Cash & Equivalents', value: cash, itemStyle: { color: CHART_TOKENS.accent } },
+      { name: 'Trade Receivables', value: ar, itemStyle: { color: CHART_TOKENS.teal } },
+      { name: 'Inventory', value: inv, itemStyle: { color: SERIES_PALETTE[2] } },
+      { name: 'Other Current Assets', value: other, itemStyle: { color: SERIES_PALETTE[4] } },
     ].filter((d) => d.value > 0);
 
     return {
@@ -160,7 +162,7 @@ export function WorkingCapitalCharts({
       tooltip: {
         trigger: 'item',
         formatter: (params: any) => {
-          const pct = ((params.value / (totalCa || 1)) * 100).toFixed(2);
+          const pct = Number(params.percent).toFixed(2);
           return `<div class="p-1.5 text-xs">
             <div class="font-semibold text-slate-800">${params.name}</div>
             <div class="font-mono font-bold mt-1 text-indigo-600">${formatCurrencyAmount(params.value, currency)} (${pct}%)</div>
@@ -261,21 +263,21 @@ export function WorkingCapitalCharts({
           type: 'bar',
           barMaxWidth: 20,
           data: caVals,
-          itemStyle: { color: '#3B82F6', borderRadius: [4, 4, 0, 0] },
+          itemStyle: { color: CHART_TOKENS.accent, borderRadius: [4, 4, 0, 0] },
         },
         {
           name: 'Current Liabilities',
           type: 'bar',
           barMaxWidth: 20,
           data: clVals,
-          itemStyle: { color: '#F43F5E', borderRadius: [4, 4, 0, 0] },
+          itemStyle: { color: CHART_TOKENS.negative, borderRadius: [4, 4, 0, 0] },
         },
         {
           name: 'Net Working Capital',
           type: 'line',
           smooth: true,
           data: wcVals,
-          itemStyle: { color: '#10B981' },
+          itemStyle: { color: CHART_TOKENS.positive },
           lineStyle: { width: 2.5 },
           showSymbol: false,
         },
@@ -342,7 +344,7 @@ export function WorkingCapitalCharts({
           type: 'line',
           smooth: true,
           data: cccVals,
-          itemStyle: { color: '#EA580C' },
+          itemStyle: { color: CHART_TOKENS.warning },
           lineStyle: { width: 3 },
           areaStyle: {
             color: {
@@ -359,7 +361,7 @@ export function WorkingCapitalCharts({
           },
           markLine: {
             silent: true,
-            lineStyle: { type: 'dashed', color: '#94A3B8' },
+            lineStyle: { type: 'dashed', color: CHART_TOKENS.inkFaint },
             data: [{ yAxis: 30, label: { formatter: 'Target 30d', position: 'end', fontSize: 10 } }],
           },
         },
@@ -429,14 +431,14 @@ export function WorkingCapitalCharts({
           name: 'Current Period',
           type: 'bar',
           data: metrics.map((m) => m.cur),
-          itemStyle: { color: '#4F46E5', borderRadius: [0, 4, 4, 0] },
+          itemStyle: { color: SERIES_PALETTE[7], borderRadius: [0, 4, 4, 0] },
           barMaxWidth: 16,
         },
         {
           name: 'Comparative Period',
           type: 'bar',
           data: metrics.map((m) => m.prev),
-          itemStyle: { color: '#CBD5E1', borderRadius: [0, 4, 4, 0] },
+          itemStyle: { color: CHART_TOKENS.axis, borderRadius: [0, 4, 4, 0] },
           barMaxWidth: 16,
         },
       ],

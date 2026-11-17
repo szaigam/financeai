@@ -5,6 +5,7 @@ import { WaterfallChart, type WaterfallStep } from '@/components/charts/waterfal
 import { FinancialSourceLineage } from './financial-source-lineage';
 import { formatCurrencyAmount } from '@/components/working-capital/types';
 import { Wallet, CheckCircle2 } from 'lucide-react';
+import { useWorkspace } from '@/lib/context';
 
 export interface CashFlowWaterfallProps {
   openingCash: number;
@@ -23,10 +24,12 @@ export function CashFlowWaterfall({
   investingFlow,
   financingFlow,
   closingCash,
-  currency = 'INR',
+  currency: currencyProp,
   height = 300,
   className = '',
 }: CashFlowWaterfallProps) {
+  const { entity } = useWorkspace();
+  const currency = currencyProp ?? entity.functional_currency;
   const netChange = operatingFlow + investingFlow + financingFlow;
   const computedClosing = closingCash !== undefined ? closingCash : openingCash + netChange;
 

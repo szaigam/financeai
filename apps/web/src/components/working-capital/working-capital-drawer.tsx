@@ -181,7 +181,7 @@ export function WorkingCapitalDrawer({ metricKey, onClose, data, trendMonths }: 
   const m = data.measures || {};
   const ratioItem = ratiosMap.get(metricKey);
 
-  let currentValStr = '0.00';
+  let currentValStr = 'Not available';
   if (config.isDays && ratioItem?.value !== undefined && ratioItem?.value !== null) {
     currentValStr = formatDays(ratioItem.value);
   } else if (m[metricKey] !== undefined && m[metricKey] !== null) {

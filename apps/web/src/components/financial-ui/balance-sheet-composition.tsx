@@ -6,6 +6,8 @@ import { EChartBase, FINAI_THEME } from '@/components/charts/echart-base';
 import { FinancialSourceLineage } from './financial-source-lineage';
 import { formatCurrencyAmount } from '@/components/working-capital/types';
 import { CheckCircle2, AlertTriangle, Scale } from 'lucide-react';
+import { useWorkspace } from '@/lib/context';
+import { CHART_TOKENS, SERIES_PALETTE } from '@/lib/chart-theme';
 
 export interface BalanceSheetCompositionProps {
   currentAssets: number;
@@ -26,10 +28,12 @@ export function BalanceSheetComposition({
   longTermDebt,
   equity,
   retainedEarnings,
-  currency = 'INR',
+  currency: currencyProp,
   height = 280,
   className = '',
 }: BalanceSheetCompositionProps) {
+  const { entity } = useWorkspace();
+  const currency = currencyProp ?? entity.functional_currency;
   const totalAssets = currentAssets + nonCurrentAssets;
   const totalLiabEquity = currentLiabilities + longTermDebt + equity + retainedEarnings;
   const isBalanced = Math.abs(totalAssets - totalLiabEquity) < 1;
@@ -87,7 +91,7 @@ export function BalanceSheetComposition({
           type: 'bar',
           stack: 'assets',
           data: [0, currentAssets],
-          itemStyle: { color: '#2563EB', borderRadius: [4, 0, 0, 4] },
+          itemStyle: { color: CHART_TOKENS.accent, borderRadius: [4, 0, 0, 4] },
           barMaxWidth: 24,
         },
         {
@@ -95,7 +99,7 @@ export function BalanceSheetComposition({
           type: 'bar',
           stack: 'assets',
           data: [0, nonCurrentAssets],
-          itemStyle: { color: '#0D9488', borderRadius: [0, 4, 4, 0] },
+          itemStyle: { color: CHART_TOKENS.teal, borderRadius: [0, 4, 4, 0] },
           barMaxWidth: 24,
         },
         // Liabilities & Equity series
@@ -104,7 +108,7 @@ export function BalanceSheetComposition({
           type: 'bar',
           stack: 'liab',
           data: [currentLiabilities, 0],
-          itemStyle: { color: '#F43F5E', borderRadius: [4, 0, 0, 4] },
+          itemStyle: { color: CHART_TOKENS.negative, borderRadius: [4, 0, 0, 4] },
           barMaxWidth: 24,
         },
         {
@@ -112,7 +116,7 @@ export function BalanceSheetComposition({
           type: 'bar',
           stack: 'liab',
           data: [longTermDebt, 0],
-          itemStyle: { color: '#F59E0B' },
+          itemStyle: { color: CHART_TOKENS.warning },
           barMaxWidth: 24,
         },
         {
@@ -120,7 +124,7 @@ export function BalanceSheetComposition({
           type: 'bar',
           stack: 'liab',
           data: [equity + retainedEarnings, 0],
-          itemStyle: { color: '#7C3AED', borderRadius: [0, 4, 4, 0] },
+          itemStyle: { color: SERIES_PALETTE[2], borderRadius: [0, 4, 4, 0] },
           barMaxWidth: 24,
         },
       ],

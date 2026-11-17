@@ -291,7 +291,8 @@ def test_assurance_r07_r08_and_anomalies_r09_parity():
             {"key": "cogs", "label": "COGS", "statement": "PL", "prior": "600000", "current": "700000"},
             {"key": "ap", "label": "Accounts payable", "statement": "BS", "prior": "30000", "current": "35000"},
         ],
-        amount_threshold="18787.50", interest_expense="49500", opening_debt="1100000",
+        amount_threshold="18787.50", pct_threshold="0.25", consistency_tolerance="0.0025",  # the workbook's R09 thresholds
+        interest_expense="49500", opening_debt="1100000",
         closing_debt="989250", stated_interest_rate="0.05", tax_expense="125250",
         profit_before_tax="501000", statutory_tax_rate="0.25",
     ))

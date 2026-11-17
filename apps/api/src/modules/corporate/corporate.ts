@@ -26,6 +26,7 @@ const ListQuery = z.object({
 });
 const StructureQuery = z.object({ entityId: z.string().min(1), periodId: z.string().min(1) });
 const BootstrapModelsBody = z.object({ entityId: z.string().min(1), periodId: z.string().min(1) });
+const PrefillBody = z.object({ entityId: z.string().min(1), periodId: z.string().min(1), kind: z.string().min(1) });
 const SummaryQuery = z.object({ entityId: z.string().min(1), dealId: z.string().min(1).optional() });
 const weight = z.string().regex(/^(100(\.0{1,4})?|\d{1,2}(\.\d{1,4})?)$/, 'A weight from 0 to 100');
 const WeightsBody = z.object({
@@ -303,6 +304,33 @@ export class CorporateService {
   }
 
   /** Generates/updates live corporate models (WACC, Capital Structure, EVA, and 5Y DCF) from statement actuals & entity assumptions. */
+  /**
+   * Values for a model's form from the company's own figures: the fields that name a source in model_kinds.fields_json
+   * (a ledger measure over the last twelve months to the period, a company assumption, or a rate the engine derives).
+   * Fields without a source, or whose figure is missing, are left for the user; the reason is returned for each.
+   */
+  async prefill(actor: Actor, input: z.infer<typeof PrefillBody>) {
+    const [kind] = await this.db.query('SELECT code, fields_json FROM model_kinds WHERE code = ?', [input.kind]);
+    if (!kind) throw new NotFoundException('No such model type.');
+    const fields: { key: string; label: string; type: string; source?: string }[] = readJson(kind.fields_json);
+    const sourced = fields.filter((f) => f.source);
+    if (!sourced.length) return { values: {}, missing: [], basis: null };
+    const { entity, period } = await this.analysis.scope(actor, input.entityId, input.periodId);
+    const assumptionKeys = [...new Set(sourced.flatMap((f) => (f.source!.startsWith('assumption:') ? [f.source!.slice(11)] : [])))];
+    for (const f of sourced) if (f.source === 'derived:market_capitalisation') assumptionKeys.push('share_price', 'shares_outstanding');
+    const [report, [assump]] = await Promise.all([
+      this.analysis.ratioReport(actor, entity, period, 'ltm', 'year'),
+      this.db.query('SELECT * FROM entity_financial_assumptions WHERE entity_id = ?', [entity.id]),
+    ]);
+    const decimal = (v: unknown) => (v === null || v === undefined || v === '' ? null : String(v));
+    const out = await this.calc.call<{ values: Record<string, string>; missing: { key: string; label: string; reason: string }[] }>('/v1/corporate/prefill', {
+      measures: Object.fromEntries(Object.entries(report.measures ?? {}).map(([k, v]) => [k, decimal(v)])),
+      assumptions: Object.fromEntries(assumptionKeys.map((k) => [k, decimal(assump?.[k])])),
+      fields: sourced,
+    });
+    return { ...out, basis: { entity: entity.name, period: period.name, measures: 'Twelve months to the end of the period' } };
+  }
+
   async bootstrapModels(actor: Actor, input: z.infer<typeof BootstrapModelsBody>) {
     const { entity, period } = await this.analysis.scope(actor, input.entityId, input.periodId);
     const [report, [assump]] = await Promise.all([
@@ -570,6 +598,7 @@ export class CorporateController {
   @Get('valuation-summary') @RequirePermission('corporate.read') summary(@CurrentActor() a: Actor, @Query() q: unknown) { return this.corporate.valuationSummary(a, parse(SummaryQuery, q)); }
   @Put('valuation-weights') @RequirePermission('corporate.edit') weights(@CurrentActor() a: Actor, @Body() b: unknown) { return this.corporate.setWeights(a, parse(WeightsBody, b)); }
   @Get('models') @RequirePermission('corporate.read') list(@CurrentActor() a: Actor, @Query() q: unknown) { return this.corporate.list(a, parse(ListQuery, q)); }
+  @Post('models/prefill') @HttpCode(200) @RequirePermission('corporate.read') prefill(@CurrentActor() a: Actor, @Body() b: unknown) { return this.corporate.prefill(a, parse(PrefillBody, b)); }
   @Post('models/bootstrap') @HttpCode(200) @RequirePermission('corporate.edit') bootstrap(@CurrentActor() a: Actor, @Body() b: unknown) { return this.corporate.bootstrapModels(a, parse(BootstrapModelsBody, b)); }
   @Post('models') @RequirePermission('corporate.edit') create(@CurrentActor() a: Actor, @Body() b: unknown) { return this.corporate.create(a, parse(ModelBody, b)); }
   @Get('models/:id') @RequirePermission('corporate.read') get(@CurrentActor() a: Actor, @Param('id') id: string) { return this.corporate.get(a, id); }

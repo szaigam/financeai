@@ -11,7 +11,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArchiveDialog, CompanyAvatar, CompanyEditDrawer, CompanyWizard, DeleteCompanyDialog, useCompanyOptions,
 } from '@/components/companies/company-dialogs';
-import { Card, EmptyState, ErrorState, Skeleton } from '@/components/ui';
+import { Card, EmptyState, ErrorState, PageHeader, Skeleton } from '@/components/ui';
 import { api, formatDate } from '@/lib/api';
 import { useWorkspace } from '@/lib/context';
 
@@ -174,21 +174,19 @@ export default function ClientsPage() {
 
   return (
     <>
-      <div className="mb-5 flex flex-wrap items-start justify-between gap-4">
-        <div className="flex items-start gap-3.5">
-          <span className="flex size-12 shrink-0 items-center justify-center rounded-[12px] border border-blue-100 bg-accent-soft text-accent"><Building2 size={24} aria-hidden /></span>
-          <div>
-            <h1 className="text-[24px] font-bold tracking-tight text-ink">Client Companies</h1>
-            <p className="mt-0.5 max-w-2xl text-[13px] text-ink-2">Manage your companies, financial entities, accounting records, reporting periods and access permissions from one centralised workspace.</p>
-          </div>
-        </div>
-        <div className="no-print flex flex-wrap gap-2">
-          {manage && <button className="btn btn-primary" onClick={() => setDialog({ kind: 'add' })}><Plus size={15} aria-hidden /> Add company</button>}
-          {can('statements.import') && route('statement-upload') && <Link className="btn" href={route('statement-upload')!}><Upload size={15} aria-hidden /> Import company data</Link>}
-          <button className="btn" onClick={exportRegister} disabled={!rows.length}><Download size={15} aria-hidden /> Export register</button>
-          <Link className="btn" href={`/workspace/clients/${entity.id}?tab=settings`}><Settings size={15} aria-hidden /> Company settings</Link>
-        </div>
-      </div>
+      <PageHeader
+        title="Client Companies"
+        description="Your companies, their accounting records, reporting periods and access, in one place."
+        icon={Building2}
+        actions={(
+          <>
+            {manage && <button className="btn btn-primary" onClick={() => setDialog({ kind: 'add' })}><Plus size={15} aria-hidden /> Add company</button>}
+            {can('statements.import') && route('statement-upload') && <Link className="btn" href={route('statement-upload')!}><Upload size={15} aria-hidden /> Import company data</Link>}
+            <button className="btn" onClick={exportRegister} disabled={!rows.length}><Download size={15} aria-hidden /> Export register</button>
+            <Link className="btn" href={`/workspace/clients/${entity.id}?tab=settings`}><Settings size={15} aria-hidden /> Company settings</Link>
+          </>
+        )}
+      />
 
       {clients.error && <Card><ErrorState error={clients.error} onRetry={() => clients.refetch()} /></Card>}
       {!clients.data && !clients.error && <Card><Skeleton rows={6} /></Card>}

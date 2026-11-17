@@ -85,6 +85,11 @@ export default function ClosePage() {
           className="mb-4"
         />
       )}
+      {period && wcQuery.isSuccess && recItems.length === 0 && (
+        <p role="status" className="mb-4 text-[13px] text-ink-2">
+          No sub-ledger tie-outs: no receivables or payables control account is set up for this organisation.
+        </p>
+      )}
 
       <Card>
         {periods.length === 0 ? <EmptyState title="No accounting periods yet">Generate a fiscal year to begin.</EmptyState> : (

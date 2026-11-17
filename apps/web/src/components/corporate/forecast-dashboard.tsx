@@ -11,6 +11,7 @@ import { Donut } from '@/components/donut';
 import { Change, Metric, Panel, Segmented, useMoney } from '@/components/finance';
 import { EmptyState } from '@/components/ui';
 import { downloadCsv } from '@/lib/csv';
+import { CHART_TOKENS } from '@/lib/chart-theme';
 
 /** Years and figures from the saved three-statement model; every amount, margin and rate below comes from the engine. */
 const years = (view: ModelView) => view.result.detail.years as any[];
@@ -46,7 +47,7 @@ function FinancialOverview({ view }: { view: ModelView }) {
         <Metric label={`Forecast net profit (${last.label})`} icon={Coins} tint="bg-warning-soft text-warning" value={money.compact(Number(last.net_income))} title={money.full(last.net_income)} change={<Change pct={d.change_vs_first.net_income} label={first.label} />} />
         <Metric label={`Operating cash flow (${last.label})`} icon={Wallet} tint="bg-accent-soft text-accent" value={money.compact(Number(last.operating_cf))} title={money.full(last.operating_cf)} change={<Change pct={d.change_vs_first.operating_cf} label={first.label} />} />
         <Metric label={`EBITDA margin (${last.label})`} icon={Percent} tint="bg-negative-soft text-negative" value={pct(last.ebitda_margin)} change={<Change pct={marginChange} label={first.label} suffix=" pp" />} />
-        <Metric label={`EPS (${last.label})`} icon={Users} tint="bg-[#e0f2fe] text-[#0369a1]" value={last.eps ?? 'n/a'} change={last.eps ? undefined : <span className="text-[12px] text-ink-2">Enter shares outstanding</span>} />
+        <Metric label={`EPS (${last.label})`} icon={Users} tint="bg-info-soft text-info" value={last.eps ?? 'n/a'} change={last.eps ? undefined : <span className="text-[12px] text-ink-2">Enter shares outstanding</span>} />
       </div>
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
         <Panel title="Revenue, Expenses & Profit Forecast" icon={LineChart}>
@@ -135,7 +136,7 @@ function CashOverview({ view }: { view: ModelView }) {
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
         <Metric label={`Starting cash (${d.base.label})`} icon={Wallet} tint="bg-accent-soft text-accent" value={money.compact(Number(d.base.cash))} title={money.full(d.base.cash)} />
         <Metric label={`Forecast cash flow (${first.label})`} icon={TrendingUp} tint="bg-positive-soft text-positive" value={money.compact(Number(first.net_cf))} title={money.full(first.net_cf)} />
-        <Metric label={`Ending cash (${last.label})`} icon={Coins} tint="bg-[#f1ecfe] text-[#6d28d9]" value={money.compact(Number(last.closing_cash))} title={money.full(last.closing_cash)} change={<Change pct={d.cash_growth} label="start" />} />
+        <Metric label={`Ending cash (${last.label})`} icon={Coins} tint="bg-violet-soft text-violet" value={money.compact(Number(last.closing_cash))} title={money.full(last.closing_cash)} change={<Change pct={d.cash_growth} label="start" />} />
         <Metric label="Peak cash balance" icon={CalendarRange} tint="bg-warning-soft text-warning" value={money.compact(Number(d.peak_cash.value))} title={money.full(d.peak_cash.value)} sub={`in ${d.peak_cash.label}`} />
         <Metric label="Minimum cash balance" icon={AlertTriangle} tint="bg-negative-soft text-negative" value={money.compact(Number(d.lowest_cash.value))} title={money.full(d.lowest_cash.value)} sub={`in ${d.lowest_cash.label}`} />
       </div>
@@ -146,7 +147,7 @@ function CashOverview({ view }: { view: ModelView }) {
               { name: 'Cash inflows', type: 'bar', color: SERIES_COLORS[0], values: ys.map((y) => Number(y.inflows)) },
               { name: 'Cash outflows', type: 'bar', color: SERIES_COLORS[2], values: ys.map((y) => Number(y.outflows)) },
               { name: 'Net cash flow', type: 'line', color: SERIES_COLORS[1], values: ys.map((y) => Number(y.net_cf)) },
-              { name: 'Cash balance', type: 'line', color: '#64748B', dash: 'dashed', values: ys.map((y) => Number(y.closing_cash)) },
+              { name: 'Cash balance', type: 'line', color: CHART_TOKENS.inkMuted, dash: 'dashed', values: ys.map((y) => Number(y.closing_cash)) },
             ]}
             tooltipValue={(s, i) => money.full([ys[i].inflows, ys[i].outflows, ys[i].net_cf, ys[i].closing_cash][s]!)} />
         </Panel>

@@ -10,6 +10,7 @@ import { Donut } from '@/components/donut';
 import { Metric, Panel, useMoney } from '@/components/finance';
 import { EmptyState } from '@/components/ui';
 import { downloadCsv } from '@/lib/csv';
+import { CHART_TOKENS, SERIES_PALETTE } from '@/lib/chart-theme';
 
 /** Every figure below is read from the engine's result for the saved version; nothing is computed here. */
 const figure = (view: ModelView, label: string) => view.result.summary.find((f: any) => f.label === label)?.value ?? null;
@@ -78,8 +79,8 @@ function Overview({ view }: { view: ModelView }) {
         <Panel title="Enterprise Value & EBITDA Forecast" icon={LineChart} info="Enterprise value each year at the exit multiple, alongside EBITDA.">
           <Chart labels={yearLabels} height={240} format={money.compact} summary="Enterprise value at the exit multiple and EBITDA, by year."
             series={[
-              { name: 'Enterprise Value', type: 'bar', color: '#2563eb', values: years.map((y) => Number(y.enterprise_value)) },
-              { name: 'EBITDA', type: 'line', color: '#0d9488', values: years.map((y) => Number(y.ebitda)) },
+              { name: 'Enterprise Value', type: 'bar', color: CHART_TOKENS.accent, values: years.map((y) => Number(y.enterprise_value)) },
+              { name: 'EBITDA', type: 'line', color: CHART_TOKENS.teal, values: years.map((y) => Number(y.ebitda)) },
             ]}
             tooltipValue={(s, i) => (s === 0 ? money.full(years[i].enterprise_value) : money.full(years[i].ebitda))} />
         </Panel>
@@ -133,7 +134,7 @@ function Overview({ view }: { view: ModelView }) {
                 {lines.map(([label, get, strong]) => (
                   <tr key={label} className={strong ? 'font-semibold bg-slate-50/50' : ''}><td>{label}</td>{years.map((y) => <td key={y.year} className="num tabular">{money.full(get(y))}</td>)}</tr>
                 ))}
-                <tr className="bg-blue-50 font-bold text-[#2563eb]"><td>Cash flow to equity</td>{d.equity_flows.slice(1).map((f: string, i: number) => <td key={i} className="num tabular">{money.full(f)}</td>)}</tr>
+                <tr className="bg-blue-50 font-bold text-accent"><td>Cash flow to equity</td>{d.equity_flows.slice(1).map((f: string, i: number) => <td key={i} className="num tabular">{money.full(f)}</td>)}</tr>
                 <tr><td className="font-medium text-slate-600">Net debt / EBITDA</td>{years.map((y) => <td key={y.year} className="num tabular font-semibold">{times(y.leverage)}</td>)}</tr>
               </tbody>
             </table>
@@ -147,7 +148,7 @@ function Overview({ view }: { view: ModelView }) {
                 <thead><tr><th>Scenario</th><th className="num">Exit EV/EBITDA</th><th className="num">EBITDA CAGR</th><th className="num">Equity IRR</th><th className="num">MOIC</th></tr></thead>
                 <tbody>
                   {d.scenarios.map((s: any) => (
-                    <tr key={s.name} className={s.name.toLowerCase().includes('base') ? 'bg-blue-50 font-semibold text-[#2563eb]' : ''}>
+                    <tr key={s.name} className={s.name.toLowerCase().includes('base') ? 'bg-blue-50 font-semibold text-accent' : ''}>
                       <td className="font-medium">{s.name}</td>
                       <td className="num tabular">{times(s.exit_multiple)}</td>
                       <td className="num tabular">{pct(s.ebitda_cagr)}</td>
@@ -243,7 +244,7 @@ function SourcesUses({ view }: { view: ModelView }) {
                     <td className="num tabular">{s.multiple ? times(s.multiple) : '—'}</td>
                     <td className="num tabular">{s.rate !== null && s.rate !== undefined ? pct(s.rate) : 'Equity'}</td>
                     <td className="num tabular font-medium">{money.full(s.amount)}</td>
-                    <td className="num tabular font-semibold text-[#2563eb]">{pct(s.share)}</td>
+                    <td className="num tabular font-semibold text-accent">{pct(s.share)}</td>
                   </tr>
                 ))}
                 <tr className="bg-slate-50 font-bold border-t-2 border-slate-200">
@@ -292,8 +293,8 @@ function OperatingModel({ view }: { view: ModelView }) {
             format={money.compact}
             summary="Revenue and EBITDA growth trajectory over holding period."
             series={[
-              ...(years[0]?.revenue ? [{ name: 'Revenue', type: 'bar' as const, color: '#2563eb', values: years.map((y) => Number(y.revenue)) }] : []),
-              { name: 'EBITDA', type: 'line' as const, color: '#10b981', values: years.map((y) => Number(y.ebitda)) },
+              ...(years[0]?.revenue ? [{ name: 'Revenue', type: 'bar' as const, color: CHART_TOKENS.accent, values: years.map((y) => Number(y.revenue)) }] : []),
+              { name: 'EBITDA', type: 'line' as const, color: CHART_TOKENS.positive, values: years.map((y) => Number(y.ebitda)) },
             ]}
             tooltipValue={(s, i) => (years[0]?.revenue && s === 0 ? money.full(years[i].revenue) : money.full(years[i].ebitda))}
           />
@@ -305,7 +306,7 @@ function OperatingModel({ view }: { view: ModelView }) {
             height={240}
             format={money.compact}
             summary="Levered free cash flow generated each year."
-            series={[{ name: 'Levered Free Cash Flow', type: 'bar', color: '#0ea5e9', values: years.map((y) => Number(y.levered_fcf)) }]}
+            series={[{ name: 'Levered Free Cash Flow', type: 'bar', color: SERIES_PALETTE[5], values: years.map((y) => Number(y.levered_fcf)) }]}
             tooltipValue={(_, i) => money.full(years[i].levered_fcf)}
           />
         </Panel>
@@ -372,8 +373,8 @@ function OperatingModel({ view }: { view: ModelView }) {
                 {years.map((y) => <td key={y.year} className="num tabular text-slate-600">({money.full(y.working_capital)})</td>)}
               </tr>
               <tr className="bg-blue-50 font-bold border-t-2 border-blue-200">
-                <td className="text-[#2563eb]">Levered Free Cash Flow (FCF)</td>
-                {years.map((y) => <td key={y.year} className="num tabular font-bold text-[#2563eb]">{money.full(y.levered_fcf)}</td>)}
+                <td className="text-accent">Levered Free Cash Flow (FCF)</td>
+                {years.map((y) => <td key={y.year} className="num tabular font-bold text-accent">{money.full(y.levered_fcf)}</td>)}
               </tr>
               <tr>
                 <td>Scheduled Debt Amortization</td>
@@ -389,7 +390,7 @@ function OperatingModel({ view }: { view: ModelView }) {
               </tr>
               <tr className="font-semibold text-slate-800">
                 <td>Net Debt / EBITDA Multiple</td>
-                {years.map((y) => <td key={y.year} className="num tabular font-bold text-[#2563eb]">{times(y.leverage)}</td>)}
+                {years.map((y) => <td key={y.year} className="num tabular font-bold text-accent">{times(y.leverage)}</td>)}
               </tr>
             </tbody>
           </table>
@@ -408,7 +409,7 @@ function Returns({ view }: { view: ModelView }) {
     <div className="space-y-4">
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Metric label="Equity IRR" icon={TrendingUp} tint="bg-positive-soft text-positive" value={pct(d.exit.irr)} />
-        <Metric label="MOIC" icon={Layers} tint="bg-[#f1ecfe] text-[#6d28d9]" value={times(d.exit.moic)} />
+        <Metric label="MOIC" icon={Layers} tint="bg-violet-soft text-violet" value={times(d.exit.moic)} />
         <Metric label="Total returned to equity" icon={Wallet} tint="bg-accent-soft text-accent" value={money.compact(Number(d.exit.total_returned ?? d.exit.equity))} title={money.full(d.exit.total_returned ?? d.exit.equity)} />
         <Metric label="Payback" icon={CalendarRange} tint="bg-warning-soft text-warning" value={d.exit.payback ? `${d.exit.payback} years` : 'n/a'} />
       </div>

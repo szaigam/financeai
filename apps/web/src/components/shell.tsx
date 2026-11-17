@@ -6,10 +6,11 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { type ReactNode, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { type Module, useWorkspace } from '@/lib/context';
+import { MenuPageContext } from '@/lib/menu-page';
 
 // Modules name their icon in the database; this only maps those names to the imported components.
 const ICONS: Record<string, LucideIcon> = {
@@ -74,7 +75,7 @@ function Group({ group, items, collapsed, lockedCodes, badges, activeCode, favou
   if (collapsed) {
     return (
       <button
-        className={`mx-auto flex size-10 items-center justify-center rounded-[10px] transition hover:bg-white/10 ${containsActive ? 'bg-[#2563eb] text-white shadow-[0_4px_12px_rgba(37,99,235,0.35)]' : 'text-slate-300'}`}
+        className={`mx-auto flex size-10 items-center justify-center rounded-[10px] transition hover:bg-white/10 ${containsActive ? 'bg-accent text-white shadow-[0_4px_12px_rgba(37,99,235,0.35)]' : 'text-slate-300'}`}
         aria-label={group.label} title={group.label} onClick={() => { setOpen(true); onExpand(); }}
       >
         <Icon size={17} aria-hidden />
@@ -115,7 +116,7 @@ function Group({ group, items, collapsed, lockedCodes, badges, activeCode, favou
               <li key={item.code} className="group/item relative">
                 <Link
                   href={item.route} onClick={onNavigate} aria-current={active ? 'page' : undefined} title={item.description ?? undefined}
-                  className={`flex items-center justify-between gap-2 rounded-[9px] px-2.5 py-[7px] pe-7 text-[13px] transition-colors ${active ? 'bg-[#2563eb] font-semibold text-white shadow-[0_4px_12px_rgba(37,99,235,0.35)]' : 'text-slate-300 hover:bg-white/[0.07] hover:text-white'}`}
+                  className={`flex items-center justify-between gap-2 rounded-[9px] px-2.5 py-[7px] pe-7 text-[13px] transition-colors ${active ? 'bg-accent font-semibold text-white shadow-[0_4px_12px_rgba(37,99,235,0.35)]' : 'text-slate-300 hover:bg-white/[0.07] hover:text-white'}`}
                 >
                   {item.label}
                   {Boolean(badges[item.code]) && <span className="rounded-full bg-white/20 px-1.5 text-[11px] font-semibold tabular text-white">{badges[item.code]}</span>}
@@ -291,7 +292,7 @@ function NavSearch({ modules, lockedCodes, onNavigate }: { modules: Module[]; lo
     <div className="px-2 pb-2">
       <div className="relative">
         <Search size={13} className="absolute start-2.5 top-2.5 text-slate-400" aria-hidden />
-        <input aria-label="Find a page" placeholder="Find a page" className="h-8 w-full rounded-lg border border-white/10 bg-[#163a5f]/70 ps-8 pe-2 text-[12px] text-white placeholder:text-slate-400 focus:border-[#2563eb] focus:bg-[#163a5f] outline-none transition" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => {
+        <input aria-label="Find a page" placeholder="Find a page" className="h-8 w-full rounded-lg border border-white/10 bg-navy/70 ps-8 pe-2 text-[12px] text-white placeholder:text-slate-400 focus:border-accent focus:bg-navy outline-none transition" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => {
           if (e.key === 'Escape') setQ('');
           if (e.key === 'Enter' && matches[0]) { router.push(hrefOf(matches[0])); setQ(''); onNavigate(); }
         }} />
@@ -365,6 +366,11 @@ export function Shell({ children }: { children: ReactNode }) {
   const onOwner = useCallback((code: string | null) => setActiveCode(code), []);
   const nav = useNavigationPreferences();
   const favourites = new Set(nav.favourites);
+  const menuPage = useMemo(() => {
+    const page = modules.find((m) => m.code === activeCode) ?? null;
+    const group = page ? modules.find((m) => m.code === page.parent_code) ?? null : null;
+    return { page, group, icon: (group?.icon && ICONS[group.icon]) || null, deeper: Boolean(page?.route && pathname !== page.route.split('?')[0]) };
+  }, [modules, activeCode, pathname]);
   const routeOwner = modules.filter((m) => m.route && within(pathname, m.route)).sort((a, b) => b.route!.length - a.route!.length)[0];
   const blockedBy = routeOwner && locked.has(routeOwner.code) ? routeOwner
     : routeOwner?.parent_code && locked.has(routeOwner.parent_code) ? modules.find((m) => m.code === routeOwner.parent_code) : null;
@@ -419,7 +425,7 @@ export function Shell({ children }: { children: ReactNode }) {
               <p className="text-[13px] font-semibold text-white">AI Finance Copilot</p>
             </div>
             <p className="mt-1 text-[11px] leading-relaxed text-slate-300">Ask, analyse and get finance insights from your ledger.</p>
-            <Link href="/copilot" onClick={() => setMobileOpen(false)} className="mt-2.5 inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-1 text-[12px] font-semibold text-[#0f2744] shadow-xs transition hover:bg-slate-100">
+            <Link href="/copilot" onClick={() => setMobileOpen(false)} className="mt-2.5 inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-1 text-[12px] font-semibold text-navy-dark shadow-xs transition hover:bg-slate-100">
               Ask FinanceAI <ArrowRight size={13} aria-hidden />
             </Link>
           </div>
@@ -431,7 +437,7 @@ export function Shell({ children }: { children: ReactNode }) {
           {user.impersonation?.isImpersonated && <SupportSessionBanner impersonation={user.impersonation} user={user} />}
           <div className="flex flex-wrap items-center gap-2 px-4 py-2.5">
             <button className="btn lg:hidden" aria-label="Open navigation" onClick={() => setMobileOpen(true)}><Menu size={16} /></button>
-            <span className="flex items-center gap-1.5 rounded-lg border border-line bg-subtle/70 px-2.5 py-1 text-[13px] font-semibold text-ink max-xl:hidden" title="Organisation"><Building2 size={14} className="text-[#2563eb]" />{tenant.name}</span>
+            <span className="flex items-center gap-1.5 rounded-lg border border-line bg-subtle/70 px-2.5 py-1 text-[13px] font-semibold text-ink max-xl:hidden" title="Organisation"><Building2 size={14} className="text-accent" />{tenant.name}</span>
             <label className="flex items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1 hover:border-slate-300 transition cursor-pointer">
               <Building2 size={14} className="text-ink-2" aria-hidden />
               <span className="text-[11px] font-medium text-ink-2">Company:</span>
@@ -476,7 +482,7 @@ export function Shell({ children }: { children: ReactNode }) {
                 {Boolean(status?.answered_tickets) && <span className="absolute -end-0.5 -top-0.5 size-2 rounded-full bg-accent ring-2 ring-white" />}
               </Link>
               <Link href="/account" className="flex items-center gap-2 rounded-full py-0.5 pe-2.5 ps-1 hover:bg-subtle transition" title="My account">
-                <span className="flex size-8 items-center justify-center rounded-full bg-[#2563eb] text-[12px] font-bold text-white shadow-2xs">{initials}</span>
+                <span className="flex size-8 items-center justify-center rounded-full bg-accent text-[12px] font-bold text-white shadow-2xs">{initials}</span>
                 <span className="max-md:hidden leading-tight"><span className="block text-[13px] font-semibold text-ink">{user.name}</span><span className="block text-[10px] text-ink-2">{user.roles.map((r) => r.replaceAll('_', ' ').toLowerCase()).join(', ') || user.email}</span></span>
               </Link>
               <button className="flex size-8 items-center justify-center rounded-full border border-line bg-surface text-ink-2 hover:bg-subtle hover:text-negative transition" onClick={signOut} aria-label="Sign out" title="Sign out"><LogOut size={15} aria-hidden /></button>
@@ -488,7 +494,7 @@ export function Shell({ children }: { children: ReactNode }) {
           <Suspense fallback={null}>
             <Breadcrumbs modules={modules} />
           </Suspense>
-          {blockedBy ? <LockedModule label={blockedBy.label} canManage={can('billing.manage')} /> : children}
+          {blockedBy ? <LockedModule label={blockedBy.label} canManage={can('billing.manage')} /> : <MenuPageContext.Provider value={menuPage}>{children}</MenuPageContext.Provider>}
         </main>
       </div>
     </div>

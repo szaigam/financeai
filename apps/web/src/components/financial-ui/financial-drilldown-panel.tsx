@@ -14,6 +14,7 @@ import {
 import Link from 'next/link';
 import { formatCurrencyAmount } from '@/components/working-capital/types';
 import { FinancialSourceLineage } from './financial-source-lineage';
+import { useWorkspace } from '@/lib/context';
 
 export interface DrilldownVoucher {
   id: string;
@@ -50,11 +51,13 @@ export function FinancialDrilldownPanel({
   periodDebit,
   periodCredit,
   closingBalance,
-  currency = 'INR',
+  currency: currencyProp,
   periodLabel = 'Current Period',
   vouchers = [],
   normalSide = 'DEBIT',
 }: FinancialDrilldownPanelProps) {
+  const { entity } = useWorkspace();
+  const currency = currencyProp ?? entity.functional_currency;
   if (!isOpen) return null;
 
   return (

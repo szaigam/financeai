@@ -4,7 +4,7 @@ import { type Actor, CurrentActor, RequirePermission } from '../../auth/auth.js'
 import { CalcClient } from '../../calc.js';
 import { DB, type Db, getSetting, timestamp } from '../../db/db.js';
 import { parse } from '../../http.js';
-import { ledgerBalances } from '../../ledger/balances.js';
+import { AnalysisService } from '../treasury/analysis.js';
 import { loadEntity } from '../../ledger/entities.js';
 import { dayBefore, nextDay } from '../treasury/analysis.js';
 import { addMonths, PlanningService } from './planning.js';
@@ -54,7 +54,8 @@ const ScenarioSuiteBody = z.object({
   entityId: z.string().min(1),
   periodId: z.string().min(1),
   activeScenario: z.string().min(1).max(24).optional(),
-  horizonYears: z.number().int().min(1).max(15).default(5),
+  // Left out, the platform setting fpa_forecast_years applies.
+  horizonYears: z.number().int().min(1).max(15).optional(),
   scenarioOverrides: z.record(z.string(), ScenarioDriversBody).optional(),
 });
 const BootstrapForecastBody = z.object({
@@ -64,7 +65,6 @@ const BootstrapForecastBody = z.object({
   activeScenario: z.string().min(1).max(24).default('BASE'),
 });
 
-const signed = (r: any) => (r.normal_side === 'CREDIT' ? Number(r.credit) - Number(r.debit) : Number(r.debit) - Number(r.credit));
 const shiftYear = (date: string, years: number) => {
   const [y, m, d] = date.split('-').map(Number);
   const lastDay = new Date(Date.UTC(y + years, m, 0)).getUTCDate();
@@ -82,7 +82,10 @@ const list = (value: string | null | undefined) => (value ? value.split(',').map
  */
 @Injectable()
 export class FpaService {
-  constructor(@Inject(DB) private db: Db, @Inject(CalcClient) private calc: CalcClient, @Inject(PlanningService) private planning: PlanningService) {}
+  constructor(
+    @Inject(DB) private db: Db, @Inject(CalcClient) private calc: CalcClient, @Inject(PlanningService) private planning: PlanningService,
+    @Inject(AnalysisService) private analysis: AnalysisService,
+  ) {}
 
   /** A version chosen by id, or else the one covering the month, preferring a final (approved or locked) one, then the latest. */
   private async version(actor: Actor, entityId: string, kind: 'BUDGET' | 'FORECAST', month: string, id?: string) {
@@ -199,29 +202,23 @@ export class FpaService {
     if (!period) throw new NotFoundException('Period not found.');
     const curRange = ltmRange(period.end_date);
     const cmpRange = { from: shiftYear(curRange.from, -1), to: shiftYear(curRange.to, -1) };
-    const [plCur, plCmp, bsCur, [assump]] = await Promise.all([
-      ledgerBalances(this.db, actor.tenantId, entity.id, curRange),
-      ledgerBalances(this.db, actor.tenantId, entity.id, cmpRange),
-      ledgerBalances(this.db, actor.tenantId, entity.id, { to: curRange.to }),
+    const [[cur, cmp], [assump]] = await Promise.all([
+      this.analysis.measures(actor, entity.id, [curRange, cmpRange]),
       this.db.query('SELECT * FROM entity_financial_assumptions WHERE entity_id = ?', [entity.id]),
     ]);
-    return { entity, period, curRange, cmpRange, plCur, plCmp, bsCur, assump: assump ?? null };
+    return { entity, period, curRange, cmpRange, cur, cmp, assump: assump ?? null };
   }
 
   /** F03: Flexed Budget & 4-Step EBITDA Variance Bridge */
   async flexedBridge(actor: Actor, input: z.infer<typeof FlexedBridgeBody>) {
-    const { entity, period, curRange, plCur, plCmp, assump } = await this.statementContext(actor, input.entityId, input.periodId);
-    const sumSec = (rows: any[], sec: string) => rows.filter((r) => r.statement === 'PL' && r.section === sec).reduce((s, r) => s + signed(r), 0);
-    const curRev = sumSec(plCur, 'REVENUE');
-    const priorRev = sumSec(plCmp, 'REVENUE');
-    const curCogs = sumSec(plCur, 'COGS');
-    const priorCogs = sumSec(plCmp, 'COGS');
-    const curOpex = sumSec(plCur, 'OPEX');
-    const priorOpex = sumSec(plCmp, 'OPEX');
+    const { entity, period, curRange, cur, cmp, assump } = await this.statementContext(actor, input.entityId, input.periodId);
+    if ([cur.revenue, cmp.revenue, cur.cogs, cmp.cogs, cur.opex, cmp.opex].some((v) => v == null)) {
+      return { valid: false, status: 'INCOMPLETE', missing_assumptions: ['revenue, cost of sales and operating expenses for both years'], reason: 'The ledger does not state these figures for both years.' };
+    }
 
     const month = `${String(period.start_date).slice(0, 7)}-01`;
     const budget = await this.version(actor, entity.id, 'BUDGET', month);
-    const explicitBySection = new Map<string, number>();
+    const explicitBySection = new Map<string, string>();
     if (budget) {
       const budgetEnd = `${curRange.to.slice(0, 7)}-01`;
       const budgetStart = `${curRange.from.slice(0, 7)}-01`;
@@ -234,7 +231,7 @@ export class FpaService {
          GROUP BY s.section`,
         [budget.id, budgetStart, budgetEnd],
       );
-      for (const r of planRows) explicitBySection.set(r.section, Number(r.total));
+      for (const r of planRows) explicitBySection.set(r.section, String(r.total));
     }
 
     const revGrowth = input.revenueGrowth ?? input.budgetGrowth ?? (assump?.revenue_growth_y1 != null ? Number(assump.revenue_growth_y1) : null);
@@ -251,21 +248,21 @@ export class FpaService {
 
     const lines: any[] = [
       {
-        key: 'revenue', label: 'Revenue', prior_actual: String(priorRev), actual: String(curRev),
+        key: 'revenue', label: 'Revenue', prior_actual: cmp.revenue, actual: cur.revenue,
         budget_growth: revGrowth !== null ? String(revGrowth) : null,
-        explicit_budget: explicitBySection.has('REVENUE') ? String(explicitBySection.get('REVENUE')) : null,
+        explicit_budget: explicitBySection.get('REVENUE') ?? null,
         cost_behavior: 'REVENUE',
       },
       {
-        key: 'cogs', label: 'Cost of goods sold', prior_actual: String(priorCogs), actual: String(curCogs),
+        key: 'cogs', label: 'Cost of goods sold', prior_actual: cmp.cogs, actual: cur.cogs,
         budget_growth: cogsGrowth !== null ? String(cogsGrowth) : null,
-        explicit_budget: explicitBySection.has('COGS') ? String(explicitBySection.get('COGS')) : null,
+        explicit_budget: explicitBySection.get('COGS') ?? null,
         cost_behavior: 'VARIABLE',
       },
       {
-        key: 'opex', label: 'Operating expenses', prior_actual: String(priorOpex), actual: String(curOpex),
+        key: 'opex', label: 'Operating expenses', prior_actual: cmp.opex, actual: cur.opex,
         budget_growth: opexGrowth !== null ? String(opexGrowth) : null,
-        explicit_budget: explicitBySection.has('OPEX') ? String(explicitBySection.get('OPEX')) : null,
+        explicit_budget: explicitBySection.get('OPEX') ?? null,
         cost_behavior: 'FIXED',
       },
     ];
@@ -279,19 +276,7 @@ export class FpaService {
 
   /** F10: Sustainable Growth (SGR), Internal Growth (IGR) & Additional Funds Needed */
   async afnGrowth(actor: Actor, input: z.infer<typeof AfnGrowthBody>) {
-    const { entity, period, plCur, bsCur, assump } = await this.statementContext(actor, input.entityId, input.periodId);
-    const sumPl = (sec: string) => plCur.filter((r) => r.statement === 'PL' && r.section === sec).reduce((s, r) => s + signed(r), 0);
-    const sumSub = (...subs: string[]) => bsCur.filter((r) => subs.includes(r.subtype)).reduce((s, r) => s + signed(r), 0);
-
-    const revS0 = sumPl('REVENUE');
-    const gp = revS0 - sumPl('COGS');
-    const ebit = gp - sumPl('OPEX') - sumPl('DEPRECIATION') + sumPl('OTHER_INCOME');
-    const netIncome = ebit - sumPl('FINANCE_COST') - sumPl('TAX');
-    const totalAssets = sumSub('CASH', 'SHORT_TERM_INVESTMENT', 'RECEIVABLES', 'INVENTORY', 'OTHER_CURRENT_ASSET', 'NON_CURRENT_ASSET');
-    const equity = sumSub('EQUITY');
-    const sti = sumSub('SHORT_TERM_INVESTMENT');
-    const payables = sumSub('PAYABLES');
-
+    const { entity, period, cur, assump } = await this.statementContext(actor, input.entityId, input.periodId);
     const plannedGrowth = input.plannedGrowth ?? (assump?.revenue_growth_y1 != null ? Number(assump.revenue_growth_y1) : null);
     if (plannedGrowth === null) {
       return {
@@ -301,113 +286,47 @@ export class FpaService {
         reason: 'Set revenue_growth_y1 assumption (or pass plannedGrowth) to compute SGR/IGR/AFN.',
       };
     }
-    const payout = input.payoutRatio ?? (assump?.dividend_payout_ratio != null ? Number(assump.dividend_payout_ratio) : 0);
-    const revS1 = revS0 * (1 + plannedGrowth);
+    const payout = input.payoutRatio ?? (assump?.dividend_payout_ratio != null ? Number(assump.dividend_payout_ratio) : null);
+    const needed = { net_income: cur.net_income, total_equity: cur.total_equity, total_assets: cur.total_assets, revenue: cur.revenue,
+      short_term_investments: cur.short_term_investments, payables: cur.payables };
+    const gaps = [...Object.entries(needed).filter(([, v]) => v == null).map(([k]) => k), ...(payout === null ? ['dividend_payout_ratio'] : [])];
+    if (gaps.length) return { valid: false, status: 'INCOMPLETE', missing_assumptions: gaps, reason: `Missing: ${gaps.join(', ')}` };
     const result = await this.calc.call('/v1/planning/fpa/afn-growth', {
-      net_income: String(netIncome),
-      equity: String(equity),
-      total_assets: String(totalAssets),
-      short_term_investments: String(sti),
-      payables: String(payables),
-      revenue_s0: String(revS0),
-      revenue_s1: String(revS1),
+      net_income: cur.net_income,
+      equity: cur.total_equity,
+      total_assets: cur.total_assets,
+      short_term_investments: cur.short_term_investments,
+      payables: cur.payables,
+      revenue_s0: cur.revenue,
       net_margin_s1: input.netMarginS1 !== undefined ? String(input.netMarginS1) : null,
       payout_ratio: String(payout),
       planned_growth: String(plannedGrowth),
       target_horizon_revenue: input.targetHorizonRevenue !== undefined ? String(input.targetHorizonRevenue) : null,
-      horizon_years: input.horizonYears ?? 5,
+      horizon_years: input.horizonYears ?? Math.trunc(await getSetting(this.db, 'fpa_forecast_years')),
     });
     return { entity: entity.name, currency: entity.functional_currency, period: period.name, ...result };
   }
 
   /** F05 & F11: 5-Year Integrated Forecast, Base/Best/Worst Scenarios, 2D Grid & Tornado Sensitivity */
   async scenarioSuite(actor: Actor, input: z.infer<typeof ScenarioSuiteBody>) {
-    const { entity, period, plCur, bsCur, assump } = await this.statementContext(actor, input.entityId, input.periodId);
-    const sumPl = (sec: string) => plCur.filter((r) => r.statement === 'PL' && r.section === sec).reduce((s, r) => s + signed(r), 0);
-    const sumSub = (...subs: string[]) => bsCur.filter((r) => subs.includes(r.subtype)).reduce((s, r) => s + signed(r), 0);
-
-    const rev = sumPl('REVENUE');
-    const cogs = sumPl('COGS');
-    const opexRows = plCur.filter((r) => r.statement === 'PL' && r.section === 'OPEX');
-    const smTotal = opexRows.filter((r) => /(sales|marketing|s&m|selling)/i.test(r.name)).reduce((s, r) => s + signed(r), 0);
-    const rdTotal = opexRows.filter((r) => /(r&d|research\s*&?\s*dev|research\s+and\s+development)/i.test(r.name)).reduce((s, r) => s + signed(r), 0);
-    const opexTotal = sumPl('OPEX');
-    const gaTotal = Math.max(0, opexTotal - smTotal - rdTotal);
-    const da = sumPl('DEPRECIATION');
-    const interest = sumPl('FINANCE_COST');
-    const tax = sumPl('TAX');
-    const gp = rev - cogs;
-    const pbt = gp - opexTotal - da + sumPl('OTHER_INCOME') - interest;
-
-    const ncaRows = bsCur.filter((r) => r.subtype === 'NON_CURRENT_ASSET');
-    const nonPpeRe = /(software|licen|intangible|goodwill|patent|trademark|copyright|investment|deferred|loan)/i;
-    const landRe = /(^|\b)land(\b|$)/i;
-    const landVal = ncaRows.filter((r) => landRe.test(r.name) && !nonPpeRe.test(r.name)).reduce((s, r) => s + signed(r), 0);
-    const ncaTotal = sumSub('NON_CURRENT_ASSET');
-    const depPpe = Math.max(0, ncaTotal - landVal);
-
-    const cash = sumSub('CASH');
-    const sti = sumSub('SHORT_TERM_INVESTMENT');
-    const ar = sumSub('RECEIVABLES');
-    const inv = sumSub('INVENTORY');
-    const ap = sumSub('PAYABLES');
-    const debt = bsCur.filter((r) => r.is_debt).reduce((s, r) => s + signed(r), 0);
-    const equity = sumSub('EQUITY');
-    const scRows = bsCur.filter((r) => r.subtype === 'EQUITY' && /(capital|common\s+stock|share\s+capital|paid.?in)/i.test(r.name));
-    const shareCapital = scRows.reduce((s, r) => s + signed(r), 0);
-    const retainedEarnings = equity - shareCapital;
-
-    const missing: string[] = [];
+    const { entity, period, curRange, cur, assump } = await this.statementContext(actor, input.entityId, input.periodId);
     const baseOv = input.scenarioOverrides?.BASE;
-    const gY1 = baseOv?.rev_growth_y1 ?? (assump?.revenue_growth_y1 != null ? Number(assump.revenue_growth_y1) : null);
-    const termG = assump?.terminal_growth_rate != null ? Number(assump.terminal_growth_rate) : null;
-    const capexPct = baseOv?.capex_pct ?? (assump?.capex_pct_revenue != null ? Number(assump.capex_pct_revenue) : null);
-    const depRate = assump?.forecast_da_rate != null ? Number(assump.forecast_da_rate) : (depPpe > 0 ? da / depPpe : null);
-
-    if (gY1 === null) missing.push('revenue_growth_y1');
-    if (termG === null) missing.push('terminal_growth_rate');
-    if (capexPct === null) missing.push('capex_pct_revenue');
-    if (depRate === null) missing.push('forecast_da_rate');
-    if (missing.length || rev <= 0) {
-      return {
-        valid: false,
-        status: 'INCOMPLETE',
-        missing_assumptions: missing,
-        reason: rev <= 0
-          ? 'Base revenue must be positive.'
-          : `Missing forecast assumptions in Company Assumptions: ${missing.join(', ')}`,
-      };
+    const toStr = (d: any) => Object.fromEntries(Object.entries(d ?? {}).map(([k, v]) => [k, String(v)]));
+    // The engine derives the base year and every driver from the measures and the company's assumptions, and names
+    // whatever is missing; nothing here fills a gap.
+    const assumptionKeys = ['revenue_growth_y1', 'growth_fade_pp', 'capex_pct_revenue', 'terminal_growth_rate', 'dividend_payout_ratio',
+      'scheduled_ltd_repayment', 'forecast_da_rate', 'days_in_year'];
+    const rangeDays = Math.round((Date.parse(`${curRange.to}T00:00:00Z`) - Date.parse(`${curRange.from}T00:00:00Z`)) / 86_400_000) + 1;
+    const base = await this.calc.call<any>('/v1/planning/fpa/base', {
+      measures: cur,
+      assumptions: Object.fromEntries(assumptionKeys.map((k) => [k, assump?.[k] == null ? null : String(assump[k])])),
+      range_days: rangeDays,
+      overrides: toStr(baseOv),
+    });
+    if (!base.valid) {
+      return { valid: false, status: 'INCOMPLETE', missing_assumptions: base.missing_assumptions, reason: `Missing: ${base.missing_assumptions.join(', ')}` };
     }
-
-    const days = assump?.days_in_year != null ? Number(assump.days_in_year) : 365;
-    const gmBase = rev > 0 ? gp / rev : 0;
-    const smPctBase = rev > 0 ? smTotal / rev : 0;
-    const rdPctBase = rev > 0 ? rdTotal / rev : 0;
-    const gaPctBase = rev > 0 ? gaTotal / rev : 0;
-    const dsoBase = rev > 0 ? (ar / rev) * days : 0;
-    const dioBase = cogs > 0 ? (inv / cogs) * days : 0;
-    const dpoBase = cogs > 0 ? (ap / cogs) * days : 0;
-    const effRate = debt > 0 ? interest / debt : 0;
-    const effTax = pbt > 0 ? tax / pbt : 0;
-    const fade = assump?.growth_fade_pp != null ? Number(assump.growth_fade_pp) : 0;
-    const payout = assump?.dividend_payout_ratio != null ? Number(assump.dividend_payout_ratio) : 0;
-    const schedRepay = assump?.scheduled_ltd_repayment != null ? Number(assump.scheduled_ltd_repayment) : 0;
     const shares = assump?.shares_outstanding != null && Number(assump.shares_outstanding) > 0 ? String(assump.shares_outstanding) : null;
-
-    const toStr = (d: any) => Object.fromEntries(Object.entries(d).map(([k, v]) => [k, String(v)]));
-    const baseDrv = {
-      rev_growth_y1: baseOv?.rev_growth_y1 ?? gY1!,
-      growth_fade: baseOv?.growth_fade ?? fade,
-      gross_margin: baseOv?.gross_margin ?? gmBase,
-      sm_pct: baseOv?.sm_pct ?? smPctBase,
-      rd_pct: baseOv?.rd_pct ?? rdPctBase,
-      ga_pct: baseOv?.ga_pct ?? gaPctBase,
-      capex_pct: baseOv?.capex_pct ?? capexPct!,
-      dso: baseOv?.dso ?? dsoBase,
-      dio: baseOv?.dio ?? dioBase,
-      dpo: baseOv?.dpo ?? dpoBase,
-      interest_rate: baseOv?.interest_rate ?? effRate,
-    };
     // The other scenarios are built by the engine from the base case with the rules in plan_scenario_shocks, and any
     // values the user entered for a scenario; nothing about a scenario is written here.
     const [shocks, settingRows] = await Promise.all([
@@ -419,27 +338,12 @@ export class FpaService {
 
     const result = await this.calc.call('/v1/planning/fpa/scenario-suite', {
       base_year_label: period.name,
-      base_revenue: String(rev),
-      base_depreciable_ppe: String(depPpe),
-      base_land: String(landVal),
-      base_total_debt: String(debt),
-      base_cash: String(cash),
-      base_sti: String(sti),
-      base_ar: String(ar),
-      base_inventory: String(inv),
-      base_ap: String(ap),
-      base_retained_earnings: String(retainedEarnings),
-      base_share_capital: String(shareCapital),
-      terminal_growth: String(termG),
-      depreciation_rate: String(depRate),
-      tax_rate: String(effTax),
-      payout_ratio: String(payout),
-      scheduled_debt_repayment: String(schedRepay),
+      ...base.base,
       shares_outstanding: shares,
-      days_in_year: days,
-      horizon_years: input.horizonYears,
+      days_in_year: base.days_in_year,
+      horizon_years: input.horizonYears ?? Math.trunc(await getSetting(this.db, 'fpa_forecast_years')),
       active_scenario: input.activeScenario ?? 'BASE',
-      scenarios: { BASE: toStr(baseDrv) },
+      scenarios: { BASE: base.drivers },
       shocks: shocks.map((s: any) => ({ ...s, value: String(s.value), floor: s.floor === null ? null : String(s.floor), cap: s.cap === null ? null : String(s.cap) })),
       overrides,
       tornado_shift_pct: settingOf('fpa_tornado_shift_pct'),
@@ -455,7 +359,6 @@ export class FpaService {
       entityId: input.entityId,
       periodId: input.periodId,
       activeScenario: input.activeScenario,
-      horizonYears: 5,
     });
     if (!suite.valid || !suite.projection?.length) {
       throw new UnprocessableEntityException(suite.reason ?? 'Cannot generate forecast without baseline actuals and assumptions.');

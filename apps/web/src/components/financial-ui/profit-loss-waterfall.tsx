@@ -4,6 +4,7 @@ import React, { useMemo } from 'react';
 import { WaterfallChart, type WaterfallStep } from '@/components/charts/waterfall-chart';
 import { FinancialSourceLineage } from './financial-source-lineage';
 import { formatCurrencyAmount } from '@/components/working-capital/types';
+import { useWorkspace } from '@/lib/context';
 
 export interface ProfitLossWaterfallProps {
   grossRevenue: number;
@@ -34,10 +35,12 @@ export function ProfitLossWaterfall({
   financeCosts = 0,
   tax = 0,
   netIncome,
-  currency = 'INR',
+  currency: currencyProp,
   height = 320,
   className = '',
 }: ProfitLossWaterfallProps) {
+  const { entity } = useWorkspace();
+  const currency = currencyProp ?? entity.functional_currency;
   const steps: WaterfallStep[] = useMemo(() => {
     const netRev = grossRevenue - returnsAndDiscounts;
     const grossProfit = netRev - cogs;

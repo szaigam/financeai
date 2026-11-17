@@ -5,6 +5,7 @@ import type { EChartsOption } from 'echarts';
 import { EChartBase, FINAI_CHART_COLORS, FINAI_THEME } from '@/components/charts/echart-base';
 import { FinancialSourceLineage } from './financial-source-lineage';
 import { formatCurrencyAmount } from '@/components/working-capital/types';
+import { useWorkspace } from '@/lib/context';
 
 export interface FinancialTrendSeries {
   name: string;
@@ -31,12 +32,14 @@ export function FinancialTrendChart({
   subtitle,
   labels,
   series,
-  currency = 'INR',
+  currency: currencyProp,
   height = 280,
   metricId,
   onPointClick,
   className = '',
 }: FinancialTrendChartProps) {
+  const { entity } = useWorkspace();
+  const currency = currencyProp ?? entity.functional_currency;
   const chartOption: EChartsOption = useMemo(() => {
     return {
       tooltip: {

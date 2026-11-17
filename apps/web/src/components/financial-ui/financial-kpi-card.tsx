@@ -12,6 +12,8 @@ import {
   ChevronDown,
 } from 'lucide-react';
 import { FinancialDataQualityIndicator, type FinancialDataQualityState } from './financial-data-quality-indicator';
+import { currencySymbol } from '@/lib/financial-format';
+import { CHART_TOKENS, SERIES_PALETTE } from '@/lib/chart-theme';
 
 export interface FinancialKpiCardProps {
   id: string;
@@ -43,26 +45,14 @@ export interface FinancialKpiCardProps {
 }
 
 export const THEME_COLOR_MAP: Record<string, { color: string; borderHover: string; glow: string; iconBg: string }> = {
-  blue: { color: '#2563EB', borderHover: 'hover:border-blue-300', glow: 'hover:shadow-blue-50/50', iconBg: 'bg-blue-50 text-blue-600' },
-  amber: { color: '#B45309', borderHover: 'hover:border-amber-300', glow: 'hover:shadow-amber-50/50', iconBg: 'bg-amber-50 text-amber-700' },
-  purple: { color: '#7C3AED', borderHover: 'hover:border-purple-300', glow: 'hover:shadow-purple-50/50', iconBg: 'bg-purple-50 text-purple-600' },
-  emerald: { color: '#15803D', borderHover: 'hover:border-emerald-300', glow: 'hover:shadow-emerald-50/50', iconBg: 'bg-emerald-50 text-emerald-700' },
-  violet: { color: '#163A5F', borderHover: 'hover:border-slate-400', glow: 'hover:shadow-slate-50/50', iconBg: 'bg-slate-100 text-[#163A5F]' },
-  orange: { color: '#EA580C', borderHover: 'hover:border-orange-300', glow: 'hover:shadow-orange-50/50', iconBg: 'bg-orange-50 text-orange-600' },
+  blue: { color: CHART_TOKENS.accent, borderHover: 'hover:border-blue-300', glow: 'hover:shadow-blue-50/50', iconBg: 'bg-blue-50 text-blue-600' },
+  amber: { color: CHART_TOKENS.warning, borderHover: 'hover:border-amber-300', glow: 'hover:shadow-amber-50/50', iconBg: 'bg-amber-50 text-amber-700' },
+  purple: { color: SERIES_PALETTE[2], borderHover: 'hover:border-purple-300', glow: 'hover:shadow-purple-50/50', iconBg: 'bg-purple-50 text-purple-600' },
+  emerald: { color: CHART_TOKENS.positive, borderHover: 'hover:border-emerald-300', glow: 'hover:shadow-emerald-50/50', iconBg: 'bg-emerald-50 text-emerald-700' },
+  violet: { color: CHART_TOKENS.navy, borderHover: 'hover:border-slate-400', glow: 'hover:shadow-slate-50/50', iconBg: 'bg-slate-100 text-navy' },
+  orange: { color: CHART_TOKENS.warning, borderHover: 'hover:border-orange-300', glow: 'hover:shadow-orange-50/50', iconBg: 'bg-orange-50 text-orange-600' },
 };
 
-function getCurrencySymbol(curr?: string): string {
-  if (!curr) return '';
-  switch (curr.toUpperCase()) {
-    case 'INR': return '₹';
-    case 'USD': return '$';
-    case 'EUR': return '€';
-    case 'GBP': return '£';
-    case 'JPY': return '¥';
-    case 'AED': return 'AED ';
-    default: return `${curr} `;
-  }
-}
 
 /**
  * Beautiful SVG Trend Area Sparkline with gradient fill, circular node points,
@@ -71,7 +61,7 @@ function getCurrencySymbol(curr?: string): string {
 export function TrendAreaSparkline({
   values,
   labels,
-  color = '#2563EB',
+  color = CHART_TOKENS.accent,
   height = 64,
 }: {
   values: (number | null)[];
@@ -257,7 +247,7 @@ export function FinancialKpiCard({
 }: FinancialKpiCardProps) {
   // Theme styling
   const theme = accentTheme && THEME_COLOR_MAP[accentTheme] ? THEME_COLOR_MAP[accentTheme] : null;
-  const resolvedColor = accentColor || theme?.color || '#2563EB';
+  const resolvedColor = accentColor || theme?.color || CHART_TOKENS.accent;
   const resolvedIconBg = theme?.iconBg || 'bg-slate-50 text-indigo-600';
   const resolvedBorderHover = theme?.borderHover || 'hover:border-indigo-300';
   const resolvedGlow = theme?.glow || 'hover:shadow-md';
@@ -286,7 +276,7 @@ export function FinancialKpiCard({
 
   // Absolute difference & delta formatting
   const absDiff = numVal !== null && priorNum !== null ? numVal - priorNum : null;
-  const currSymbol = getCurrencySymbol(currency);
+  const currSymbol = currencySymbol(currency);
   const formattedAbsDiff =
     absDiff !== null
       ? `${currSymbol ? currSymbol : ''}${Math.abs(absDiff).toLocaleString('en-US', {

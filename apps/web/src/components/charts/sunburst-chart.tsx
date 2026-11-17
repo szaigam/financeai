@@ -5,6 +5,7 @@ import type { EChartsOption } from 'echarts';
 import { EChartBase, FINAI_THEME, FINAI_CHART_COLORS } from './echart-base';
 import { formatMoney } from '@/lib/api';
 import { useWorkspace } from '@/lib/context';
+import { CHART_TOKENS } from '@/lib/chart-theme';
 
 export interface SunburstNode {
   name: string;
@@ -65,7 +66,7 @@ export function SunburstChart({
           },
           itemStyle: {
             borderWidth: 1,
-            borderColor: '#FFFFFF',
+            borderColor: CHART_TOKENS.surface,
           },
           emphasis: {
             focus: 'ancestor',

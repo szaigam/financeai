@@ -88,6 +88,20 @@ describe('models', () => {
     assert.match(report.basis, /posted journals/);
   });
 
+  it("fills a form from the company's own figures, and says why where it cannot", async () => {
+    const kinds = ok(await cfo.get('/corporate/kinds'));
+    assert.equal(kinds.find((k: any) => k.code === 'wacc').fields.find((f: any) => f.key === 'debt_value').source, 'measure:total_debt');
+    const r = ok(await cfo.post('/corporate/models/prefill', { entityId: w.entityId, periodId: w.period['2026-03'], kind: 'wacc' }));
+    assert.equal(r.values.debt_value, '0'); // the ledger holds no debt: a real zero, from the ledger
+    const reasons = Object.fromEntries(r.missing.map((m: any) => [m.key, m.reason]));
+    assert.match(reasons.pre_tax_cost_of_debt, /no debt/); // its cost cannot be read, so it is not filled with zero
+    assert.ok(!('pre_tax_cost_of_debt' in r.values));
+    assert.match(r.basis.measures, /Twelve months/);
+    // A form about another company names no sources and gets nothing.
+    assert.deepEqual(ok(await cfo.post('/corporate/models/prefill', { entityId: w.entityId, periodId: w.period['2026-03'], kind: 'earnout' })).values, {});
+    assert.equal((await w.sessions.stranger.post('/corporate/models/prefill', { entityId: w.entityId, periodId: w.period['2026-03'], kind: 'wacc' })).status, 404);
+  });
+
   it('keeps other tenants and restricted roles out', async () => {
     assert.equal((await w.sessions.stranger.get(`/corporate/models/${id}`)).status, 404);
     assert.equal((await w.sessions.stranger.get(`/corporate/models?entityId=${w.entityId}`)).status, 404);

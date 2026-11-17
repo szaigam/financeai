@@ -6,6 +6,7 @@ import {
 import { type ReactNode, useEffect, useRef, useState, isValidElement } from 'react';
 import { ApiError, formatMoney, humanize } from '@/lib/api';
 import { useWorkspace } from '@/lib/context';
+import { useMenuPage } from '@/lib/menu-page';
 
 export function PageHeader({
   title,
@@ -22,12 +23,23 @@ export function PageHeader({
   breadcrumb?: ReactNode;
   badge?: ReactNode;
 }) {
+  // On a menu page the menu (modules table) names it: the title matches the sidebar on every page, the menu description
+  // stands in where the page gives none, the group icon where it has none,
+  // and the shell already shows the breadcrumb. Record pages below a menu address keep their own title.
+  const menu = useMenuPage();
+  const fromMenu = Boolean(menu.page && !menu.deeper);
+  if (fromMenu) {
+    title = menu.page!.label;
+    description = description ?? menu.page!.description ?? undefined;
+    breadcrumb = undefined;
+  }
+  Icon = Icon ?? menu.icon ?? undefined;
   return (
     <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
       <div className="flex items-start gap-3.5">
         {Icon && (
-          <div className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-blue-50/90 text-[#2563eb] border border-blue-100/70 shadow-2xs">
-            {isValidElement(Icon) ? Icon : typeof Icon === 'function' ? <Icon size={22} aria-hidden /> : null}
+          <div className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-blue-50/90 text-accent border border-blue-100/70 shadow-2xs">
+            {isValidElement(Icon) ? Icon : (() => { const C = Icon as LucideIcon; return <C size={22} aria-hidden />; })()}
           </div>
         )}
         <div>
@@ -63,7 +75,7 @@ export function FinancialContext({ note }: { note?: string }) {
           </span>
           <button
             onClick={() => setPeriodId(latestWithData.id)}
-            className="rounded-lg bg-[#2563eb] px-3 py-1 text-[12px] font-semibold text-white hover:bg-[#1d4ed8] transition shadow-xs"
+            className="rounded-lg bg-accent px-3 py-1 text-[12px] font-semibold text-white hover:bg-accent-hover transition shadow-xs"
           >
             Switch to {latestWithData.name} (Live Financial Data)
           </button>
@@ -212,7 +224,7 @@ export function Pagination({ total, limit, offset, onChange }: {
               key={page}
               onClick={() => onChange((page - 1) * limit)}
               className={`h-8 w-8 rounded-lg text-xs font-semibold transition-all ${
-                isActive ? 'bg-[#2563eb] text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'
+                isActive ? 'bg-accent text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
               {page}
@@ -322,4 +334,18 @@ export function Field({ label, hint, children }: { label: string; hint?: string;
 export function FormError({ error }: { error: unknown }) {
   if (!error) return null;
   return <p role="alert" className="text-[13px] text-negative">{(error as Error).message}</p>;
+}
+
+/** A labelled picker for page toolbars (Deal, Scenario, Model): the same look wherever a page narrows what it shows. */
+export function ToolbarSelect({ label, value, onChange, disabled, children }: {
+  label: string; value: string; onChange: (value: string) => void; disabled?: boolean; children: ReactNode;
+}) {
+  return (
+    <label className="flex h-9 items-center gap-1.5 rounded-control border border-line bg-surface px-3 text-[13px] shadow-xs">
+      <span className="font-medium text-ink-2">{label}</span>
+      <select className="cursor-pointer bg-transparent font-semibold text-ink outline-none disabled:cursor-default" value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
+        {children}
+      </select>
+    </label>
+  );
 }

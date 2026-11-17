@@ -32,6 +32,7 @@ import { TreasuryTabs } from '@/components/treasury/tabs';
 import { Card, CheckBadge, EmptyState, ErrorState, Field, FinancialContext, FormError, Money, PageHeader, Skeleton } from '@/components/ui';
 import { api, formatDate, formatMoney } from '@/lib/api';
 import { useWorkspace } from '@/lib/context';
+import { CHART_TOKENS, SERIES_PALETTE } from '@/lib/chart-theme';
 
 function useTreasury(path: string, key: string) {
   const { entity, period } = useWorkspace();
@@ -493,8 +494,8 @@ function Forecast() {
                 <Chart
                   labels={d.weeks.map((w: any) => formatDate(w.start, user.locale))}
                   series={[
-                    { name: 'Weekly Net', values: d.weeks.map((w: any) => Number(w.net)), type: 'bar', polarity: true, color: '#356AE6' },
-                    { name: 'Closing Cash', values: d.weeks.map((w: any) => Number(w.closing)), type: 'line', color: '#0D9488' },
+                    { name: 'Weekly Net', values: d.weeks.map((w: any) => Number(w.net)), type: 'bar', polarity: true, color: CHART_TOKENS.accent },
+                    { name: 'Closing Cash', values: d.weeks.map((w: any) => Number(w.closing)), type: 'line', color: CHART_TOKENS.teal },
                   ]}
                   summary={`Weekly cash forecast for ${entity.name}, closing at ${d.closing_cash}.`}
                   format={(v) => compact.format(v)}
@@ -692,7 +693,7 @@ function Stress() {
 
       // Prepare comparative multi-line chart series
       const chartLabels = d.base.weeks.map((w: any) => formatDate(w.start, user.locale));
-      const seriesColors = ['#2563EB', '#D97706', '#E11D48', '#7C3AED', '#0D9488'];
+      const seriesColors = [CHART_TOKENS.accent, CHART_TOKENS.warning, CHART_TOKENS.negative, SERIES_PALETTE[2], CHART_TOKENS.teal];
 
       const chartSeries: any[] = [
         {

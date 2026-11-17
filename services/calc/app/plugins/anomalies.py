@@ -331,24 +331,29 @@ class StatementLineChange(BaseModel):
 
 class StatementMovementsRequest(BaseModel):
     lines: list[StatementLineChange]
-    pct_threshold: Amount = Decimal("0.25")
+    # Thresholds come from the caller (platform settings anomaly_*); none is built in.
+    pct_threshold: Amount
     amount_threshold: Amount = ZERO
     interest_expense: Amount = ZERO
     opening_debt: Amount = ZERO
     closing_debt: Amount = ZERO
     stated_interest_rate: Amount | None = None
+    # Stated rates of the active facilities (percentages); their simple average is used when no stated rate is given.
+    facility_rates: list[Amount] = []
     tax_expense: Amount = ZERO
     profit_before_tax: Amount = ZERO
     statutory_tax_rate: Amount | None = None
     depreciation: Amount = ZERO
     opening_depreciable_ppe: Amount = ZERO
     stated_depreciation_rate: Amount | None = None
-    consistency_tolerance: Amount = Decimal("0.0025")
+    consistency_tolerance: Amount
 
 
 @router.post("/v1/anomalies/statement-movements")
 def statement_movements(req: StatementMovementsRequest) -> dict:
     """Material YoY statement line fluctuations & cross-statement consistency checks (R09)."""
+    if req.stated_interest_rate is None and req.facility_rates:
+        req.stated_interest_rate = sum(req.facility_rates, ZERO) / len(req.facility_rates) / HUNDRED
     rows = []
     flagged_count = 0
     for ln in req.lines:

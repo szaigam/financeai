@@ -27,6 +27,8 @@ def _opt(value: Decimal | None) -> str | None:
 
 class Row(AccountAmount):
     subtype: str = ""
+    # The account's plan_account_tags view codes (LAND, SHARE_CAPITAL, SALES_MARKETING, RESEARCH_DEVELOPMENT, ...).
+    tags: list[str] = []
 
 
 def _flows(movements: list[Row], extras: dict[str, Decimal]) -> dict[str, Decimal]:
@@ -39,6 +41,9 @@ def _flows(movements: list[Row], extras: dict[str, Decimal]) -> dict[str, Decima
         **profit,
         "cogs": totals.get("COGS", ZERO), "opex": totals.get("OPEX", ZERO),
         "depreciation": totals.get("DEPRECIATION", ZERO), "other_income": totals.get("OTHER_INCOME", ZERO),
+        # Operating expenses tagged by function; the rest of operating expenses is general and administrative.
+        "sales_marketing_expense": sum((signed(r) for r in movements if r.statement == "PL" and "SALES_MARKETING" in r.tags), ZERO),
+        "research_development_expense": sum((signed(r) for r in movements if r.statement == "PL" and "RESEARCH_DEVELOPMENT" in r.tags), ZERO),
         "finance_cost": totals.get("FINANCE_COST", ZERO), "tax": totals.get("TAX", ZERO),
         "operating_cash_flow": ocf, "free_cash_flow": ocf + cfi, "accruals": profit["net_income"] - ocf,
         "debt_service": totals.get("FINANCE_COST", ZERO) + principal,
@@ -64,12 +69,18 @@ def _positions(closing: list[Row]) -> dict[str, Decimal]:
     return {
         **position, "cash": cash, "receivables": subtype("RECEIVABLES"), "inventory": inventory, "payables": subtype("PAYABLES"),
         "quick_assets": position["current_assets"] - inventory, "total_debt": debt,
+        # Current assets that are not cash, receivables or stock (prepayments, deposits, short-term investments...).
+        "other_current_assets": position["current_assets"] - cash - subtype("RECEIVABLES") - inventory,
         # Net debt is debt less cash and short-term investments, the liquid assets that could repay it.
         "net_debt": debt - cash - subtype("SHORT_TERM_INVESTMENT"),
         "working_capital": position["current_assets"] - position["current_liabilities"],
         "short_term_investments": investments, "liquid_assets": cash + investments,
         "defensive_assets": cash + investments + subtype("RECEIVABLES"),
         "non_current_assets": position["total_assets"] - position["current_assets"],
+        "non_current_liabilities": position["total_liabilities"] - position["current_liabilities"],
+        "land": sum((signed(r) for r in closing if "LAND" in r.tags), ZERO),
+        "depreciable_non_current_assets": position["total_assets"] - position["current_assets"] - sum((signed(r) for r in closing if "LAND" in r.tags), ZERO),
+        "share_capital": sum((signed(r) for r in closing if "SHARE_CAPITAL" in r.tags), ZERO),
         "capital_employed": position["total_assets"] - position["current_liabilities"],
         # Debt plus equity, less cash and short-term investments: the capital the operations use.
         "invested_capital": debt + position["total_equity"] - cash - investments,
@@ -984,6 +995,24 @@ class PositionRequest(BaseModel):
     minimum_cash: Amount | None = None
     inflows: Amount = ZERO
     outflows: Amount = ZERO
+
+
+class MeasuresRequest(BaseModel):
+    ranges: list[RangeData]
+    days_in_year: int | None = None
+
+
+@router.post("/v1/analysis/measures")
+def measures(req: MeasuresRequest) -> dict:
+    """The engine's flows and positions for each range, as the ratio report computes them; a measure the range cannot
+    state is None. principal is repayments recorded in the range, else the scheduled repayment, else None."""
+    out = []
+    for r in req.ranges:
+        ctx = _context(r, req.days_in_year)
+        values = {k: None if k in ctx["unavailable"] else to_storage(v) for k, v in {**ctx["flows"], **ctx["positions"]}.items() if isinstance(v, Decimal)}
+        principal = r.extras.get("principal_repaid", r.extras.get("scheduled_principal_repayment"))
+        out.append({**values, "principal": None if principal is None else to_storage(Decimal(principal))})
+    return {"measures": out}
 
 
 @router.post("/v1/treasury/position")

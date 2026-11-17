@@ -10,7 +10,7 @@ import { useMemo, useState } from 'react';
 import { Chart, SERIES_COLORS } from '@/components/chart';
 import { Change, Panel, Segmented, StatCard, useMenuItems, useMoney } from '@/components/finance';
 import { FpaModelingSuite } from '@/components/planning/fpa-modeling-suite';
-import { Card, EmptyState, ErrorState, FormError, Money, Skeleton } from '@/components/ui';
+import { Card, EmptyState, ErrorState, FormError, Money, PageHeader, Skeleton } from '@/components/ui';
 import { api } from '@/lib/api';
 import { useWorkspace } from '@/lib/context';
 import { downloadCsv } from '@/lib/csv';
@@ -23,7 +23,7 @@ const RANGES: { id: Range; label: string; hint: string }[] = [
 
 const CARD_STYLE: Record<string, { icon: typeof Coins; tint: string }> = {
   revenue: { icon: Layers, tint: 'bg-accent-soft text-accent' },
-  gross_profit: { icon: BarChart3, tint: 'bg-[#f1ecfe] text-[#6d28d9]' },
+  gross_profit: { icon: BarChart3, tint: 'bg-violet-soft text-violet' },
   operating_expenses: { icon: Coins, tint: 'bg-negative-soft text-negative' },
   ebitda: { icon: TrendingUp, tint: 'bg-positive-soft text-positive' },
   net_income: { icon: Trophy, tint: 'bg-warning-soft text-warning' },
@@ -245,14 +245,14 @@ function Shortcuts() {
           const s = SHORTCUTS[m.code];
           return (
             <Link key={m.code} href={m.route!} className="group flex items-start gap-3 rounded-[14px] border border-line bg-surface p-4 hover:border-accent">
-              <span className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-[#f1ecfe] text-[#6d28d9]"><s.icon size={18} aria-hidden /></span>
+              <span className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-violet-soft text-violet"><s.icon size={18} aria-hidden /></span>
               <span className="flex-1 text-[13px]"><span className="block font-semibold">{s.label}</span><span className="text-ink-2">{s.text}</span></span>
               <ArrowRight size={15} className="mt-0.5 text-ink-3 group-hover:text-accent" aria-hidden />
             </Link>
           );
         })}
         <a href="#variance-detail" className="group flex items-start gap-3 rounded-[14px] border border-line bg-surface p-4 hover:border-accent">
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-[#f1ecfe] text-[#6d28d9]"><Scale size={18} aria-hidden /></span>
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-violet-soft text-violet"><Scale size={18} aria-hidden /></span>
           <span className="flex-1 text-[13px]"><span className="block font-semibold">Variance Analysis</span><span className="text-ink-2">Analyse actual against plan, account by account</span></span>
           <ArrowRight size={15} className="mt-0.5 text-ink-3 group-hover:text-accent" aria-hidden />
         </a>
@@ -282,21 +282,19 @@ export function FpaDashboard() {
   ]);
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <span className="flex size-12 items-center justify-center rounded-[12px] bg-accent-soft text-accent"><BarChart3 size={24} aria-hidden /></span>
-          <div>
-            <h1 className="text-[24px] font-semibold tracking-tight">FP&amp;A</h1>
-            <p className="text-[14px] text-ink-2">Financial Planning &amp; Analysis · {d.entity.name}, {d.period.name}</p>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <ViewMenu data={d} onSaved={() => client.invalidateQueries({ queryKey: ['fpa'] })} />
-          <Segmented label="Range" value={range} onChange={setRange} options={RANGES} />
-          <button className="btn" disabled={!d.comparison.length} onClick={exportCsv}><Download size={15} aria-hidden />Export</button>
-          {can('planning.edit') && budgetLink && <Link href={budgetLink.route!} className="btn btn-primary"><Plus size={15} aria-hidden />Create Plan</Link>}
-        </div>
-      </div>
+      <PageHeader
+        title="FP&A"
+        description={`Financial planning and analysis for ${d.entity.name}, ${d.period.name}.`}
+        icon={BarChart3}
+        actions={(
+          <>
+            <ViewMenu data={d} onSaved={() => client.invalidateQueries({ queryKey: ['fpa'] })} />
+            <Segmented label="Range" value={range} onChange={setRange} options={RANGES} />
+            <button className="btn" disabled={!d.comparison.length} onClick={exportCsv}><Download size={15} aria-hidden />Export</button>
+            {can('planning.edit') && budgetLink && <Link href={budgetLink.route!} className="btn btn-primary"><Plus size={15} aria-hidden />Create plan</Link>}
+          </>
+        )}
+      />
 
       <div className={`grid grid-cols-1 gap-3 sm:grid-cols-2 ${d.view.measures.length >= 5 ? 'xl:grid-cols-5' : 'xl:grid-cols-4'}`}>
         {d.view.measures.map((m: string) => {

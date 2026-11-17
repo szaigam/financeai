@@ -27,13 +27,15 @@ import { Panel, Segmented, useMoney } from '@/components/finance';
 import { Explain, Money } from '@/components/ui';
 import { formatMoney } from '@/lib/api';
 import { useWorkspace } from '@/lib/context';
+import { CHART_TOKENS } from '@/lib/chart-theme';
 
 interface Props {
   balanceSheetSummary: {
     assets: Record<string, string>;
     liabilities: Record<string, string>;
     equity: Record<string, string>;
-    validation: {
+    /** Absent when the statement could not be checked: never shown as balanced. */
+    validation?: {
       total_assets: string;
       total_liabilities_and_equity: string;
       difference: string;
@@ -76,11 +78,11 @@ export function BalanceSheetAndCashFlow({
     assets: {},
     liabilities: {},
     equity: {},
-    validation: { total_assets: '0', total_liabilities_and_equity: '0', difference: '0', is_balanced: true },
+    validation: undefined,
   };
 
   const isBalanced = bs.validation?.is_balanced;
-  const diffNum = Number(bs.validation?.difference ?? 0);
+  const difference = bs.validation?.difference ?? null;
 
   // Cash bridge waterfall steps for WaterfallChart
   const cashWaterfallData = useMemo(() => {
@@ -139,7 +141,7 @@ export function BalanceSheetAndCashFlow({
       type: 'line',
       area: true,
       values: trend.monthly.map((m) => (m.cash === null ? null : Number(m.cash))),
-      color: '#2563EB',
+      color: CHART_TOKENS.accent,
     },
   ];
 
@@ -177,18 +179,22 @@ export function BalanceSheetAndCashFlow({
             <span
               className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
                 isBalanced
-                  ? 'bg-[#15803D]/10 text-[#15803D]'
-                  : 'bg-[#B91C1C]/10 text-[#B91C1C]'
+                  ? 'bg-positive/10 text-positive'
+                  : 'bg-negative/10 text-negative'
               }`}
             >
-              {isBalanced ? (
+              {!bs.validation ? (
+                <>
+                  <AlertTriangle size={12} /> Balance check not available
+                </>
+              ) : isBalanced ? (
                 <>
                   <CheckCircle2 size={12} /> A = L + E Balanced
                 </>
               ) : (
                 <>
                   <AlertTriangle size={12} /> Unbalanced: Δ{' '}
-                  {formatMoney(String(diffNum), { locale: user.locale, minorUnits: entity.minor_units })}
+                  {difference === null ? 'not available' : formatMoney(String(difference), { locale: user.locale, minorUnits: entity.minor_units })}
                 </>
               )}
             </span>
@@ -210,31 +216,31 @@ export function BalanceSheetAndCashFlow({
             {/* Asset vs Liability Comparison Grid */}
             <div className="grid grid-cols-3 gap-2">
               <div className="rounded-xl border border-blue-200 bg-blue-50/40 p-3">
-                <span className="text-[11px] font-semibold text-[#2563EB]">Total Assets</span>
-                <p className="mt-1 text-[18px] font-bold text-[#172B4D] tabular">
+                <span className="text-[11px] font-semibold text-accent">Total Assets</span>
+                <p className="mt-1 text-[18px] font-bold text-ink tabular">
                   <Money value={bs.assets?.total_assets} />
                 </p>
-                <span className="text-[11px] text-[#64748B]">
+                <span className="text-[11px] text-ink-2">
                   Current: <Money value={bs.assets?.total_current_assets} />
                 </span>
               </div>
 
               <div className="rounded-xl border border-rose-200 bg-rose-50/40 p-3">
-                <span className="text-[11px] font-semibold text-[#B91C1C]">Total Liabilities</span>
-                <p className="mt-1 text-[18px] font-bold text-[#172B4D] tabular">
+                <span className="text-[11px] font-semibold text-negative">Total Liabilities</span>
+                <p className="mt-1 text-[18px] font-bold text-ink tabular">
                   <Money value={bs.liabilities?.total_liabilities} />
                 </p>
-                <span className="text-[11px] text-[#64748B]">
+                <span className="text-[11px] text-ink-2">
                   Current: <Money value={bs.liabilities?.total_current_liabilities} />
                 </span>
               </div>
 
               <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3">
-                <span className="text-[11px] font-semibold text-[#15803D]">Total Equity</span>
-                <p className="mt-1 text-[18px] font-bold text-[#172B4D] tabular">
+                <span className="text-[11px] font-semibold text-positive">Total Equity</span>
+                <p className="mt-1 text-[18px] font-bold text-ink tabular">
                   <Money value={bs.equity?.total_equity} />
                 </p>
-                <span className="text-[11px] text-[#64748B]">
+                <span className="text-[11px] text-ink-2">
                   Earnings: <Money value={bs.equity?.current_period_earnings} />
                 </span>
               </div>
@@ -242,25 +248,25 @@ export function BalanceSheetAndCashFlow({
 
             {/* Classification Rows */}
             <div className="space-y-1.5 text-[12px]">
-              <div className="flex items-center justify-between py-1 border-b border-[#E2E8F0]">
-                <span className="text-[#64748B]">Cash and Cash Equivalents</span>
-                <span className="font-semibold text-[#172B4D] tabular"><Money value={bs.assets?.cash_and_bank} /></span>
+              <div className="flex items-center justify-between py-1 border-b border-line">
+                <span className="text-ink-2">Cash and Cash Equivalents</span>
+                <span className="font-semibold text-ink tabular"><Money value={bs.assets?.cash_and_bank} /></span>
               </div>
-              <div className="flex items-center justify-between py-1 border-b border-[#E2E8F0]">
-                <span className="text-[#64748B]">Trade Accounts Receivable (A/R)</span>
-                <span className="font-semibold text-[#172B4D] tabular"><Money value={bs.assets?.accounts_receivable} /></span>
+              <div className="flex items-center justify-between py-1 border-b border-line">
+                <span className="text-ink-2">Trade Accounts Receivable (A/R)</span>
+                <span className="font-semibold text-ink tabular"><Money value={bs.assets?.accounts_receivable} /></span>
               </div>
-              <div className="flex items-center justify-between py-1 border-b border-[#E2E8F0]">
-                <span className="text-[#64748B]">Inventories & Materials</span>
-                <span className="font-semibold text-[#172B4D] tabular"><Money value={bs.assets?.inventory} /></span>
+              <div className="flex items-center justify-between py-1 border-b border-line">
+                <span className="text-ink-2">Inventories & Materials</span>
+                <span className="font-semibold text-ink tabular"><Money value={bs.assets?.inventory} /></span>
               </div>
-              <div className="flex items-center justify-between py-1 border-b border-[#E2E8F0]">
-                <span className="text-[#64748B]">Trade Accounts Payable (A/P)</span>
-                <span className="font-semibold text-[#172B4D] tabular"><Money value={bs.liabilities?.trade_payables} /></span>
+              <div className="flex items-center justify-between py-1 border-b border-line">
+                <span className="text-ink-2">Trade Accounts Payable (A/P)</span>
+                <span className="font-semibold text-ink tabular"><Money value={bs.liabilities?.trade_payables} /></span>
               </div>
-              <div className="flex items-center justify-between py-1 border-b border-[#E2E8F0]">
-                <span className="text-[#64748B]">Total Debt (Borrowings)</span>
-                <span className="font-semibold text-[#172B4D] tabular">
+              <div className="flex items-center justify-between py-1 border-b border-line">
+                <span className="text-ink-2">Total Debt (Borrowings)</span>
+                <span className="font-semibold text-ink tabular">
                   <Money value={bs.liabilities?.total_debt ?? null} />
                 </span>
               </div>
@@ -274,7 +280,7 @@ export function BalanceSheetAndCashFlow({
         ) : (
           /* Balance Sheet Verification & Audit Reconciliation */
           <div className="space-y-3">
-            <div className="rounded-xl border border-[#E2E8F0] bg-[#F7F9FC] p-3 text-[12px] space-y-2">
+            <div className="rounded-xl border border-line bg-canvas p-3 text-[12px] space-y-2">
               <div className="flex justify-between font-semibold">
                 <span>Total Assets:</span>
                 <span className="tabular"><Money value={bs.validation?.total_assets} /></span>
@@ -283,17 +289,17 @@ export function BalanceSheetAndCashFlow({
                 <span>Total Liabilities + Equity:</span>
                 <span className="tabular"><Money value={bs.validation?.total_liabilities_and_equity} /></span>
               </div>
-              <div className="flex justify-between font-bold border-t border-[#E2E8F0] pt-1.5">
+              <div className="flex justify-between font-bold border-t border-line pt-1.5">
                 <span>Balance Sheet Discrepancy:</span>
-                <span className={`tabular ${diffNum === 0 ? 'text-[#15803D]' : 'text-[#B91C1C]'}`}>
-                  {diffNum === 0 ? '₹0.00 (Balanced down to the exact paisa)' : <Money value={bs.validation?.difference} />}
+                <span className={`tabular ${isBalanced ? 'text-positive' : 'text-negative'}`}>
+                  <Money value={difference} />{isBalanced ? ' (balanced)' : ''}
                 </span>
               </div>
             </div>
 
-            <div className="flex items-center justify-between text-[11px] text-[#64748B] pt-1">
+            <div className="flex items-center justify-between text-[11px] text-ink-2 pt-1">
               <span>Framework: <b>{entity.accounting_standard}</b></span>
-              <Link href="/accounts/statements?tab=balance" className="text-[#2563EB] hover:underline font-semibold">
+              <Link href="/accounts/statements?tab=balance" className="text-accent hover:underline font-semibold">
                 Full Balance Sheet Statement →
               </Link>
             </div>
@@ -310,8 +316,8 @@ export function BalanceSheetAndCashFlow({
         <div className="space-y-4">
           {/* ECharts Cash Bridge Waterfall */}
           <div>
-            <div className="mb-1 flex items-center justify-between text-[11px] text-[#64748B]">
-              <span className="font-semibold text-[#172B4D]">Cash Bridge: Net Flow Components</span>
+            <div className="mb-1 flex items-center justify-between text-[11px] text-ink-2">
+              <span className="font-semibold text-ink">Cash Bridge: Net Flow Components</span>
               <span>Net: <b><Money value={cashBridge.net} signed /></b></span>
             </div>
             <WaterfallChart
@@ -321,31 +327,31 @@ export function BalanceSheetAndCashFlow({
           </div>
 
           {/* Cash Runway & Burn Rate Projection Engine */}
-          <div className="rounded-xl border border-[#E2E8F0] bg-[#F7F9FC] p-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] pb-2">
+          <div className="rounded-xl border border-line bg-canvas p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
               <div className="flex items-center gap-2">
                 <span
                   className={`size-2.5 rounded-full ${
                     runway.status === 'GENERATING'
-                      ? 'bg-[#15803D]'
+                      ? 'bg-positive'
                       : runway.status === 'BURNING'
-                      ? 'bg-[#B45309]'
-                      : 'bg-[#64748B]'
+                      ? 'bg-warning'
+                      : 'bg-ink-2'
                   }`}
                 />
-                <span className="text-[12px] font-bold text-[#172B4D]">
+                <span className="text-[12px] font-bold text-ink">
                   Runway Status: {runway.status === 'GENERATING' ? 'Cash Flow Positive' : runway.status === 'BURNING' ? 'Cash Burning' : 'Stable'}
                 </span>
               </div>
-              <span className="text-[11px] text-[#64748B]">{runway.basis}</span>
+              <span className="text-[11px] text-ink-2">{runway.basis}</span>
             </div>
 
             <div className="mt-3 flex flex-wrap items-center justify-between gap-4">
               <div>
-                <span className="text-[11px] text-[#64748B]">Projected Runway</span>
-                <p className="text-[20px] font-extrabold text-[#172B4D] tabular">
+                <span className="text-[11px] text-ink-2">Projected Runway</span>
+                <p className="text-[20px] font-extrabold text-ink tabular">
                   {runway.status === 'GENERATING' ? (
-                    <span className="text-[#15803D] text-[16px]">Generating (+{money.compact(Number(runway.average_monthly_change ?? 0))}/mo)</span>
+                    <span className="text-positive text-[16px]">Generating (+{money.compact(Number(runway.average_monthly_change ?? 0))}/mo)</span>
                   ) : projectedMonths ? (
                     `${projectedMonths} Months`
                   ) : (
@@ -356,7 +362,7 @@ export function BalanceSheetAndCashFlow({
 
               {/* Interactive Sensitivity Input for Burn Rate */}
               <div className="flex items-center gap-2">
-                <label htmlFor="custom-burn" className="text-[11px] text-[#64748B]">
+                <label htmlFor="custom-burn" className="text-[11px] text-ink-2">
                   Simulate Monthly Burn:
                 </label>
                 <input
@@ -365,7 +371,7 @@ export function BalanceSheetAndCashFlow({
                   placeholder="e.g. 200000"
                   value={customBurnRate}
                   onChange={(e) => setCustomBurnRate(e.target.value)}
-                  className="w-28 rounded-lg border border-[#E2E8F0] bg-white px-2 py-1 text-[11px] text-[#172B4D] focus:border-[#2563EB] focus:outline-none"
+                  className="w-28 rounded-lg border border-line bg-white px-2 py-1 text-[11px] text-ink focus:border-accent focus:outline-none"
                 />
               </div>
             </div>

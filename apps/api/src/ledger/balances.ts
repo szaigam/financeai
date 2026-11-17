@@ -57,7 +57,12 @@ export async function ledgerBalances(
      ORDER BY a.code`,
     [tenantId, entityId, to, ...(from ? [from] : []), tenantId, entityId, to, ...(from ? [from] : []), ...(dimensionId ? [dimensionId] : [])],
   );
-  const mapped: any[] = rows.map((r: any) => ({ ...r, is_debt: Boolean(r.is_debt) }));
+  const tagRows = rows.length
+    ? await db.query(`SELECT account_id, view_code FROM plan_account_tags WHERE tenant_id = ? AND account_id IN (${rows.map(() => '?').join(',')})`, [tenantId, ...rows.map((r: any) => r.account_id)])
+    : [];
+  const tags = new Map<string, string[]>();
+  for (const t of tagRows) tags.set(t.account_id, [...(tags.get(t.account_id) ?? []), t.view_code]);
+  const mapped: any[] = rows.map((r: any) => ({ ...r, is_debt: Boolean(r.is_debt), tags: tags.get(r.account_id) ?? [] }));
 
   // Imported financial statements combine P&L depreciation and net PP&E movements in one journal. When fixed assets are
   // reported net of depreciation without a separate NON_CASH accumulated-depreciation account, that non-cash expense

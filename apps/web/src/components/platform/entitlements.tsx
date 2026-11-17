@@ -22,7 +22,7 @@ export function EntitlementRegistry() {
       <div role="tablist" aria-label="Registry" className="mb-4 inline-flex rounded-[10px] border border-slate-200 bg-white p-1">
         {(['capabilities', 'modules', 'add-ons'] as const).map((v) => (
           <button key={v} role="tab" aria-selected={view === v} onClick={() => setView(v)}
-            className={`rounded-[7px] px-3 py-1.5 text-[13px] font-medium capitalize ${view === v ? 'bg-[#2563eb] text-white' : 'text-slate-600 hover:text-slate-900'}`}>{v}</button>
+            className={`rounded-[7px] px-3 py-1.5 text-[13px] font-medium capitalize ${view === v ? 'bg-accent text-white' : 'text-slate-600 hover:text-slate-900'}`}>{v}</button>
         ))}
       </div>
       {view === 'capabilities' && <CapabilityMatrix data={data} />}

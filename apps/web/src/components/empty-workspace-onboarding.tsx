@@ -25,6 +25,9 @@ export interface EmptyWorkspaceOnboardingProps {
   onCreated: () => void;
 }
 
+/** Month names in the person's saved language, January first. */
+const monthNames = (locale: string) => Array.from({ length: 12 }, (_, i) => new Intl.DateTimeFormat(locale, { month: 'long' }).format(new Date(2000, i, 1)));
+
 export function EmptyWorkspaceOnboarding({ data, onCreated }: EmptyWorkspaceOnboardingProps) {
   const [activeTab, setActiveTab] = useState<'upload' | 'manual'>('upload');
   const [file, setFile] = useState<File | null>(null);
@@ -33,10 +36,10 @@ export function EmptyWorkspaceOnboarding({ data, onCreated }: EmptyWorkspaceOnbo
   // Manual Form State
   const [form, setForm] = useState({
     name: '',
-    jurisdictionCode: 'IN',
-    standardCode: 'IND_AS',
-    functionalCurrency: 'INR',
-    fiscalYearStartMonth: '4',
+    jurisdictionCode: '',
+    standardCode: '',
+    functionalCurrency: '',
+    fiscalYearStartMonth: '',
   });
 
   const setFormField = (key: keyof typeof form) => (e: { target: { value: string } }) =>
@@ -277,6 +280,7 @@ export function EmptyWorkspaceOnboarding({ data, onCreated }: EmptyWorkspaceOnbo
                     value={form.jurisdictionCode}
                     onChange={setFormField('jurisdictionCode')}
                   >
+                    <option value="" disabled>Choose…</option>
                     {data.jurisdictions.map((j) => (
                       <option key={j.code} value={j.code}>
                         {j.name} ({j.code})
@@ -292,6 +296,7 @@ export function EmptyWorkspaceOnboarding({ data, onCreated }: EmptyWorkspaceOnbo
                     value={form.standardCode}
                     onChange={setFormField('standardCode')}
                   >
+                    <option value="" disabled>Choose…</option>
                     {data.standards.map((s) => (
                       <option key={s.code} value={s.code}>
                         {s.name} ({s.code})
@@ -307,6 +312,7 @@ export function EmptyWorkspaceOnboarding({ data, onCreated }: EmptyWorkspaceOnbo
                     value={form.functionalCurrency}
                     onChange={setFormField('functionalCurrency')}
                   >
+                    <option value="" disabled>Choose…</option>
                     {data.currencies.map((c) => (
                       <option key={c.code} value={c.code}>
                         {c.code} — {c.name}
@@ -317,14 +323,15 @@ export function EmptyWorkspaceOnboarding({ data, onCreated }: EmptyWorkspaceOnbo
 
                 <Field label="Fiscal Year Starts In">
                   <select
+                    required
                     className="field w-full"
                     value={form.fiscalYearStartMonth}
                     onChange={setFormField('fiscalYearStartMonth')}
                   >
-                    <option value="1">January (Calendar Year)</option>
-                    <option value="4">April (Standard India / UK)</option>
-                    <option value="7">July (Australia / US State)</option>
-                    <option value="10">October</option>
+                    <option value="" disabled>Choose…</option>
+                    {monthNames(data.user.locale).map((m, i) => (
+                      <option key={m} value={String(i + 1)}>{m}</option>
+                    ))}
                   </select>
                 </Field>
               </div>
@@ -334,7 +341,7 @@ export function EmptyWorkspaceOnboarding({ data, onCreated }: EmptyWorkspaceOnbo
               <div className="pt-3 border-t border-line flex justify-end">
                 <button
                   type="submit"
-                  disabled={createEntity.isPending || !form.name.trim()}
+                  disabled={createEntity.isPending || Object.values(form).some((v) => !v.trim())}
                   className="btn btn-primary inline-flex items-center gap-2"
                 >
                   {createEntity.isPending && <Loader2 size={15} className="animate-spin" />}

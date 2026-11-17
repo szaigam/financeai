@@ -85,10 +85,8 @@ function CreateBudgetDrawer({ onClose }: { onClose: () => void }) {
               <input required type="date" className="field w-full" value={form.startMonth} onChange={set('startMonth')} />
             </Field>
           </div>
-          <Field label="Duration (months)">
-            <select className="field w-full" value={form.months} onChange={set('months')}>
-              {[3, 6, 9, 12, 18, 24].map((m) => <option key={m} value={m}>{m} months</option>)}
-            </select>
+          <Field label="Duration (months)" hint="1 to 60 months.">
+            <input required type="number" min="1" max="60" step="1" className="field w-full tabular" value={form.months} onChange={set('months')} />
           </Field>
           <label className="flex items-center gap-2 text-[13px] font-medium">
             <input type="checkbox" checked={form.isRolling} onChange={set('isRolling')} className="rounded" />

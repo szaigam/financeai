@@ -5,6 +5,8 @@ import type { EChartsOption } from 'echarts';
 import { EChartBase, FINAI_THEME } from '@/components/charts/echart-base';
 import { FinancialSourceLineage } from './financial-source-lineage';
 import { formatCurrencyAmount } from '@/components/working-capital/types';
+import { useWorkspace } from '@/lib/context';
+import { CHART_TOKENS, SERIES_PALETTE } from '@/lib/chart-theme';
 
 export interface BudgetVarianceItem {
   periodLabel: string;
@@ -25,10 +27,12 @@ export interface BudgetVarianceChartProps {
 export function BudgetVarianceChart({
   data,
   measureName = 'Revenue',
-  currency = 'INR',
+  currency: currencyProp,
   height = 300,
   className = '',
 }: BudgetVarianceChartProps) {
+  const { entity } = useWorkspace();
+  const currency = currencyProp ?? entity.functional_currency;
   const chartOption: EChartsOption = useMemo(() => {
     const labels = data.map((d) => d.periodLabel);
     const actuals = data.map((d) => (d.actual !== null ? Number(d.actual) : null));
@@ -42,14 +46,14 @@ export function BudgetVarianceChart({
         type: 'bar',
         barMaxWidth: 18,
         data: actuals,
-        itemStyle: { color: '#2563EB', borderRadius: [4, 4, 0, 0] },
+        itemStyle: { color: CHART_TOKENS.accent, borderRadius: [4, 4, 0, 0] },
       },
       {
         name: 'Budget',
         type: 'bar',
         barMaxWidth: 18,
         data: budgets,
-        itemStyle: { color: '#94A3B8', borderRadius: [4, 4, 0, 0] },
+        itemStyle: { color: CHART_TOKENS.inkFaint, borderRadius: [4, 4, 0, 0] },
       },
     ];
 
@@ -58,7 +62,7 @@ export function BudgetVarianceChart({
         name: 'Forecast',
         type: 'line',
         data: forecasts,
-        itemStyle: { color: '#7C3AED' },
+        itemStyle: { color: SERIES_PALETTE[2] },
         lineStyle: { width: 2.5, type: 'dashed' },
         showSymbol: true,
         symbolSize: 6,

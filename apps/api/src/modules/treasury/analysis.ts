@@ -128,6 +128,20 @@ export class AnalysisService {
     return { label, start: range.from, end: range.to, movements, closing, opening, has_opening: opening.length > 0, extras };
   }
 
+  /**
+   * The engine's measures for explicit ranges, for modules that need statement figures (assurance, anomalies, FP&A).
+   * One path for every module: the same rows, the same engine, nothing summed in TypeScript.
+   */
+  async measures(actor: Actor, entityId: string, list: Range[], scheduledRepayment: string | null = null) {
+    const data = await Promise.all(list.map((r) => this.rangeData(actor, entityId, r)));
+    if (scheduledRepayment !== null) for (const d of data) if (d.extras.principal_repaid === undefined) d.extras.scheduled_principal_repayment = scheduledRepayment;
+    const assumptions = await this.loadAssumptions(entityId);
+    const result = await this.calc.call<{ measures: Record<string, string | null>[] }>('/v1/analysis/measures', {
+      ranges: data, days_in_year: assumptions?.days_in_year != null ? Number(assumptions.days_in_year) : null,
+    });
+    return result.measures;
+  }
+
   private async definitions() {
     const [definitions, compositions] = await Promise.all([
       this.db.query(
@@ -262,11 +276,11 @@ export class AnalysisService {
       this.subledger.reconciliation(actor, 'AR', q.entityId, asOf),
       this.subledger.reconciliation(actor, 'AP', q.entityId, asOf),
       this.db.query(
-        `SELECT a.id, a.code, a.name FROM control_accounts c JOIN accounts a ON a.id = c.account_id WHERE c.tenant_id = ? AND c.role_code = 'RECEIVABLES' LIMIT 1`,
+        `SELECT a.id, a.code, a.name FROM control_accounts c JOIN accounts a ON a.id = c.account_id WHERE c.tenant_id = ? AND c.role_code = 'AR_CONTROL' LIMIT 1`,
         [actor.tenantId],
       ),
       this.db.query(
-        `SELECT a.id, a.code, a.name FROM control_accounts c JOIN accounts a ON a.id = c.account_id WHERE c.tenant_id = ? AND c.role_code = 'PAYABLES' LIMIT 1`,
+        `SELECT a.id, a.code, a.name FROM control_accounts c JOIN accounts a ON a.id = c.account_id WHERE c.tenant_id = ? AND c.role_code = 'AP_CONTROL' LIMIT 1`,
         [actor.tenantId],
       ),
     ]);

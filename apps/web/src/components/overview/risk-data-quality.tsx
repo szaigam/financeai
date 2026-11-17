@@ -114,7 +114,7 @@ export function RiskAndDataQuality({ ops, months, asOf }: Props) {
         icon={Database}
         info="Live verification of ledger integrity, debit-credit equality, subledger tie-outs, and bank reconciliations."
         actions={
-          <span className="text-[12px] font-semibold text-[#64748B]">
+          <span className="text-[12px] font-semibold text-ink-2">
             Last posting:{' '}
             {ops?.last_posted_at
               ? formatDate(ops.last_posted_at, user.locale, user.timeZone)
@@ -122,24 +122,24 @@ export function RiskAndDataQuality({ ops, months, asOf }: Props) {
           </span>
         }
       >
-        <ul className="divide-y divide-[#E2E8F0] text-[13px]">
+        <ul className="divide-y divide-line text-[13px]">
           {dataQualityChecks.map((item) => (
             <li key={item.title} className="flex items-center justify-between gap-3 py-2.5">
               <div className="flex items-center gap-2.5 min-w-0">
                 <span
                   className={`flex size-6 shrink-0 items-center justify-center rounded-full ${
                     item.good
-                      ? 'bg-emerald-50 text-[#15803D]'
-                      : 'bg-amber-50 text-[#B45309]'
+                      ? 'bg-emerald-50 text-positive'
+                      : 'bg-amber-50 text-warning'
                   }`}
                 >
                   {item.good ? <CheckCircle2 size={15} /> : <AlertTriangle size={15} />}
                 </span>
                 <div className="min-w-0">
-                  <span className="font-semibold text-[#172B4D] block truncate">
+                  <span className="font-semibold text-ink block truncate">
                     {item.title}
                   </span>
-                  <span className="text-[11px] text-[#64748B] block truncate">
+                  <span className="text-[11px] text-ink-2 block truncate">
                     {item.help}
                   </span>
                 </div>
@@ -147,14 +147,14 @@ export function RiskAndDataQuality({ ops, months, asOf }: Props) {
               <div className="flex items-center gap-2 shrink-0">
                 <span
                   className={`text-[12px] font-bold ${
-                    item.good ? 'text-[#15803D]' : 'text-[#B45309]'
+                    item.good ? 'text-positive' : 'text-warning'
                   }`}
                 >
                   {item.status}
                 </span>
                 <Link
                   href={item.href}
-                  className="text-[#64748B] hover:text-[#2563EB] p-1 transition"
+                  className="text-ink-2 hover:text-accent p-1 transition"
                   title="Go to resolution workflow"
                 >
                   <ExternalLink size={13} />
@@ -174,14 +174,14 @@ export function RiskAndDataQuality({ ops, months, asOf }: Props) {
           <div className="flex items-center gap-2">
             <Link
               href="/risk-compliance/financial-risk"
-              className="text-[12px] font-semibold text-[#2563EB] hover:underline"
+              className="text-[12px] font-semibold text-accent hover:underline"
             >
               Risk Heatmap
             </Link>
-            <span className="text-[#64748B]">·</span>
+            <span className="text-ink-2">·</span>
             <Link
               href="/risk-compliance/compliance"
-              className="text-[12px] font-semibold text-[#2563EB] hover:underline"
+              className="text-[12px] font-semibold text-accent hover:underline"
             >
               Compliance Obligations
             </Link>
@@ -191,7 +191,7 @@ export function RiskAndDataQuality({ ops, months, asOf }: Props) {
         <div className="space-y-3">
           {/* Active Risk Items */}
           <div>
-            <span className="text-[11px] font-bold uppercase tracking-wider text-[#64748B] block mb-1.5">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-ink-2 block mb-1.5">
               Active Risk Exposures ({risks.length})
             </span>
             {risks.length > 0 ? (
@@ -201,17 +201,17 @@ export function RiskAndDataQuality({ ops, months, asOf }: Props) {
                   return (
                     <div
                       key={r.id}
-                      className="flex items-center justify-between rounded-lg border border-[#E2E8F0] p-2 bg-[#F7F9FC] text-[12px]"
+                      className="flex items-center justify-between rounded-lg border border-line p-2 bg-canvas text-[12px]"
                     >
                       <div className="flex items-center gap-2">
                         <span
                           className={`size-2 rounded-full ${
-                            isHigh ? 'bg-[#B91C1C]' : 'bg-[#F59E0B]'
+                            isHigh ? 'bg-negative' : 'bg-warning-fill'
                           }`}
                         />
-                        <span className="font-semibold text-[#172B4D]">{r.title}</span>
+                        <span className="font-semibold text-ink">{r.title}</span>
                       </div>
-                      <span className="text-[11px] font-bold text-[#64748B] uppercase">
+                      <span className="text-[11px] font-bold text-ink-2 uppercase">
                         {r.category_code ?? 'OPERATIONAL'}
                       </span>
                     </div>
@@ -219,15 +219,15 @@ export function RiskAndDataQuality({ ops, months, asOf }: Props) {
                 })}
               </div>
             ) : (
-              <p className="text-[12px] text-[#64748B] bg-[#F7F9FC] rounded-lg p-2.5 border border-[#E2E8F0]">
+              <p className="text-[12px] text-ink-2 bg-canvas rounded-lg p-2.5 border border-line">
                 No critical risk items logged in the Risk Register.
               </p>
             )}
           </div>
 
           {/* Upcoming Statutory Compliance Obligations */}
-          <div className="border-t border-[#E2E8F0] pt-2">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-[#64748B] block mb-1.5">
+          <div className="border-t border-line pt-2">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-ink-2 block mb-1.5">
               Upcoming Compliance Obligations & Deadlines
             </span>
             {obligations.length > 0 ? (
@@ -235,14 +235,14 @@ export function RiskAndDataQuality({ ops, months, asOf }: Props) {
                 {obligations.slice(0, 3).map((ob: any) => (
                   <li
                     key={ob.id}
-                    className="flex items-center justify-between rounded-lg border border-[#E2E8F0] p-2 text-[12px]"
+                    className="flex items-center justify-between rounded-lg border border-line p-2 text-[12px]"
                   >
                     <div>
-                      <span className="font-semibold text-[#172B4D] block">{ob.title}</span>
-                      <span className="text-[11px] text-[#64748B]">{ob.authority}</span>
+                      <span className="font-semibold text-ink block">{ob.title}</span>
+                      <span className="text-[11px] text-ink-2">{ob.authority}</span>
                     </div>
                     <div className="text-end">
-                      <span className="rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-[#B45309] border border-amber-200">
+                      <span className="rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-warning border border-amber-200">
                         Due: {ob.next_due_on ? String(ob.next_due_on).slice(0, 10) : 'Pending'}
                       </span>
                     </div>
@@ -250,7 +250,7 @@ export function RiskAndDataQuality({ ops, months, asOf }: Props) {
                 ))}
               </ul>
             ) : (
-              <p className="text-[12px] text-[#64748B] bg-[#F7F9FC] rounded-lg p-2.5 border border-[#E2E8F0]">
+              <p className="text-[12px] text-ink-2 bg-canvas rounded-lg p-2.5 border border-line">
                 No pending compliance obligations due in the next 45 days.
               </p>
             )}

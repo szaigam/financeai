@@ -303,7 +303,7 @@ function Aging({ ledger }: { ledger: any }) {
               </span>
             </div>
             <div className="text-[22px] font-extrabold text-slate-900 tracking-tight font-mono">
-              <Money value={data.totals?.[data.buckets?.[0]] ?? '0.00'} />
+              <Money value={data.totals?.[data.buckets?.[0]] ?? null} />
             </div>
             <p className="mt-1 text-[11px] text-emerald-600 truncate">Within standard payment terms</p>
           </div>

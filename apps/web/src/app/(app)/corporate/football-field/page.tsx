@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  ArrowDown, ArrowUp, BarChart3, Building2, Calculator, Check, Download, Gauge, HelpCircle, Info, Layers, Lightbulb, MoreHorizontal, RotateCw, Ruler, Scale, SlidersHorizontal, Sparkles, Target, TrendingUp, Users, type LucideIcon,
+  ArrowDown, ArrowUp, BarChart3, Building2, Calculator, Check, Download, Gauge, HelpCircle, Info, Layers, Lightbulb, RotateCw, Ruler, Scale, SlidersHorizontal, Sparkles, Target, TrendingUp, Users, type LucideIcon,
 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
@@ -10,10 +10,11 @@ import { Suspense, useState } from 'react';
 import { Chart, SERIES_COLORS } from '@/components/chart';
 import { pct, RangeBar, Rows, signedPct, Takeaways, times } from '@/components/corporate/figures';
 import { Metric, Panel, useMoney } from '@/components/finance';
-import { Card, Drawer, EmptyState, ErrorState, Field, FormError, Skeleton } from '@/components/ui';
+import { Card, Drawer, EmptyState, ErrorState, Field, FormError, PageHeader, Skeleton, ToolbarSelect } from '@/components/ui';
 import { api } from '@/lib/api';
 import { canonical } from '@/lib/routes';
 import { useWorkspace } from '@/lib/context';
+import { CHART_TOKENS } from '@/lib/chart-theme';
 
 const OFFER: Record<string, { label: string; tone: string; text: string }> = {
   BELOW: { label: 'Below range', tone: 'bg-positive-soft text-positive', text: 'The deal value is below the low end of the blended range.' },
@@ -83,47 +84,23 @@ function Summary() {
 
   return (
     <>
-      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
-        <div className="flex items-start gap-3.5">
-          <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-blue-50/90 text-[#2563eb] border border-blue-100/70 shadow-2xs">
-            <Layers size={22} aria-hidden />
-          </span>
-          <div>
-            <div className="mb-1 text-[12px] font-medium text-slate-500">
-              Investment Banking / Valuation / Valuation Summary
-            </div>
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900">Valuation Summary</h1>
-            <p className="mt-0.5 text-[13px] text-slate-500">
-              Consolidated view of business valuation using multiple methodologies with key outputs and recommendations.
-            </p>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1 text-[13px] shadow-xs">
-            <span className="text-slate-500 font-medium">Deal</span>
-            <select
-              className="bg-transparent font-semibold text-slate-800 outline-none cursor-pointer"
-              value={dealId ?? ''}
-              onChange={(e) => router.replace(e.target.value ? `${path}?deal=${e.target.value}` : path, { scroll: false })}
-            >
+      <PageHeader
+        title="Valuation"
+        icon={Layers}
+        actions={(
+          <>
+            <ToolbarSelect label="Deal" value={dealId ?? ''} onChange={(v) => router.replace(v ? `${path}?deal=${v}` : path, { scroll: false })}>
               <option value="">All deals</option>
               {deals.data?.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-            </select>
-          </div>
-          <button className="btn h-9 px-2.5 rounded-xl border-slate-200 text-slate-500 hover:text-slate-800" aria-label="More options">
-            <MoreHorizontal size={16} />
-          </button>
-          <button
-            className="btn btn-primary h-9 rounded-xl px-4 font-semibold shadow-sm"
-            onClick={() => summary.refetch()}
-          >
-            <RotateCw size={15} aria-hidden />
-            Recalculate
-          </button>
-        </div>
-      </div>
+            </ToolbarSelect>
+            <button className="btn btn-primary" onClick={() => summary.refetch()}>
+              <RotateCw size={15} aria-hidden /> Recalculate
+            </button>
+          </>
+        )}
+      />
       <nav aria-label="Valuation methods" className="mb-4 flex gap-2 overflow-x-auto border-b border-slate-200/80">
-        <span aria-current="page" className="whitespace-nowrap border-b-2 border-[#2563eb] px-3.5 py-2.5 text-[14px] font-semibold text-[#2563eb]">
+        <span aria-current="page" className="whitespace-nowrap border-b-2 border-accent px-3.5 py-2.5 text-[14px] font-semibold text-accent">
           Summary
         </span>
         {[
@@ -180,7 +157,7 @@ function Summary() {
                     {methods.map((m) => (
                       <tr key={m.id}>
                         <td>
-                          <span className="rounded-full bg-blue-50 border border-blue-200/60 px-2.5 py-0.5 text-[11px] font-bold text-[#2563eb]">{m.method}</span>
+                          <span className="rounded-full bg-blue-50 border border-blue-200/60 px-2.5 py-0.5 text-[11px] font-bold text-accent">{m.method}</span>
                           <span className="ms-2 text-[12px] text-slate-500 font-medium">{m.name}</span>
                         </td>
                         <td className="num tabular font-medium">{money.full(m.enterprise_value)}</td>
@@ -189,7 +166,7 @@ function Summary() {
                         <td className="num tabular font-medium">{money.full(m.weighted_enterprise_value)}</td>
                       </tr>
                     ))}
-                    <tr className="bg-blue-50/70 font-bold text-[#2563eb]">
+                    <tr className="bg-blue-50/70 font-bold text-accent">
                       <td>Blended Valuation (Recommended)</td>
                       <td className="num tabular">{money.full(b.blended.enterprise_value)}</td>
                       <td className="num tabular">{money.full(b.blended.equity_value)}</td>
@@ -204,7 +181,7 @@ function Summary() {
             <Panel title="Valuation Range" icon={Ruler} info="Each method's own range, as enterprise value, weighted like the central values.">
               <RangeBar low={b.blended.low} mid={b.blended.enterprise_value} high={b.blended.high} format={(v) => money.compact(Number(v))} midLabel="Recommended" />
               <div className="mt-3.5 flex items-start gap-2 rounded-xl bg-slate-50 border border-slate-100 p-3 text-[12px] text-slate-600">
-                <Info size={16} className="mt-0.5 shrink-0 text-[#2563eb]" aria-hidden />
+                <Info size={16} className="mt-0.5 shrink-0 text-accent" aria-hidden />
                 <span>
                   The implied enterprise value of {money.compact(Number(b.blended.enterprise_value))} is based on a weighted average of DCF, comparable company and precedent transaction methods.
                 </span>
@@ -232,7 +209,7 @@ function Summary() {
             <Panel title="EV/EBITDA Multiple Comparison" icon={BarChart3} info="The blended value over the target's EBITDA, against the medians and average of the saved peer and transaction sets.">
               {comparison.length ? (
                 <Chart labels={comparison.map(([l]) => l)} height={220} format={(v) => `${v.toFixed(1)}x`} summary="Implied EV/EBITDA against peer and transaction multiples."
-                  series={[{ name: 'EV / EBITDA', type: 'bar', color: '#2563eb', values: comparison.map(([, v]) => Number(v)) }]} tooltipValue={(_, i) => times(comparison[i]![1])} />
+                  series={[{ name: 'EV / EBITDA', type: 'bar', color: CHART_TOKENS.accent, values: comparison.map(([, v]) => Number(v)) }]} tooltipValue={(_, i) => times(comparison[i]![1])} />
               ) : <EmptyState title="No multiples to compare">Enter the target's EBITDA in a comparable companies model.</EmptyState>}
             </Panel>
 
@@ -296,7 +273,7 @@ function Summary() {
                             return (
                               <td key={c} className={`${c ? 'num tabular' : 'font-semibold text-slate-700'}`}>
                                 {isMidCell ? (
-                                  <span className="inline-block rounded-lg bg-[#2563eb] px-2 py-0.5 font-bold text-white shadow-xs">
+                                  <span className="inline-block rounded-lg bg-accent px-2 py-0.5 font-bold text-white shadow-xs">
                                     {money.compact(Number(cell))}
                                   </span>
                                 ) : c === 0 ? `${cell}%` : cell === null ? 'n/a' : money.compact(Number(cell))}
@@ -348,9 +325,9 @@ function Summary() {
                   <Link
                     key={label}
                     href={withDeal(href)}
-                    className="flex items-center gap-2.5 rounded-xl border border-slate-200/80 bg-white p-3 font-semibold text-slate-700 transition-all hover:border-[#2563eb] hover:text-[#2563eb] hover:shadow-xs"
+                    className="flex items-center gap-2.5 rounded-xl border border-slate-200/80 bg-white p-3 font-semibold text-slate-700 transition-all hover:border-accent hover:text-accent hover:shadow-xs"
                   >
-                    <Icon size={16} className="text-[#2563eb]" aria-hidden />
+                    <Icon size={16} className="text-accent" aria-hidden />
                     <span className="truncate">{label}</span>
                   </Link>
                 ))}

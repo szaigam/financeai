@@ -109,6 +109,9 @@ describe('analysis', () => {
     const r = ok(await checker.get(`/analysis/working-capital?entityId=${w.entityId}&periodId=${w.period['2026-03']}&view=ytd`));
     assert.equal(r.receivables_check.reconciled, true);
     assert.equal(r.payables_check.reconciled, true);
+    // The tie-out names the control account it was checked against (the AR_CONTROL / AP_CONTROL roles).
+    assert.ok(r.receivables_check.control_account?.code, 'receivables control account');
+    assert.ok(r.payables_check.control_account?.code, 'payables control account');
     assert.ok(r.ratios.every((x: any) => x.category_code === 'WORKING_CAPITAL'));
   });
 

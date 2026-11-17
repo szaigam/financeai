@@ -32,10 +32,10 @@ function SignIn({ onDone }: { onDone: () => void }) {
     }
   };
   return (
-    <main className="grid min-h-screen place-items-center bg-[#f7f9fc] p-4">
+    <main className="grid min-h-screen place-items-center bg-canvas p-4">
       <form onSubmit={submit} className="grid w-full max-w-md gap-4 rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
         <div className="flex items-center gap-3">
-          <span className="flex size-10 items-center justify-center rounded-xl bg-[#163a5f] text-base font-bold text-white shadow-xs">F</span>
+          <span className="flex size-10 items-center justify-center rounded-xl bg-navy text-base font-bold text-white shadow-xs">F</span>
           <div>
             <h1 className="text-xl font-bold tracking-tight text-slate-900">Platform Operator Console</h1>
             <p className="text-[12px] font-medium text-slate-500">Super Admin & Platform Control Center</p>
@@ -567,10 +567,10 @@ export function OperatorConsole() {
     none: <p className="text-[13px] text-ink-2">Your Super Admin role has no screens. Ask a Super Admin to change it.</p>,
   };
   return (
-    <div className="flex min-h-screen bg-[#f7f9fc] max-lg:flex-col">
-      <aside className="border-e border-[#163a5f]/60 bg-[#0f2744] text-white p-3.5 lg:sticky lg:top-0 lg:h-screen lg:w-64 lg:shrink-0 lg:overflow-y-auto">
+    <div className="flex min-h-screen bg-canvas max-lg:flex-col">
+      <aside className="border-e border-navy/60 bg-navy-dark text-white p-3.5 lg:sticky lg:top-0 lg:h-screen lg:w-64 lg:shrink-0 lg:overflow-y-auto">
         <div className="flex items-center gap-2.5 px-2 py-2 mb-3 border-b border-white/10">
-          <span className="flex size-8 items-center justify-center rounded-lg bg-[#2563eb] text-sm font-bold text-white shadow-xs">F</span>
+          <span className="flex size-8 items-center justify-center rounded-lg bg-accent text-sm font-bold text-white shadow-xs">F</span>
           <div>
             <p className="text-[14px] font-bold tracking-tight text-white leading-tight">FinanceAI</p>
             <p className="text-[10.5px] font-medium text-slate-400">Super Admin Console</p>
@@ -588,7 +588,7 @@ export function OperatorConsole() {
                     onClick={() => setTab(key)}
                     className={`block w-full rounded-lg px-2.5 py-1.5 text-start text-[13px] transition-colors max-lg:w-auto ${
                       tab === key
-                        ? 'bg-[#2563eb] font-semibold text-white shadow-xs'
+                        ? 'bg-accent font-semibold text-white shadow-xs'
                         : 'text-slate-300 hover:bg-white/10 hover:text-white'
                     }`}
                   >
@@ -617,7 +617,7 @@ export function OperatorConsole() {
               <ArrowUpRight size={12} className="text-slate-400" />
             </Link>
             <div className="flex items-center gap-2">
-              <span className="flex size-7 items-center justify-center rounded-full bg-[#2563eb] text-[11px] font-bold text-white">
+              <span className="flex size-7 items-center justify-center rounded-full bg-accent text-[11px] font-bold text-white">
                 {me.data.name?.slice(0, 2).toUpperCase()}
               </span>
               <span className="font-semibold text-slate-900">{me.data.name}</span>

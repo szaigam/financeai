@@ -27,6 +27,7 @@ import { Panel, Segmented, useMoney } from '@/components/finance';
 import { Explain, Money } from '@/components/ui';
 import { formatMoney } from '@/lib/api';
 import { useWorkspace } from '@/lib/context';
+import { CHART_TOKENS, SERIES_PALETTE } from '@/lib/chart-theme';
 
 interface Props {
   trend: {
@@ -68,19 +69,19 @@ export function PerformanceAnalytics({
       name: 'Revenue',
       type: 'bar',
       values: revRows.map((r) => (r.revenue === null ? null : Number(r.revenue))),
-      color: '#2563EB',
+      color: CHART_TOKENS.accent,
     },
     {
       name: 'Gross Profit',
       type: 'line',
       values: revRows.map((r) => (r.gross_profit === null ? null : Number(r.gross_profit))),
-      color: '#15803D',
+      color: CHART_TOKENS.positive,
     },
     {
       name: 'EBITDA',
       type: 'line',
       values: revRows.map((r) => (r.ebitda === null ? null : Number(r.ebitda))),
-      color: '#7C3AED',
+      color: SERIES_PALETTE[2],
     },
   ], [revRows]);
 
@@ -118,11 +119,11 @@ export function PerformanceAnalytics({
   const comp = expenseAnalytics?.composition ?? {};
   const totalExp = Number(comp.total_expenses ?? 0);
   const expenseCategories = useMemo(() => [
-    { key: 'cogs', label: 'Cost of Goods Sold', value: Number(comp.cogs ?? 0), color: '#3B82F6' },
-    { key: 'operating_expenses', label: 'Operating Expenses (OPEX)', value: Number(comp.operating_expenses ?? 0), color: '#8B5CF6' },
-    { key: 'depreciation', label: 'Depreciation & Amort.', value: Number(comp.depreciation ?? 0), color: '#F59E0B' },
-    { key: 'finance_cost', label: 'Finance Costs', value: Number(comp.finance_cost ?? 0), color: '#EC4899' },
-    { key: 'income_tax', label: 'Income Tax', value: Number(comp.income_tax ?? 0), color: '#10B981' },
+    { key: 'cogs', label: 'Cost of Goods Sold', value: Number(comp.cogs ?? 0), color: SERIES_PALETTE[0] },
+    { key: 'operating_expenses', label: 'Operating Expenses (OPEX)', value: Number(comp.operating_expenses ?? 0), color: SERIES_PALETTE[2] },
+    { key: 'depreciation', label: 'Depreciation & Amort.', value: Number(comp.depreciation ?? 0), color: SERIES_PALETTE[4] },
+    { key: 'finance_cost', label: 'Finance Costs', value: Number(comp.finance_cost ?? 0), color: SERIES_PALETTE[6] },
+    { key: 'income_tax', label: 'Income Tax', value: Number(comp.income_tax ?? 0), color: SERIES_PALETTE[1] },
   ].filter((c) => c.value > 0), [comp]);
 
   // Treemap data for expenses
@@ -177,16 +178,16 @@ export function PerformanceAnalytics({
     if (negative.length) return { available: false as const, reason: `Not drawn: ${negative.join(', ')} is negative in this period, which a flow diagram cannot show truthfully. The waterfall view shows it.`, nodes: [], links: [] };
 
     const nodes = [
-      { name: 'Net Revenue', itemStyle: { color: '#2563EB' } },
-      { name: 'Cost of Goods Sold', itemStyle: { color: '#B91C1C' } },
-      { name: 'Gross Profit', itemStyle: { color: '#15803D' } },
-      { name: 'Operating Expenses', itemStyle: { color: '#EA580C' } },
-      { name: 'EBITDA', itemStyle: { color: '#7C3AED' } },
-      { name: 'Depreciation & Amort.', itemStyle: { color: '#D97706' } },
-      { name: 'Operating Profit (EBIT)', itemStyle: { color: '#0D9488' } },
-      { name: 'Finance Costs', itemStyle: { color: '#DC2626' } },
-      { name: 'Income Tax', itemStyle: { color: '#E11D48' } },
-      { name: 'Net Profit', itemStyle: { color: '#16A34A' } },
+      { name: 'Net Revenue', itemStyle: { color: CHART_TOKENS.accent } },
+      { name: 'Cost of Goods Sold', itemStyle: { color: CHART_TOKENS.negative } },
+      { name: 'Gross Profit', itemStyle: { color: CHART_TOKENS.positive } },
+      { name: 'Operating Expenses', itemStyle: { color: CHART_TOKENS.warning } },
+      { name: 'EBITDA', itemStyle: { color: SERIES_PALETTE[2] } },
+      { name: 'Depreciation & Amort.', itemStyle: { color: SERIES_PALETTE[5] } },
+      { name: 'Operating Profit (EBIT)', itemStyle: { color: CHART_TOKENS.teal } },
+      { name: 'Finance Costs', itemStyle: { color: SERIES_PALETTE[6] } },
+      { name: 'Income Tax', itemStyle: { color: SERIES_PALETTE[7] } },
+      { name: 'Net Profit', itemStyle: { color: CHART_TOKENS.navy } },
     ];
     const s = steps as Record<keyof typeof steps, number>;
     const links = [
@@ -239,27 +240,27 @@ export function PerformanceAnalytics({
       >
         {/* Revenue Decomposition Highlights */}
         <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
-          <div className="rounded-xl border border-[#E2E8F0] bg-[#F7F9FC] p-2.5">
-            <span className="text-[11px] font-semibold text-[#64748B]">Gross Revenue</span>
-            <p className="text-[14px] font-bold text-[#172B4D] tabular mt-0.5">
+          <div className="rounded-xl border border-line bg-canvas p-2.5">
+            <span className="text-[11px] font-semibold text-ink-2">Gross Revenue</span>
+            <p className="text-[14px] font-bold text-ink tabular mt-0.5">
               <Money value={current.gross_revenue ?? current.revenue} />
             </p>
           </div>
-          <div className="rounded-xl border border-[#E2E8F0] bg-[#F7F9FC] p-2.5">
-            <span className="text-[11px] font-semibold text-[#64748B]">Sales Deductions</span>
-            <p className="text-[14px] font-bold text-[#B91C1C] tabular mt-0.5">
+          <div className="rounded-xl border border-line bg-canvas p-2.5">
+            <span className="text-[11px] font-semibold text-ink-2">Sales Deductions</span>
+            <p className="text-[14px] font-bold text-negative tabular mt-0.5">
               <Money value={current.sales_deductions ?? null} signed />
             </p>
           </div>
-          <div className="rounded-xl border border-[#E2E8F0] bg-[#F7F9FC] p-2.5">
-            <span className="text-[11px] font-semibold text-[#64748B]">Net Revenue</span>
-            <p className="text-[14px] font-bold text-[#2563EB] tabular mt-0.5">
+          <div className="rounded-xl border border-line bg-canvas p-2.5">
+            <span className="text-[11px] font-semibold text-ink-2">Net Revenue</span>
+            <p className="text-[14px] font-bold text-accent tabular mt-0.5">
               <Money value={current.net_revenue ?? current.revenue} />
             </p>
           </div>
-          <div className="rounded-xl border border-[#E2E8F0] bg-[#F7F9FC] p-2.5">
-            <span className="text-[11px] font-semibold text-[#64748B]">Gross Profit</span>
-            <p className="text-[14px] font-bold text-[#15803D] tabular mt-0.5">
+          <div className="rounded-xl border border-line bg-canvas p-2.5">
+            <span className="text-[11px] font-semibold text-ink-2">Gross Profit</span>
+            <p className="text-[14px] font-bold text-positive tabular mt-0.5">
               <Money value={current.gross_profit} />
             </p>
           </div>
@@ -310,12 +311,12 @@ export function PerformanceAnalytics({
               data={waterfall}
               height={220}
             />
-            <div className="mt-2 flex flex-wrap items-center justify-between text-[11px] text-[#64748B] border-t border-[#E2E8F0] pt-2">
+            <div className="mt-2 flex flex-wrap items-center justify-between text-[11px] text-ink-2 border-t border-line pt-2">
               <span>Operating Leverage: <b>{operatingLeverage ? `${operatingLeverage}x` : 'n/a'}</b></span>
               <div className="flex items-center gap-3">
-                <span className="flex items-center gap-1"><span className="size-2 rounded-full bg-[#163A5F]" /> Totals</span>
-                <span className="flex items-center gap-1"><span className="size-2 rounded-full bg-[#B91C1C]" /> Deductions</span>
-                <span className="flex items-center gap-1"><span className="size-2 rounded-full bg-[#15803D]" /> Increments</span>
+                <span className="flex items-center gap-1"><span className="size-2 rounded-full bg-navy" /> Totals</span>
+                <span className="flex items-center gap-1"><span className="size-2 rounded-full bg-negative" /> Deductions</span>
+                <span className="flex items-center gap-1"><span className="size-2 rounded-full bg-positive" /> Increments</span>
               </div>
             </div>
           </div>
@@ -331,25 +332,25 @@ export function PerformanceAnalytics({
           /* Margins Summary View */
           <div className="space-y-3 pt-1">
             {[
-              { key: 'gross_margin', label: 'Gross Profit Margin', color: '#2563EB' },
-              { key: 'ebitda_margin', label: 'EBITDA Margin', color: '#7C3AED' },
-              { key: 'ebit_margin', label: 'Operating (EBIT) Margin', color: '#0D9488' },
-              { key: 'net_margin', label: 'Net Profit Margin', color: '#15803D' },
+              { key: 'gross_margin', label: 'Gross Profit Margin', color: CHART_TOKENS.accent },
+              { key: 'ebitda_margin', label: 'EBITDA Margin', color: SERIES_PALETTE[2] },
+              { key: 'ebit_margin', label: 'Operating (EBIT) Margin', color: CHART_TOKENS.teal },
+              { key: 'net_margin', label: 'Net Profit Margin', color: CHART_TOKENS.positive },
             ].map(({ key, label, color }) => {
               const m = margins[key];
               const val = m?.value ? Number(m.value) : null;
               return (
-                <div key={key} className="flex items-center justify-between rounded-xl border border-[#E2E8F0] p-3 bg-white">
+                <div key={key} className="flex items-center justify-between rounded-xl border border-line p-3 bg-white">
                   <div className="flex items-center gap-2">
                     <span className="size-3 rounded-full" style={{ background: color }} />
-                    <span className="text-[13px] font-semibold text-[#172B4D]">{label}</span>
+                    <span className="text-[13px] font-semibold text-ink">{label}</span>
                   </div>
                   <div className="text-end">
-                    <span className="text-[15px] font-bold text-[#172B4D] tabular">
+                    <span className="text-[15px] font-bold text-ink tabular">
                       {val !== null ? `${val.toFixed(2)}%` : '—'}
                     </span>
                     {m?.change_pp && (
-                      <span className={`block text-[11px] ${m.change_pp.startsWith('-') ? 'text-[#B91C1C]' : 'text-[#15803D]'}`}>
+                      <span className={`block text-[11px] ${m.change_pp.startsWith('-') ? 'text-negative' : 'text-positive'}`}>
                         {m.change_pp.startsWith('-') ? '' : '+'}{m.change_pp} pp vs {previousLabel}
                       </span>
                     )}
@@ -385,7 +386,7 @@ export function PerformanceAnalytics({
               <div className="flex flex-wrap items-center gap-6">
                 {/* Stacked Progress Bar */}
                 <div className="w-full">
-                  <div className="h-4 w-full overflow-hidden rounded-full bg-[#E2E8F0] flex">
+                  <div className="h-4 w-full overflow-hidden rounded-full bg-line flex">
                     {expenseCategories.map((cat) => {
                       const pct = totalExp > 0 ? (cat.value / totalExp) * 100 : 0;
                       return (
@@ -405,15 +406,15 @@ export function PerformanceAnalytics({
                   {expenseCategories.map((cat) => {
                     const pct = totalExp > 0 ? (cat.value / totalExp) * 100 : 0;
                     return (
-                      <div key={cat.key} className="rounded-xl border border-[#E2E8F0] bg-white p-3 shadow-2xs">
+                      <div key={cat.key} className="rounded-xl border border-line bg-white p-3 shadow-2xs">
                         <div className="flex items-center gap-2">
                           <span className="size-2.5 rounded-full" style={{ background: cat.color }} />
-                          <span className="truncate text-[11px] font-medium text-[#64748B]">{cat.label}</span>
+                          <span className="truncate text-[11px] font-medium text-ink-2">{cat.label}</span>
                         </div>
-                        <p className="mt-1 text-[16px] font-bold text-[#172B4D] tabular">
+                        <p className="mt-1 text-[16px] font-bold text-ink tabular">
                           <Money value={String(cat.value)} />
                         </p>
-                        <span className="text-[11px] text-[#64748B]">{pct.toFixed(1)}% of total</span>
+                        <span className="text-[11px] text-ink-2">{pct.toFixed(1)}% of total</span>
                       </div>
                     );
                   })}
@@ -445,21 +446,21 @@ export function PerformanceAnalytics({
                     const pct = totalExp > 0 ? (amt / totalExp) * 100 : 0;
                     return (
                       <tr key={acc.account_id}>
-                        <td className="font-mono text-[12px] text-[#64748B]">{acc.code}</td>
-                        <td className="font-semibold text-[#172B4D]">{acc.name}</td>
+                        <td className="font-mono text-[12px] text-ink-2">{acc.code}</td>
+                        <td className="font-semibold text-ink">{acc.name}</td>
                         <td>
-                          <span className="rounded-full bg-[#E2E8F0] px-2 py-0.5 text-[10px] font-semibold text-[#64748B]">
+                          <span className="rounded-full bg-line px-2 py-0.5 text-[10px] font-semibold text-ink-2">
                             {acc.section}
                           </span>
                         </td>
-                        <td className="num font-bold text-[#172B4D]">
+                        <td className="num font-bold text-ink">
                           <Money value={acc.amount} />
                         </td>
-                        <td className="num text-[12px] text-[#64748B] tabular">{pct.toFixed(1)}%</td>
+                        <td className="num text-[12px] text-ink-2 tabular">{pct.toFixed(1)}%</td>
                         <td>
                           <Link
                             href={`/accounts/ledger?accountId=${acc.account_id}`}
-                            className="text-[12px] font-semibold text-[#2563EB] hover:underline"
+                            className="text-[12px] font-semibold text-accent hover:underline"
                           >
                             Ledger
                           </Link>

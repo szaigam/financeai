@@ -24,6 +24,7 @@ export interface WorkingCapitalMeasures {
   payables?: string | number | null;
   revenue?: string | number | null;
   cogs?: string | number | null;
+  other_current_assets?: string | number | null;
   [key: string]: any;
 }
 
@@ -123,11 +124,11 @@ export function splitCurrencyAmount(
 ): { currency: string; numberStr: string; isNegative: boolean } {
   const code = currency || '';
   if (val === null || val === undefined || val === '') {
-    return { currency: code, numberStr: '0.00', isNegative: false };
+    return { currency: '', numberStr: '—', isNegative: false };
   }
   const n = typeof val === 'number' ? val : Number(String(val).replace(/,/g, ''));
   if (isNaN(n)) {
-    return { currency: code, numberStr: '0.00', isNegative: false };
+    return { currency: '', numberStr: '—', isNegative: false };
   }
   const isNegative = n < 0;
   const numberStr = Math.abs(n).toLocaleString('en-US', {
@@ -142,9 +143,9 @@ export function formatShortCurrency(
   val: string | number | null | undefined,
   currency?: string
 ): string {
-  if (val === null || val === undefined || val === '') return '0.00';
+  if (val === null || val === undefined || val === '') return '—';
   const n = typeof val === 'number' ? val : Number(String(val).replace(/,/g, ''));
-  if (isNaN(n)) return '0.00';
+  if (isNaN(n)) return '—';
   const prefix = currency ? `${currency} ` : '';
   const abs = Math.abs(n);
   let formatted = '';
@@ -162,9 +163,9 @@ export function formatShortCurrency(
 
 /** Formats a raw number or string with strict 2-decimal precision. */
 export function formatTwoDecimal(val: string | number | null | undefined, suffix: string = ''): string {
-  if (val === null || val === undefined || val === '') return '0.00' + suffix;
+  if (val === null || val === undefined || val === '') return '—';
   const n = typeof val === 'number' ? val : Number(String(val).replace(/,/g, ''));
-  if (isNaN(n)) return '0.00' + suffix;
+  if (isNaN(n)) return '—';
   return `${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${suffix}`;
 }
 

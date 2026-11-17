@@ -1,7 +1,7 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, Trash2 } from 'lucide-react';
+import { Database, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Card, EmptyState, ErrorState, Field, FormError, Skeleton } from '@/components/ui';
 import { api, formatDate, formatMoney } from '@/lib/api';
@@ -9,7 +9,7 @@ import { useWorkspace } from '@/lib/context';
 
 interface FormField {
   key: string; label: string; type: 'percent' | 'amount' | 'number' | 'series' | 'text' | 'choice' | 'rows';
-  hint?: string; optional?: boolean; options?: { value: string; label: string }[]; columns?: { key: string; label: string }[];
+  hint?: string; optional?: boolean; /** Where the company's own figure comes from (model_kinds.fields_json). */ source?: string; options?: { value: string; label: string }[]; columns?: { key: string; label: string }[];
 }
 export interface ModelKind { code: string; label: string; description: string; is_valuation: boolean; fields: FormField[] }
 type Values = Record<string, any>;
@@ -82,7 +82,7 @@ export function ModelResult({ result }: { result: any }) {
 
 /** A model type's whole workspace. The form comes from its row in model_kinds and the result from the engine, so every type uses this one screen. */
 export function ModelWorkspace({ kind, dealId = null, initialId = null, onSaved }: { kind: ModelKind; dealId?: string | null; initialId?: string | null; onSaved?: (id: string) => void }) {
-  const { entity, user, can } = useWorkspace();
+  const { entity, period, user, can } = useWorkspace();
   const client = useQueryClient();
   const scope = dealId ? `&dealId=${dealId}` : '';
   const models = useQuery<any[]>({ queryKey: ['models', entity.id, kind.code, dealId], queryFn: () => api(`/corporate/models?entityId=${entity.id}&kind=${kind.code}${scope}`) });
@@ -104,6 +104,13 @@ export function ModelWorkspace({ kind, dealId = null, initialId = null, onSaved 
       : api('/corporate/models', { method: 'POST', body: { entityId: entity.id, kind: kind.code, name, assumptions: values, dealId } })),
     onSuccess: (r) => { setShown(r.result); setNote(''); if (r.id) setSelected(r.id); refresh(); onSaved?.(r.id ?? selected); },
   });
+  // The fields this model can take from the company's ledger and assumptions; the engine fills them, or says why not.
+  const sourced = kind.fields.filter((f) => f.source);
+  const fill = useMutation<any>({
+    mutationFn: () => api('/corporate/models/prefill', { method: 'POST', body: { entityId: entity.id, periodId: period?.id, kind: kind.code } }),
+    onSuccess: (r) => setValues((v) => ({ ...v, ...r.values })),
+  });
+  const filled = fill.data ? Object.keys(fill.data.values).map((k) => kind.fields.find((f) => f.key === k)?.label ?? k) : [];
   const startNew = () => { setSelected(null); setValues({}); setShown(null); setName(''); };
   const editable = can('corporate.edit');
   return (
@@ -111,6 +118,21 @@ export function ModelWorkspace({ kind, dealId = null, initialId = null, onSaved 
       <div>
         <Card title="Assumptions" className="mb-4">
           <form onSubmit={(e) => { e.preventDefault(); calculate.mutate(); }}>
+            {sourced.length > 0 && period && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-canvas px-4 py-3 text-[13px]">
+                <span className="text-ink-2">{sourced.length} of these figures can come from {entity.name}'s ledger and settings (twelve months to {period.name}).</span>
+                <button type="button" className="btn" disabled={fill.isPending} onClick={() => fill.mutate()}>
+                  <Database size={14} aria-hidden /> {fill.isPending ? 'Reading the ledger…' : `Fill from ${entity.name}`}
+                </button>
+                {fill.data && (
+                  <div role="status" className="w-full space-y-1 text-[12px]">
+                    {filled.length > 0 && <p className="text-positive">Filled from the company: {filled.join(', ')}. Check them before calculating.</p>}
+                    {fill.data.missing.map((m: any) => <p key={m.key} className="text-warning">{m.label}: not filled, {m.reason}.</p>)}
+                  </div>
+                )}
+                <FormError error={fill.error} />
+              </div>
+            )}
             <ModelForm kind={kind} values={values} onChange={setValues} />
             <div className="flex flex-wrap items-end gap-2 border-t border-line p-4">
               <button className="btn btn-primary" disabled={calculate.isPending}>{calculate.isPending ? 'Calculating…' : 'Calculate'}</button>

@@ -1366,3 +1366,74 @@ def run_model(req: ModelRequest) -> dict:
         return {"valid": False, "message": str(exc)}
     except (DivisionByZero, InvalidOperation):
         return {"valid": False, "message": "These assumptions divide by zero, so no result exists."}
+
+
+# Figures a model's form can take from the company. A field names its source in model_kinds.fields_json:
+#   "measure:<key>"     a ledger measure for the range (revenue, ebitda, net_income, total_debt, net_debt, ...)
+#   "assumption:<col>"  a company assumption (entity_financial_assumptions); fractions become percentages for % fields
+#   "derived:<name>"    a rate worked out here from the two (below)
+# A source with no figure is reported as missing with the reason; nothing is filled with zero.
+def _effective_tax_rate(m: dict, a: dict) -> tuple[Decimal | None, str]:
+    pbt, tax = m.get("profit_before_tax"), m.get("tax")
+    if pbt is None or tax is None:
+        return None, "profit before tax or tax is not available"
+    if pbt <= ZERO:
+        return None, "no profit before tax, so no effective tax rate"
+    return tax / pbt * HUNDRED, ""
+
+
+def _cost_of_debt(m: dict, a: dict) -> tuple[Decimal | None, str]:
+    debt, interest = m.get("total_debt"), m.get("finance_cost")
+    if debt is None or interest is None:
+        return None, "debt or finance costs are not available"
+    if debt == ZERO:
+        return None, "no debt is recorded, so its cost cannot be read from the ledger"
+    return interest / debt * HUNDRED, ""
+
+
+def _market_capitalisation(m: dict, a: dict) -> tuple[Decimal | None, str]:
+    price, shares = a.get("share_price"), a.get("shares_outstanding")
+    if price is None or shares is None:
+        return None, "share price or shares outstanding is not set for the company"
+    return price * shares, ""
+
+
+DERIVED = {"effective_tax_rate": _effective_tax_rate, "cost_of_debt": _cost_of_debt, "market_capitalisation": _market_capitalisation}
+
+
+class PrefillRequest(BaseModel):
+    measures: dict[str, Decimal | None]
+    assumptions: dict[str, Decimal | None]
+    fields: list[dict[str, Any]]
+
+
+@router.post("/v1/corporate/prefill")
+def prefill(req: PrefillRequest) -> dict:
+    """Values for the form fields that name a source, from the company's ledger measures and assumptions."""
+    m, a = req.measures, req.assumptions
+    values: dict[str, str] = {}
+    missing: list[dict[str, str]] = []
+    for f in req.fields:
+        source = f.get("source")
+        if not source:
+            continue
+        kind, _, name = str(source).partition(":")
+        reason = ""
+        if kind == "measure":
+            value = m.get(name)
+            reason = "" if value is not None else f"{name.replace('_', ' ')} is not available from the ledger"
+        elif kind == "assumption":
+            value = a.get(name)
+            if value is None:
+                reason = f"{name.replace('_', ' ')} is not set in the company's assumptions"
+            elif f.get("type") == "percent":
+                value = value * HUNDRED
+        elif kind == "derived" and name in DERIVED:
+            value, reason = DERIVED[name](m, a)
+        else:
+            value, reason = None, f"unknown source {source}"
+        if value is None:
+            missing.append({"key": f["key"], "label": f.get("label", f["key"]), "reason": reason})
+        else:
+            values[f["key"]] = format(quantize(value, 4).normalize(), "f")
+    return {"values": values, "missing": missing}

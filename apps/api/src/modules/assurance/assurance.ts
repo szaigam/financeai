@@ -7,7 +7,7 @@ import { CalcClient } from '../../calc.js';
 import { DB, type Db, getSetting, type Queryable, timestamp } from '../../db/db.js';
 import { parse, patchOf } from '../../http.js';
 import { audit, canAccessEntity, controlAccount, loadEntity } from '../../ledger/entities.js';
-import { ledgerBalances } from '../../ledger/balances.js';
+import { AnalysisService } from '../treasury/analysis.js';
 import { amount, isoDate, JournalBody, type JournalHooks, JournalsService } from '../../ledger/journals.service.js';
 import { SubledgerService } from '../../subledger/subledger.service.js';
 
@@ -56,6 +56,7 @@ export class AssuranceService implements JournalHooks {
   constructor(
     @Inject(DB) private db: Db, @Inject(CalcClient) private calc: CalcClient,
     @Inject(JournalsService) private journals: JournalsService, @Inject(SubledgerService) private subledger: SubledgerService,
+    @Inject(AnalysisService) private analysis: AnalysisService,
   ) {
     journals.hooks.push(this);
   }
@@ -530,73 +531,22 @@ export class AssuranceService implements JournalHooks {
     return { ok: true };
   }
 
-  private async statementMetrics(actor: Actor, entityId: string, range: { from: string; to: string }, label: string, scheduledRepay: number | null) {
-    const signed = (r: any) => (r.normal_side === 'CREDIT' ? Number(r.credit) - Number(r.debit) : Number(r.debit) - Number(r.credit));
-    const [plRows, bsRows, [repaid]] = await Promise.all([
-      ledgerBalances(this.db, actor.tenantId, entityId, range),
-      ledgerBalances(this.db, actor.tenantId, entityId, { to: range.to }),
-      this.db.query(
-        `SELECT COALESCE(SUM(CASE WHEN kind = 'REPAYMENT' AND status = 'POSTED' AND txn_date BETWEEN ? AND ? THEN principal END), 0) AS total, COUNT(*) AS records
-         FROM debt_transactions WHERE entity_id = ?`,
-        [range.from, range.to, entityId],
-      ),
-    ]);
-    const sumPl = (sec: string) => plRows.filter((r) => r.statement === 'PL' && r.section === sec).reduce((s, r) => s + signed(r), 0);
-    const sumSub = (...subs: string[]) => bsRows.filter((r) => subs.includes(r.subtype)).reduce((s, r) => s + signed(r), 0);
-    const rev = sumPl('REVENUE');
-    const cogs = sumPl('COGS');
-    const opex = sumPl('OPEX');
-    const dep = sumPl('DEPRECIATION');
-    const otherInc = sumPl('OTHER_INCOME');
-    const fin = sumPl('FINANCE_COST');
-    const tax = sumPl('TAX');
-    const ebit = rev - cogs - opex - dep + otherInc;
-    const pbt = ebit - fin;
-    const ni = pbt - tax;
-    const cash = sumSub('CASH');
-    const sti = sumSub('SHORT_TERM_INVESTMENT');
-    const ar = sumSub('RECEIVABLES');
-    const inv = sumSub('INVENTORY');
-    const oca = sumSub('OTHER_CURRENT_ASSET');
-    const nca = sumSub('NON_CURRENT_ASSET');
-    const ca = cash + sti + ar + inv + oca;
-    const ta = ca + nca;
-    const ap = sumSub('PAYABLES');
-    const cl = ap + sumSub('SHORT_TERM_DEBT', 'OTHER_CURRENT_LIABILITY');
-    const ncl = sumSub('LONG_TERM_DEBT', 'OTHER_NON_CURRENT_LIABILITY');
-    const debt = bsRows.filter((r) => r.is_debt).reduce((s, r) => s + signed(r), 0);
-    const eq = sumSub('EQUITY');
-    const principalRepaid = Number(repaid?.records ?? 0) > 0
-      ? Number(repaid.total)
-      : (scheduledRepay !== null && scheduledRepay > 0 ? scheduledRepay : null);
-    return {
-      label,
-      pbt,
-      tax,
+  /** Statement figures for each range from the engine (AnalysisService.measures), named as the schedules expect. */
+  private async statementMetrics(actor: Actor, entityId: string, ranges: { range: { from: string; to: string }; label: string }[], scheduledRepay: string | null) {
+    const list = await this.analysis.measures(actor, entityId, ranges.map((r) => r.range), scheduledRepay);
+    return list.map((m, i) => ({
+      label: ranges[i].label,
+      pbt: m.profit_before_tax,
+      tax: m.tax,
       payload: {
-        label,
-        current_assets: String(ca),
-        current_liabilities: String(cl),
-        non_current_liabilities: String(ncl),
-        total_debt: String(debt),
-        total_equity: String(eq),
-        total_assets: String(ta),
-        revenue: String(rev),
-        cogs: String(cogs),
-        net_income: String(ni),
-        depreciation: String(dep),
-        interest_expense: String(fin),
-        ebit: String(ebit),
-        inventory: String(inv),
-        receivables: String(ar),
-        payables: String(ap),
-        short_term_investments: String(sti),
-        investment_income: String(otherInc),
-        principal_repaid: principalRepaid !== null ? String(principalRepaid) : null,
-        pp_and_e: String(nca),
-        cash_and_equivalents: String(cash),
+        label: ranges[i].label,
+        current_assets: m.current_assets, current_liabilities: m.current_liabilities, non_current_liabilities: m.non_current_liabilities,
+        total_debt: m.total_debt, total_equity: m.total_equity, total_assets: m.total_assets,
+        revenue: m.revenue, cogs: m.cogs, net_income: m.net_income, depreciation: m.depreciation, interest_expense: m.finance_cost, ebit: m.ebit,
+        inventory: m.inventory, receivables: m.receivables, payables: m.payables, short_term_investments: m.short_term_investments,
+        investment_income: m.other_income, principal_repaid: m.principal, pp_and_e: m.non_current_assets, cash_and_equivalents: m.cash,
       },
-    };
+    }));
   }
 
   /** R08: Schedule III Statutory 11 Ratios + >25% Explain Flag & Balance Sheet Abstract */
@@ -618,14 +568,15 @@ export class AssuranceService implements JournalHooks {
     const preRange = { from: nextDay(shiftYr(preEnd, -1)), to: preEnd };
 
     const [assump] = await this.db.query('SELECT scheduled_ltd_repayment FROM entity_financial_assumptions WHERE entity_id = ?', [entity.id]);
-    const schedRepay = assump?.scheduled_ltd_repayment != null ? Number(assump.scheduled_ltd_repayment) : null;
+    const schedRepay = assump?.scheduled_ltd_repayment != null && Number(assump.scheduled_ltd_repayment) > 0 ? String(assump.scheduled_ltd_repayment) : null;
 
-    const [cur, cmp, pre] = await Promise.all([
-      this.statementMetrics(actor, entity.id, curRange, period.name, schedRepay),
-      this.statementMetrics(actor, entity.id, cmpRange, `Prior (${cmpEnd.slice(0, 4)})`, schedRepay),
-      this.statementMetrics(actor, entity.id, preRange, `Opening (${preEnd.slice(0, 4)})`, schedRepay),
-    ]);
-    const hasPre = Number(pre.payload.total_assets) > 0 || Number(pre.payload.total_equity) > 0;
+    const [cur, cmp, pre] = await this.statementMetrics(actor, entity.id, [
+      { range: curRange, label: period.name },
+      { range: cmpRange, label: `Prior (${cmpEnd.slice(0, 4)})` },
+      { range: preRange, label: `Opening (${preEnd.slice(0, 4)})` },
+    ], schedRepay);
+    // The opening year counts only when the ledger holds balances for it.
+    const hasPre = [pre.payload.total_assets, pre.payload.total_equity].some((v) => v !== null && /[1-9]/.test(String(v)));
     const result = await this.calc.call('/v1/assurance/schedule-iii', {
       current: cur.payload,
       comparative: cmp.payload,
@@ -655,11 +606,11 @@ export class AssuranceService implements JournalHooks {
       this.db.query(`SELECT interest_rate FROM debt_facilities WHERE entity_id = ? AND is_active = 1`, [entity.id]),
       this.db.query(`SELECT required AS ecl FROM ecl_runs WHERE entity_id = ? AND status = 'POSTED' ORDER BY created_at DESC LIMIT 1`, [entity.id]),
     ]);
-    const schedRepay = assump?.scheduled_ltd_repayment != null ? Number(assump.scheduled_ltd_repayment) : null;
-    const [cur, cmp] = await Promise.all([
-      this.statementMetrics(actor, entity.id, curRange, period.name, schedRepay),
-      this.statementMetrics(actor, entity.id, cmpRange, `Prior (${cmpEnd.slice(0, 4)})`, schedRepay),
-    ]);
+    const schedRepay = assump?.scheduled_ltd_repayment != null && Number(assump.scheduled_ltd_repayment) > 0 ? String(assump.scheduled_ltd_repayment) : null;
+    const [cur, cmp] = await this.statementMetrics(actor, entity.id, [
+      { range: curRange, label: period.name },
+      { range: cmpRange, label: `Prior (${cmpEnd.slice(0, 4)})` },
+    ], schedRepay);
 
     // Benchmarks: the company's own materiality when set, otherwise the platform settings. The engine works out the
     // effective tax rate; without a positive profit before tax the after-tax totals are not stated.
@@ -667,12 +618,12 @@ export class AssuranceService implements JournalHooks {
     const eclAmt = eclRows?.[0]?.ecl ?? '0';
 
     const result = await this.calc.call('/v1/assurance/audit-materiality', {
-      profit_before_tax: String(cur.pbt),
+      profit_before_tax: cur.pbt,
       net_income: cur.payload.net_income,
       materiality_pct: assump?.audit_materiality_pct != null ? String(assump.audit_materiality_pct) : await setting('audit_materiality_pct'),
       pm_pct: await setting('audit_performance_materiality_pct'),
       trivial_pct: await setting('audit_trivial_pct'),
-      tax_expense: String(cur.tax),
+      tax_expense: cur.tax,
       current_ppe: cur.payload.pp_and_e,
       prior_ppe: cmp.payload.pp_and_e,
       current_debt: cur.payload.total_debt,

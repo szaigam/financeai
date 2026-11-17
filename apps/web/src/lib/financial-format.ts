@@ -72,3 +72,16 @@ export function useFinancialFormat() {
   const scaleNote = scale.code === 'UNITS' ? entity.functional_currency : `${entity.functional_currency} ${scale.label.toLowerCase()}`;
   return { scale, amount, unit, scaleNote, currency: entity.functional_currency };
 }
+
+/** The symbol a locale uses for an ISO currency (₹, $, €, or the code itself), from the browser's own data. */
+export function currencySymbol(code: string | null | undefined, locale?: string): string {
+  if (!code) return '';
+  try {
+    const part = new Intl.NumberFormat(locale ?? 'en', { style: 'currency', currency: code, currencyDisplay: 'narrowSymbol' })
+      .formatToParts(0)
+      .find((p) => p.type === 'currency');
+    return part?.value ?? code;
+  } catch {
+    return code;
+  }
+}

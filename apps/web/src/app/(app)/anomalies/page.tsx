@@ -8,7 +8,7 @@ import { Suspense, useCallback, useMemo, useState } from 'react';
 import { Chart, type ChartSeries } from '@/components/chart';
 import { Takeaways } from '@/components/corporate/figures';
 import { Metric, Panel, Segmented, useMoney } from '@/components/finance';
-import { Card, Drawer, EmptyState, ErrorState, Field, FormError, Skeleton } from '@/components/ui';
+import { Card, Drawer, EmptyState, ErrorState, Field, FormError, PageHeader, Skeleton } from '@/components/ui';
 import { api, formatDate } from '@/lib/api';
 import { useWorkspace } from '@/lib/context';
 
@@ -84,19 +84,17 @@ function Anomalies() {
 
   return (
     <>
-      <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <span className="flex size-12 items-center justify-center rounded-[12px] bg-accent-soft text-accent"><ShieldAlert size={24} aria-hidden /></span>
-          <div>
-            <h1 className="text-[24px] font-semibold tracking-tight">Fraud &amp; Anomaly Detection</h1>
-            <p className="text-[14px] text-ink-2">Statistical tests and review rules over posted journals. Each flag is an indicator to review, not a finding.</p>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-end gap-2">
-          <label className="text-[12px] text-ink-2">From<input type="date" className="field mt-0.5 block" value={from} onChange={(e) => go({ from: e.target.value })} /></label>
-          <label className="text-[12px] text-ink-2">To<input type="date" className="field mt-0.5 block" value={to} onChange={(e) => go({ to: e.target.value })} /></label>
-        </div>
-      </div>
+      <PageHeader
+        title="Fraud & Anomaly Detection"
+        description="Statistical tests and review rules over posted journals. Each flag is an indicator to review, not a finding."
+        icon={ShieldAlert}
+        actions={(
+          <>
+            <label className="flex h-9 items-center gap-1.5 rounded-control border border-line bg-surface px-3 text-[13px]"><span className="font-medium text-ink-2">From</span><input type="date" className="bg-transparent font-semibold outline-none" value={from} onChange={(e) => go({ from: e.target.value })} /></label>
+            <label className="flex h-9 items-center gap-1.5 rounded-control border border-line bg-surface px-3 text-[13px]"><span className="font-medium text-ink-2">To</span><input type="date" className="bg-transparent font-semibold outline-none" value={to} onChange={(e) => go({ to: e.target.value })} /></label>
+          </>
+        )}
+      />
 
       {!ready && <Card><EmptyState title="Choose a date range">Pick a start date on or before the end date.</EmptyState></Card>}
       {(benford.error || flagged.error) && <Card><ErrorState error={benford.error ?? flagged.error} onRetry={() => { benford.refetch(); flagged.refetch(); }} /></Card>}
@@ -107,7 +105,7 @@ function Anomalies() {
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <Metric label="Lines tested" icon={Sigma} tint="bg-accent-soft text-accent" value={String(first?.records ?? 0)} sub={`${first?.below_minimum ?? 0} below ${money.full(b.min_amount)}`}
               title="Posted line amounts at or above the minimum, reversal journals left out." />
-            <Metric label="Benford MAD (first digit)" icon={BarChart3} tint="bg-[#f1ecfe] text-[#6d28d9]" value={first?.mad ?? 'n/a'}
+            <Metric label="Benford MAD (first digit)" icon={BarChart3} tint="bg-violet-soft text-violet" value={first?.mad ?? 'n/a'}
               sub={first?.conformity ? first.conformity.label : first?.records ? 'Too few records' : 'No data'} />
             <Metric label="Flagged journals" icon={Flag} tint="bg-warning-soft text-warning" value={String(f.totals.flagged)} sub={`of ${f.totals.tested} posted`} />
             <Metric label="Open reviews" icon={ListChecks} tint="bg-negative-soft text-negative" value={String(f.totals.open_reviews)} />

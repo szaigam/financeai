@@ -99,7 +99,7 @@ export function DashboardFilters({ filters, onChange, conversionInfo, className 
   );
 
   return (
-    <div className={`rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-xs ${className}`}>
+    <div className={`rounded-2xl border border-line bg-white p-4 shadow-xs ${className}`}>
       {/* Top Primary Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
@@ -111,8 +111,8 @@ export function DashboardFilters({ filters, onChange, conversionInfo, className 
               onClick={() => onChange({ ...filters, isConsolidated: !filters.isConsolidated })}
               className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[12px] font-semibold transition ${
                 filters.isConsolidated
-                  ? 'border-[#2563EB] bg-[#2563EB]/10 text-[#2563EB]'
-                  : 'border-[#E2E8F0] bg-white text-[#64748B] hover:text-[#172B4D]'
+                  ? 'border-accent bg-accent/10 text-accent'
+                  : 'border-line bg-white text-ink-2 hover:text-ink'
               }`}
               title="Toggle Consolidated Group View"
             >
@@ -122,7 +122,7 @@ export function DashboardFilters({ filters, onChange, conversionInfo, className 
           )}
 
           {/* Range grain MTD / QTD / YTD */}
-          <div role="tablist" aria-label="Reporting Range" className="inline-flex rounded-lg border border-[#E2E8F0] bg-[#F7F9FC] p-0.5">
+          <div role="tablist" aria-label="Reporting Range" className="inline-flex rounded-lg border border-line bg-canvas p-0.5">
             {(['MTD', 'QTD', 'YTD'] as RangeGrain[]).map((r) => (
               <button
                 key={r}
@@ -131,8 +131,8 @@ export function DashboardFilters({ filters, onChange, conversionInfo, className 
                 onClick={() => onChange({ ...filters, range: r })}
                 className={`rounded-md px-2.5 py-1 text-[12px] font-semibold transition ${
                   filters.range === r
-                    ? 'bg-[#2563EB] text-white shadow-2xs'
-                    : 'text-[#64748B] hover:text-[#172B4D]'
+                    ? 'bg-accent text-white shadow-2xs'
+                    : 'text-ink-2 hover:text-ink'
                 }`}
               >
                 {r}
@@ -144,12 +144,12 @@ export function DashboardFilters({ filters, onChange, conversionInfo, className 
         {/* Right side controls: Currency, Accounting Standard, Filter Toggle */}
         <div className="flex flex-wrap items-center gap-2">
           {/* Currency Selector */}
-          <label className="flex min-w-0 max-w-full items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1 text-[12px] font-semibold text-[#172B4D] hover:border-slate-300 transition cursor-pointer">
-            <Coins size={13} className="text-[#64748B]" />
-            <span className="text-[#64748B]">Show in:</span>
+          <label className="flex min-w-0 max-w-full items-center gap-1.5 rounded-lg border border-line bg-white px-2.5 py-1 text-[12px] font-semibold text-ink hover:border-slate-300 transition cursor-pointer">
+            <Coins size={13} className="text-ink-2" />
+            <span className="text-ink-2">Show in:</span>
             <select
               aria-label="Select Currency"
-              className="min-w-0 max-w-[11rem] bg-transparent text-[13px] font-semibold text-[#172B4D] outline-none cursor-pointer"
+              className="min-w-0 max-w-[11rem] bg-transparent text-[13px] font-semibold text-ink outline-none cursor-pointer"
               value={filters.targetCurrency ?? entity.functional_currency}
               onChange={(e) => {
                 const val = e.target.value;
@@ -174,7 +174,7 @@ export function DashboardFilters({ filters, onChange, conversionInfo, className 
 
           {/* Accounting Standard Badge */}
           {entity.standard_code && <span
-            className="rounded-lg border border-[#E2E8F0] bg-[#F7F9FC] px-2.5 py-1 text-[11px] font-semibold text-[#64748B]"
+            className="rounded-lg border border-line bg-canvas px-2.5 py-1 text-[11px] font-semibold text-ink-2"
             title={`Accounting Standard: ${entity.accounting_standard}`}
           >
             {entity.standard_code}
@@ -186,8 +186,8 @@ export function DashboardFilters({ filters, onChange, conversionInfo, className 
             onClick={() => setShowAdvanced((v) => !v)}
             className={`flex items-center gap-1.5 rounded-lg border px-3 py-1 text-[12px] font-semibold transition ${
               showAdvanced || isFiltered
-                ? 'border-[#2563EB] bg-[#2563EB]/10 text-[#2563EB]'
-                : 'border-[#E2E8F0] bg-white text-[#64748B] hover:text-[#172B4D]'
+                ? 'border-accent bg-accent/10 text-accent'
+                : 'border-line bg-white text-ink-2 hover:text-ink'
             }`}
           >
             <SlidersHorizontal size={13} />
@@ -200,7 +200,7 @@ export function DashboardFilters({ filters, onChange, conversionInfo, className 
             <button
               type="button"
               onClick={resetFilters}
-              className="flex items-center gap-1 text-[12px] font-medium text-[#B91C1C] hover:underline"
+              className="flex items-center gap-1 text-[12px] font-medium text-negative hover:underline"
               title="Reset all filters to default"
             >
               <RotateCcw size={12} /> Reset
@@ -224,15 +224,15 @@ export function DashboardFilters({ filters, onChange, conversionInfo, className 
 
       {/* Advanced Filters Expandable Drawer */}
       {showAdvanced && (
-        <div className="mt-3 border-t border-[#E2E8F0] pt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="mt-3 border-t border-line pt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {/* Dimension: Department / Cost Centre */}
           <div>
-            <label className="block text-[11px] font-medium uppercase tracking-wider text-[#64748B]">
+            <label className="block text-[11px] font-medium uppercase tracking-wider text-ink-2">
               Department / Cost Centre
             </label>
             <select
               aria-label="Department or Cost Centre"
-              className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-[13px] font-medium text-[#172B4D] outline-none focus:border-[#2563EB]"
+              className="mt-1 w-full rounded-lg border border-line bg-white px-2.5 py-1.5 text-[13px] font-medium text-ink outline-none focus:border-accent"
               value={filters.dimensionId ?? ''}
               onChange={(e) => onChange({ ...filters, dimensionId: e.target.value ? e.target.value : null })}
             >
@@ -247,12 +247,12 @@ export function DashboardFilters({ filters, onChange, conversionInfo, className 
 
           {/* Reporting Basis: Actual vs Budget vs Forecast */}
           <div>
-            <label className="block text-[11px] font-medium uppercase tracking-wider text-[#64748B]">
+            <label className="block text-[11px] font-medium uppercase tracking-wider text-ink-2">
               Reporting Basis
             </label>
             <select
               aria-label="Reporting Basis"
-              className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-[13px] font-medium text-[#172B4D] outline-none focus:border-[#2563EB]"
+              className="mt-1 w-full rounded-lg border border-line bg-white px-2.5 py-1.5 text-[13px] font-medium text-ink outline-none focus:border-accent"
               value={filters.basis}
               onChange={(e) => onChange({ ...filters, basis: e.target.value as ReportingBasis })}
             >
@@ -264,12 +264,12 @@ export function DashboardFilters({ filters, onChange, conversionInfo, className 
 
           {/* Comparison Baseline */}
           <div>
-            <label className="block text-[11px] font-medium uppercase tracking-wider text-[#64748B]">
+            <label className="block text-[11px] font-medium uppercase tracking-wider text-ink-2">
               Comparison Period
             </label>
             <select
               aria-label="Comparison Baseline"
-              className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-[13px] font-medium text-[#172B4D] outline-none focus:border-[#2563EB]"
+              className="mt-1 w-full rounded-lg border border-line bg-white px-2.5 py-1.5 text-[13px] font-medium text-ink outline-none focus:border-accent"
               value={filters.comparison}
               onChange={(e) => onChange({ ...filters, comparison: e.target.value as ComparisonMode })}
             >
@@ -282,12 +282,12 @@ export function DashboardFilters({ filters, onChange, conversionInfo, className 
 
           {/* Scope Indicator */}
           <div>
-            <label className="block text-[11px] font-medium uppercase tracking-wider text-[#64748B]">
+            <label className="block text-[11px] font-medium uppercase tracking-wider text-ink-2">
               Active Scope
             </label>
-            <div className="mt-1 flex items-center justify-between rounded-lg border border-[#E2E8F0] bg-[#F7F9FC] px-2.5 py-1.5 text-[12px] font-semibold text-[#172B4D]">
+            <div className="mt-1 flex items-center justify-between rounded-lg border border-line bg-canvas px-2.5 py-1.5 text-[12px] font-semibold text-ink">
               <span>{filters.isConsolidated ? 'Consolidated Group' : entity.name}</span>
-              <span className="text-[11px] text-[#64748B]">{filters.range}</span>
+              <span className="text-[11px] text-ink-2">{filters.range}</span>
             </div>
           </div>
         </div>

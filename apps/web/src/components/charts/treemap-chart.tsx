@@ -5,6 +5,7 @@ import type { EChartsOption } from 'echarts';
 import { EChartBase, FINAI_THEME, FINAI_CHART_COLORS } from './echart-base';
 import { formatMoney } from '@/lib/api';
 import { useWorkspace } from '@/lib/context';
+import { CHART_TOKENS } from '@/lib/chart-theme';
 
 export interface TreemapItem {
   name: string;
@@ -74,14 +75,14 @@ export function TreemapChart({
             fontWeight: 600,
           },
           itemStyle: {
-            borderColor: '#FFFFFF',
+            borderColor: CHART_TOKENS.surface,
             borderWidth: 2,
             gapWidth: 2,
           },
           levels: [
             {
               itemStyle: {
-                borderColor: '#FFFFFF',
+                borderColor: CHART_TOKENS.surface,
                 borderWidth: 3,
                 gapWidth: 3,
               },

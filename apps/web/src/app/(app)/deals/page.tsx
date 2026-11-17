@@ -11,7 +11,7 @@ import { Suspense, useMemo, useState } from 'react';
 import { Chart, SERIES_COLORS } from '@/components/chart';
 import { Donut } from '@/components/donut';
 import { Change, Metric, Panel, Segmented, useMenuItems, useMoney } from '@/components/finance';
-import { Card, Drawer, EmptyState, ErrorState, Field, FormError, Money, Skeleton } from '@/components/ui';
+import { Card, Drawer, EmptyState, ErrorState, Field, FormError, Money, PageHeader, Skeleton } from '@/components/ui';
 import { api, formatDate } from '@/lib/api';
 import { useWorkspace } from '@/lib/context';
 import { downloadCsv } from '@/lib/csv';
@@ -195,19 +195,17 @@ function DealsPageContent() {
   ]);
   return (
     <>
-      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <span className="flex size-12 items-center justify-center rounded-[12px] bg-accent-soft text-accent"><Briefcase size={24} aria-hidden /></span>
-          <div>
-            <h1 className="text-[24px] font-semibold tracking-tight">Deal Management</h1>
-            <p className="text-[14px] text-ink-2">Your deal pipeline, progress and transactions for {entity.name}{p ? `, as at ${formatDate(p.as_of, user.locale)}` : ''}.</p>
-          </div>
-        </div>
-        <span className="flex gap-2">
-          <button className="btn" disabled={!deals.data?.length} onClick={exportCsv}><Download size={15} aria-hidden />Export</button>
-          {can('deals.manage') && <button className="btn btn-primary" onClick={() => setAdding(true)}><Plus size={15} aria-hidden />Create Deal</button>}
-        </span>
-      </div>
+      <PageHeader
+        title="Deal Management"
+        description={`Your deal pipeline, progress and transactions for ${entity.name}${p ? `, as at ${formatDate(p.as_of, user.locale)}` : ''}.`}
+        icon={Briefcase}
+        actions={(
+          <>
+            <button className="btn" disabled={!deals.data?.length} onClick={exportCsv}><Download size={15} aria-hidden />Export</button>
+            {can('deals.manage') && <button className="btn btn-primary" onClick={() => setAdding(true)}><Plus size={15} aria-hidden />Create deal</button>}
+          </>
+        )}
+      />
       {(deals.error || options.error || pipeline.error) && <Card><ErrorState error={deals.error ?? options.error ?? pipeline.error} onRetry={() => { deals.refetch(); pipeline.refetch(); }} /></Card>}
       {!period && <Card><EmptyState title="Choose a period">The pipeline is read as at the end of the period chosen at the top.</EmptyState></Card>}
       {period && (!deals.data || !options.data || !p) && !(deals.error || options.error || pipeline.error) && <Card><Skeleton rows={8} /></Card>}
@@ -216,11 +214,11 @@ function DealsPageContent() {
         <div className="space-y-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
             <Metric label="Total deals" icon={Layers} tint="bg-accent-soft text-accent" value={String(p.kpis.total.value)} change={<Change pct={p.kpis.total.change_pct} label="prior period" />} />
-            <Metric label="Active pipeline" icon={Handshake} tint="bg-[#f1ecfe] text-[#6d28d9]" value={String(p.kpis.active.value)} sub={money.compact(Number(p.kpis.active.amount))} change={<Change pct={p.kpis.active.change_pct} label="prior period" />} />
+            <Metric label="Active pipeline" icon={Handshake} tint="bg-violet-soft text-violet" value={String(p.kpis.active.value)} sub={money.compact(Number(p.kpis.active.amount))} change={<Change pct={p.kpis.active.change_pct} label="prior period" />} />
             <Metric label="Closed and won" icon={CheckCircle2} tint="bg-positive-soft text-positive" value={String(p.kpis.won.value)} sub={money.compact(Number(p.kpis.won.amount))} change={<Change pct={p.kpis.won.change_pct} label="prior period" />} />
             <Metric label="Win rate" icon={Hourglass} tint="bg-warning-soft text-warning" value={p.kpis.win_rate.value === null ? 'n/a' : `${p.kpis.win_rate.value}%`}
               change={p.kpis.win_rate.value === null ? <span className="text-[12px] text-ink-2">No deal won or lost yet</span> : <Change pct={p.kpis.win_rate.change_pp} label="prior period" suffix=" pp" />} />
-            <Metric label="Pipeline value" icon={Trophy} tint="bg-[#e0f2fe] text-[#0369a1]" value={money.compact(Number(p.kpis.pipeline_value.value))}
+            <Metric label="Pipeline value" icon={Trophy} tint="bg-info-soft text-info" value={money.compact(Number(p.kpis.pipeline_value.value))}
               sub={`weighted ${money.compact(Number(p.kpis.pipeline_value.weighted))}`} change={<Change pct={p.kpis.pipeline_value.change_pct} label="prior period" />} />
           </div>
           {p.kpis.pipeline_value.unvalued > 0 && <p className="text-[12px] text-ink-2">{p.kpis.pipeline_value.unvalued} active deal{p.kpis.pipeline_value.unvalued === 1 ? ' has' : 's have'} no value yet and add nothing to the pipeline value.</p>}
@@ -260,7 +258,7 @@ function DealsPageContent() {
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
               {can('deals.manage') && (
                 <button className="flex items-start gap-3 rounded-[14px] border border-line bg-surface p-4 text-start hover:border-accent" onClick={() => setAdding(true)}>
-                  <span className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-[#f1ecfe] text-[#6d28d9]"><Plus size={18} aria-hidden /></span>
+                  <span className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-violet-soft text-violet"><Plus size={18} aria-hidden /></span>
                   <span className="text-[13px]"><span className="block font-semibold">Create Deal</span><span className="text-ink-2">Add a new deal to the pipeline</span></span>
                 </button>
               )}
@@ -268,7 +266,7 @@ function DealsPageContent() {
                 const q = QUICK[m.code];
                 return (
                   <Link key={m.code} href={m.route!} className="flex items-start gap-3 rounded-[14px] border border-line bg-surface p-4 hover:border-accent">
-                    <span className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-[#f1ecfe] text-[#6d28d9]"><q.icon size={18} aria-hidden /></span>
+                    <span className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-violet-soft text-violet"><q.icon size={18} aria-hidden /></span>
                     <span className="text-[13px]"><span className="block font-semibold">{q.label}</span><span className="text-ink-2">{q.text}</span></span>
                   </Link>
                 );

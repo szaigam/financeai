@@ -34,12 +34,12 @@ export function AgGridFinancial({
     <div className={`w-full ${className}`}>
       {title && (
         <div className="mb-2 flex items-center justify-between">
-          <h3 className="text-[13px] font-bold text-[#172B4D]">{title}</h3>
-          <span className="text-[11px] text-[#64748B]">{rowData.length} records</span>
+          <h3 className="text-[13px] font-bold text-ink">{title}</h3>
+          <span className="text-[11px] text-ink-2">{rowData.length} records</span>
         </div>
       )}
       <div
-        className="w-full overflow-hidden rounded-xl border border-[#E2E8F0] shadow-2xs"
+        className="w-full overflow-hidden rounded-xl border border-line shadow-2xs"
         style={{ height }}
       >
         <AgGridReact

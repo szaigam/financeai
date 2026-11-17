@@ -27,6 +27,7 @@ import { Panel, Segmented, useMoney } from '@/components/finance';
 import { Explain, Money, Skeleton } from '@/components/ui';
 import { api } from '@/lib/api';
 import { useWorkspace } from '@/lib/context';
+import { CHART_TOKENS } from '@/lib/chart-theme';
 
 interface Props {
   ratios: any[];
@@ -82,13 +83,13 @@ export function WorkingCapitalAndRatios({
       name: 'Receivables (A/R)',
       type: 'bar',
       values: buckets.map((b) => (arData?.totals?.[b] !== undefined ? Number(arData.totals[b]) : null)),
-      color: '#2563EB',
+      color: CHART_TOKENS.accent,
     },
     {
       name: 'Payables (A/P)',
       type: 'bar',
       values: buckets.map((b) => (apData?.totals?.[b] !== undefined ? Number(apData.totals[b]) : null)),
-      color: '#E11D48',
+      color: CHART_TOKENS.negative,
     },
   ];
 
@@ -107,7 +108,7 @@ export function WorkingCapitalAndRatios({
     const keys: [string, number][] = [['current_ratio', 5], ['quick_ratio', 4], ['net_margin', 50], ['interest_cover', 100], ['operating_cash_margin', 20], ['asset_turnover', 2]];
     const values = keys.map(([k, max]) => (currentMetrics[k] === null || currentMetrics[k] === undefined ? null : Math.min(Number(currentMetrics[k]), max)));
     if (values.some((v) => v === null)) return null;
-    return [{ name: 'Actual', value: values as number[], color: '#2563EB' }];
+    return [{ name: 'Actual', value: values as number[], color: CHART_TOKENS.accent }];
   }, [currentMetrics]);
 
   // Comprehensive Ratio Registry definitions
@@ -277,14 +278,14 @@ export function WorkingCapitalAndRatios({
           <div className="flex items-center gap-2">
             <Link
               href="/accounts/receivables"
-              className="text-[12px] font-semibold text-[#2563EB] hover:underline"
+              className="text-[12px] font-semibold text-accent hover:underline"
             >
               Receivables Ledger
             </Link>
-            <span className="text-[#64748B]">·</span>
+            <span className="text-ink-2">·</span>
             <Link
               href="/accounts/payables"
-              className="text-[12px] font-semibold text-[#E11D48] hover:underline"
+              className="text-[12px] font-semibold text-negative hover:underline"
             >
               Payables Ledger
             </Link>
@@ -294,21 +295,21 @@ export function WorkingCapitalAndRatios({
         {/* Aging Summary Card Row */}
         <div className="grid grid-cols-2 gap-3 mb-3">
           <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-3">
-            <span className="text-[11px] font-semibold text-[#2563EB]">Total Receivables (A/R)</span>
-            <p className="mt-1 text-[20px] font-bold text-[#172B4D] tabular">
+            <span className="text-[11px] font-semibold text-accent">Total Receivables (A/R)</span>
+            <p className="mt-1 text-[20px] font-bold text-ink tabular">
               <Money value={arData?.total ?? currentMetrics.receivables ?? '0'} />
             </p>
-            <span className="text-[11px] text-[#64748B]">
+            <span className="text-[11px] text-ink-2">
               Overdue: <b><Money value={arData?.overdue ?? '0'} /></b>
             </span>
           </div>
 
           <div className="rounded-xl border border-rose-200 bg-rose-50/50 p-3">
-            <span className="text-[11px] font-semibold text-[#E11D48]">Total Payables (A/P)</span>
-            <p className="mt-1 text-[20px] font-bold text-[#172B4D] tabular">
+            <span className="text-[11px] font-semibold text-negative">Total Payables (A/P)</span>
+            <p className="mt-1 text-[20px] font-bold text-ink tabular">
               <Money value={apData?.total ?? currentMetrics.payables ?? '0'} />
             </p>
-            <span className="text-[11px] text-[#64748B]">
+            <span className="text-[11px] text-ink-2">
               Overdue: <b><Money value={apData?.overdue ?? '0'} /></b>
             </span>
           </div>
@@ -360,11 +361,11 @@ export function WorkingCapitalAndRatios({
                 return (
                   <tr key={r.key}>
                     <td>
-                      <span className="font-semibold text-[#172B4D]">{r.name}</span>
+                      <span className="font-semibold text-ink">{r.name}</span>
                     </td>
-                    <td className="text-[11px] text-[#64748B] font-mono">{r.formula}</td>
-                    <td className="num font-bold text-[#172B4D]">
-                      {hasVal ? `${Number(r.value).toFixed(2)}${r.suffix}` : <span className="text-[#64748B]">Base Period</span>}
+                    <td className="text-[11px] text-ink-2 font-mono">{r.formula}</td>
+                    <td className="num font-bold text-ink">
+                      {hasVal ? `${Number(r.value).toFixed(2)}${r.suffix}` : <span className="text-ink-2">Base Period</span>}
                     </td>
                   </tr>
                 );
@@ -393,7 +394,7 @@ export function WorkingCapitalAndRatios({
               />
               <Link
                 href="/finance/ratios"
-                className="text-[12px] font-semibold text-[#2563EB] hover:underline"
+                className="text-[12px] font-semibold text-accent hover:underline"
               >
                 All Ratios
               </Link>
@@ -413,12 +414,12 @@ export function WorkingCapitalAndRatios({
                   <p className="flex h-[290px] items-center justify-center text-center text-[13px] text-ink-2">The radar needs all six measures for the period; at least one is not available.</p>
                 )}
               </div>
-              <div className="flex flex-col justify-center space-y-3 rounded-xl border border-[#E2E8F0] bg-[#F7F9FC] p-4">
+              <div className="flex flex-col justify-center space-y-3 rounded-xl border border-line bg-canvas p-4">
                 <div className="flex items-center gap-2">
-                  <span className="size-3 rounded-full bg-[#2563EB]" />
-                  <span className="text-[13px] font-bold text-[#172B4D]">{entity.name}</span>
+                  <span className="size-3 rounded-full bg-accent" />
+                  <span className="text-[13px] font-bold text-ink">{entity.name}</span>
                 </div>
-                <div className="space-y-1.5 text-[12px] text-[#64748B]">
+                <div className="space-y-1.5 text-[12px] text-ink-2">
                   <p>• <b>Current ratio:</b> {currentMetrics.current_ratio === null || currentMetrics.current_ratio === undefined ? 'not available' : `${Number(currentMetrics.current_ratio).toFixed(2)}x`}</p>
                   <p>• <b>Net margin:</b> {currentMetrics.net_margin === null || currentMetrics.net_margin === undefined ? 'not available' : `${Number(currentMetrics.net_margin).toFixed(2)}%`}</p>
                   <p>• <b>Interest cover:</b> {currentMetrics.interest_cover === null || currentMetrics.interest_cover === undefined ? 'not available' : `${Number(currentMetrics.interest_cover).toFixed(2)}x`}</p>
@@ -436,21 +437,21 @@ export function WorkingCapitalAndRatios({
                     const isComplete = s.value !== null;
                     const toneBg =
                       s.zone?.tone === 'positive'
-                        ? 'border-emerald-200 bg-emerald-50/50 text-[#15803D]'
+                        ? 'border-emerald-200 bg-emerald-50/50 text-positive'
                         : s.zone?.tone === 'warning'
-                        ? 'border-amber-200 bg-amber-50/50 text-[#B45309]'
-                        : 'border-rose-200 bg-rose-50/50 text-[#B91C1C]';
+                        ? 'border-amber-200 bg-amber-50/50 text-warning'
+                        : 'border-rose-200 bg-rose-50/50 text-negative';
 
                     return (
                       <div
                         key={s.code}
-                        className="flex flex-col justify-between rounded-xl border border-[#E2E8F0] p-4 bg-white shadow-2xs"
+                        className="flex flex-col justify-between rounded-xl border border-line p-4 bg-white shadow-2xs"
                       >
                         <div>
                           <div className="flex items-start justify-between">
                             <div>
-                              <p className="text-[14px] font-bold text-[#172B4D]">{s.label}</p>
-                              <p className="text-[11px] text-[#64748B]">{s.applicability}</p>
+                              <p className="text-[14px] font-bold text-ink">{s.label}</p>
+                              <p className="text-[11px] text-ink-2">{s.applicability}</p>
                             </div>
                             {isComplete && s.zone && (
                               <span className={`rounded-full border px-2 py-0.5 text-[11px] font-bold ${toneBg}`}>
@@ -461,7 +462,7 @@ export function WorkingCapitalAndRatios({
 
                           <div className="mt-3">
                             {isComplete ? (
-                              <p className="text-[28px] font-extrabold text-[#172B4D] tabular">
+                              <p className="text-[28px] font-extrabold text-ink tabular">
                                 {s.value}
                               </p>
                             ) : (
@@ -479,9 +480,9 @@ export function WorkingCapitalAndRatios({
                           </div>
                         </div>
 
-                        <div className="mt-3 pt-2 border-t border-[#E2E8F0] text-[11px] text-[#64748B] flex justify-between">
+                        <div className="mt-3 pt-2 border-t border-line text-[11px] text-ink-2 flex justify-between">
                           <span>Source: {s.source?.split('(')[0]?.trim()}</span>
-                          <Link href="/finance/ratios" className="text-[#2563EB] hover:underline flex items-center gap-0.5">
+                          <Link href="/finance/ratios" className="text-accent hover:underline flex items-center gap-0.5">
                             Details <ChevronRight size={12} />
                           </Link>
                         </div>
@@ -490,7 +491,7 @@ export function WorkingCapitalAndRatios({
                   })}
                 </div>
               ) : (
-                <div className="text-center py-6 text-[13px] text-[#64748B]">
+                <div className="text-center py-6 text-[13px] text-ink-2">
                   Score calculation requires two consecutive closed periods. Current period is base period.
                 </div>
               )}

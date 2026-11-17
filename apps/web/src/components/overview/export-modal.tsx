@@ -132,79 +132,79 @@ export function ExportModal({ isOpen, onClose, overviewData, range }: ExportModa
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
       <div className="w-full max-w-md rounded-[14px] bg-white p-6 shadow-2xl">
-        <div className="flex items-center justify-between pb-3 border-b border-[#E2E8F0]">
+        <div className="flex items-center justify-between pb-3 border-b border-line">
           <div className="flex items-center gap-2">
-            <div className="flex size-8 items-center justify-center rounded-[8px] bg-[#2563EB]/10 text-[#2563EB]">
+            <div className="flex size-8 items-center justify-center rounded-[8px] bg-accent/10 text-accent">
               <FileSpreadsheet size={18} />
             </div>
             <div>
-              <h2 className="text-[16px] font-semibold text-[#172B4D]">Export Financial Overview</h2>
-              <p className="text-[12px] text-[#64748B]">{entity.name} · {period?.name}</p>
+              <h2 className="text-[16px] font-semibold text-ink">Export Financial Overview</h2>
+              <p className="text-[12px] text-ink-2">{entity.name} · {period?.name}</p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="rounded-[6px] p-1.5 text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#172B4D]"
+            className="rounded-[6px] p-1.5 text-ink-2 hover:bg-subtle hover:text-ink"
           >
             <X size={18} />
           </button>
         </div>
 
         <div className="mt-4 space-y-3">
-          <p className="text-[12px] font-medium text-[#172B4D]">Select sections to include in the export:</p>
-          <label className="flex items-center gap-3 rounded-[8px] border border-[#E2E8F0] p-3 text-[13px] hover:bg-[#F8FAFC] cursor-pointer">
+          <p className="text-[12px] font-medium text-ink">Select sections to include in the export:</p>
+          <label className="flex items-center gap-3 rounded-[8px] border border-line p-3 text-[13px] hover:bg-canvas cursor-pointer">
             <input
               type="checkbox"
               checked={includeKpis}
               onChange={(e) => setIncludeKpis(e.target.checked)}
-              className="size-4 rounded text-[#2563EB] focus:ring-[#2563EB]"
+              className="size-4 rounded text-accent focus:ring-accent"
             />
             <div className="min-w-0 flex-1">
-              <span className="font-semibold text-[#172B4D]">24 Executive KPIs</span>
-              <p className="text-[11px] text-[#64748B]">Revenue, margins, EBITDA, working capital, and cash balances</p>
+              <span className="font-semibold text-ink">24 Executive KPIs</span>
+              <p className="text-[11px] text-ink-2">Revenue, margins, EBITDA, working capital, and cash balances</p>
             </div>
           </label>
 
-          <label className="flex items-center gap-3 rounded-[8px] border border-[#E2E8F0] p-3 text-[13px] hover:bg-[#F8FAFC] cursor-pointer">
+          <label className="flex items-center gap-3 rounded-[8px] border border-line p-3 text-[13px] hover:bg-canvas cursor-pointer">
             <input
               type="checkbox"
               checked={includeStatements}
               onChange={(e) => setIncludeStatements(e.target.checked)}
-              className="size-4 rounded text-[#2563EB] focus:ring-[#2563EB]"
+              className="size-4 rounded text-accent focus:ring-accent"
             />
             <div className="min-w-0 flex-1">
-              <span className="font-semibold text-[#172B4D]">Balance Sheet & Cash Flow</span>
-              <p className="text-[11px] text-[#64748B]">Classified assets/liabilities/equity and indirect cash bridge</p>
+              <span className="font-semibold text-ink">Balance Sheet & Cash Flow</span>
+              <p className="text-[11px] text-ink-2">Classified assets/liabilities/equity and indirect cash bridge</p>
             </div>
           </label>
 
-          <label className="flex items-center gap-3 rounded-[8px] border border-[#E2E8F0] p-3 text-[13px] hover:bg-[#F8FAFC] cursor-pointer">
+          <label className="flex items-center gap-3 rounded-[8px] border border-line p-3 text-[13px] hover:bg-canvas cursor-pointer">
             <input
               type="checkbox"
               checked={includeRatios}
               onChange={(e) => setIncludeRatios(e.target.checked)}
-              className="size-4 rounded text-[#2563EB] focus:ring-[#2563EB]"
+              className="size-4 rounded text-accent focus:ring-accent"
             />
             <div className="min-w-0 flex-1">
-              <span className="font-semibold text-[#172B4D]">Financial Ratios & Advanced Models</span>
-              <p className="text-[11px] text-[#64748B]">Liquidity, solvency, Altman Z, Piotroski F, and Beneish M scores</p>
+              <span className="font-semibold text-ink">Financial Ratios & Advanced Models</span>
+              <p className="text-[11px] text-ink-2">Liquidity, solvency, Altman Z, Piotroski F, and Beneish M scores</p>
             </div>
           </label>
         </div>
 
-        <div className="mt-6 flex flex-col gap-2 pt-3 border-t border-[#E2E8F0]">
+        <div className="mt-6 flex flex-col gap-2 pt-3 border-t border-line">
           <button
             onClick={handleExportCsv}
-            className="flex w-full items-center justify-center gap-2 rounded-[8px] bg-[#163A5F] py-2.5 text-[13px] font-semibold text-white shadow-xs hover:bg-[#163A5F]/90 transition-colors"
+            className="flex w-full items-center justify-center gap-2 rounded-[8px] bg-navy py-2.5 text-[13px] font-semibold text-white shadow-xs hover:bg-navy/90 transition-colors"
           >
             <Download size={15} /> Download Full CSV / Excel Workbook
           </button>
           
           <button
             onClick={handlePrint}
-            className="flex w-full items-center justify-center gap-2 rounded-[8px] border border-[#E2E8F0] bg-white py-2 text-[13px] font-medium text-[#172B4D] hover:bg-[#F8FAFC] transition-colors"
+            className="flex w-full items-center justify-center gap-2 rounded-[8px] border border-line bg-white py-2 text-[13px] font-medium text-ink hover:bg-canvas transition-colors"
           >
-            <Printer size={15} className="text-[#64748B]" /> Print / PDF Executive View
+            <Printer size={15} className="text-ink-2" /> Print / PDF Executive View
           </button>
         </div>
       </div>

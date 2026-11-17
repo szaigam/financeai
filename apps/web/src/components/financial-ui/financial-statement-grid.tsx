@@ -7,6 +7,7 @@ import { Download, FileSpreadsheet, Layers } from 'lucide-react';
 import { downloadCsv } from '@/lib/csv';
 import { FinancialSourceLineage } from './financial-source-lineage';
 import { formatCurrencyAmount } from '@/components/working-capital/types';
+import { useWorkspace } from '@/lib/context';
 
 export interface StatementGridRow {
   lineKey: string;
@@ -37,13 +38,15 @@ export function FinancialStatementGrid({
   title,
   subtitle,
   rows,
-  currency = 'INR',
+  currency: currencyProp,
   currentPeriodLabel = 'Current Period',
   comparativePeriodLabel = 'Prior Period',
   onRowClick,
   height = 420,
   className = '',
 }: FinancialStatementGridProps) {
+  const { entity } = useWorkspace();
+  const currency = currencyProp ?? entity.functional_currency;
   const columnDefs = useMemo<ColDef[]>(() => {
     return [
       {

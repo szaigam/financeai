@@ -5,6 +5,7 @@ import type { EChartsOption } from 'echarts';
 import { EChartBase, FINAI_THEME } from './echart-base';
 import { formatMoney } from '@/lib/api';
 import { useWorkspace } from '@/lib/context';
+import { SEQUENTIAL_BLUE } from '@/lib/chart-theme';
 
 interface HeatmapChartProps {
   xLabels: string[]; // e.g. Months: ['Mar 2026', 'Apr 2026', ...]
@@ -64,7 +65,7 @@ export function HeatmapChart({
         left: 'center',
         bottom: '0%',
         inRange: {
-          color: ['#EFF6FF', '#93C5FD', '#3B82F6', '#1E40AF', '#172554'],
+          color: [SEQUENTIAL_BLUE[0], SEQUENTIAL_BLUE[2], SEQUENTIAL_BLUE[4], SEQUENTIAL_BLUE[5], SEQUENTIAL_BLUE[6]],
         },
         textStyle: {
           color: FINAI_THEME.textMuted,

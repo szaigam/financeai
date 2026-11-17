@@ -702,9 +702,11 @@ class AFNGrowthRequest(BaseModel):
     short_term_investments: Amount = ZERO
     payables: Amount = ZERO
     revenue_s0: Amount
-    revenue_s1: Amount
+    # Next year's revenue; left out, it is base revenue grown at planned_growth.
+    revenue_s1: Amount | None = None
     net_margin_s1: Amount | None = None
-    payout_ratio: Amount = ZERO
+    # The company's dividend payout ratio; required, never assumed.
+    payout_ratio: Amount
     planned_growth: Amount
     target_horizon_revenue: Amount | None = None
     forecast_horizon_revenue: Amount | None = None
@@ -716,6 +718,8 @@ def afn_growth(req: AFNGrowthRequest) -> dict:
     """Sustainable Growth (SGR), Internal Growth (IGR) & Additional Funds Needed (F10)."""
     if req.equity <= ZERO or req.total_assets <= ZERO or req.revenue_s0 <= ZERO:
         return {"valid": False, "reason": "Equity, total assets, and base revenue must be positive."}
+    if req.revenue_s1 is None:
+        req.revenue_s1 = req.revenue_s0 * (_ONE + req.planned_growth)
     roe = req.net_income / req.equity
     roa = req.net_income / req.total_assets
     b = _ONE - req.payout_ratio
@@ -814,6 +818,95 @@ class ScenarioSuiteRequest(BaseModel):
     tornado_shift_pct: Amount | None = None
     grid_growth_pct: list[Amount] = []
     grid_margin_steps_pp: list[Amount] = []
+
+
+class BaseDriversRequest(BaseModel):
+    # The engine's measures for the twelve months to the period end (see /v1/analysis/measures).
+    measures: dict[str, Amount | None]
+    # The company's assumptions (entity_financial_assumptions), fractions as stored.
+    assumptions: dict[str, Amount | None]
+    # Days in the measured range, used unless the company set days_in_year.
+    range_days: int
+    # Values the user entered for the base case, which win over what the ledger implies.
+    overrides: dict[str, Amount] = {}
+
+
+@router.post("/v1/planning/fpa/base")
+def base_drivers(req: BaseDriversRequest) -> dict:
+    """The forecast's base year from the ledger and the company's assumptions. Every input that is missing is named; none
+    is replaced by zero, one or a percentage. Zero is used only where the ledger itself says zero (no debt, no stock)."""
+    m, a, o = req.measures, req.assumptions, req.overrides
+    missing: list[str] = []
+
+    def need(source: dict, key: str, label: str | None = None) -> Decimal | None:
+        if source.get(key) is None:
+            missing.append(label or key)
+        return source.get(key)
+
+    keys = ("revenue", "gross_profit", "cogs", "opex", "depreciation", "tax", "profit_before_tax", "finance_cost", "receivables",
+            "inventory", "payables", "cash", "short_term_investments", "total_debt", "total_equity", "share_capital", "land",
+            "depreciable_non_current_assets", "sales_marketing_expense", "research_development_expense")
+    v = {k: need(m, k) for k in keys}
+    g1 = o.get("rev_growth_y1", a.get("revenue_growth_y1"))
+    fade = o.get("growth_fade", a.get("growth_fade_pp"))
+    capex = o.get("capex_pct", a.get("capex_pct_revenue"))
+    for key, value in (("revenue_growth_y1", g1), ("growth_fade_pp", fade), ("capex_pct_revenue", capex),
+                       ("terminal_growth_rate", a.get("terminal_growth_rate")), ("dividend_payout_ratio", a.get("dividend_payout_ratio"))):
+        if value is None:
+            missing.append(key)
+    if missing:
+        return {"valid": False, "status": "INCOMPLETE", "missing_assumptions": missing}
+    rev = v["revenue"]
+    if rev <= ZERO:
+        return {"valid": False, "status": "INCOMPLETE", "missing_assumptions": ["revenue above zero"]}
+    days = Decimal(int(a["days_in_year"])) if a.get("days_in_year") is not None else Decimal(req.range_days)
+
+    def days_of(balance: Decimal, cost: Decimal, label: str) -> Decimal | None:
+        if balance == ZERO:
+            return ZERO
+        if cost <= ZERO:
+            missing.append(label)
+            return None
+        return balance / cost * days
+
+    dio = days_of(v["inventory"], v["cogs"], "cost of sales above zero (for inventory days)")
+    dpo = days_of(v["payables"], v["cogs"], "cost of sales above zero (for payable days)")
+    if v["total_debt"] == ZERO:
+        interest, repayment = ZERO, ZERO
+    else:
+        interest = v["finance_cost"] / v["total_debt"]
+        repayment = a.get("scheduled_ltd_repayment")
+        if repayment is None:
+            missing.append("scheduled_ltd_repayment")
+    tax = v["tax"] / v["profit_before_tax"] if v["profit_before_tax"] > ZERO else None
+    if tax is None:
+        missing.append("effective tax rate (profit before tax is not above zero)")
+    dep_rate = a.get("forecast_da_rate")
+    if dep_rate is None:
+        if v["depreciable_non_current_assets"] > ZERO:
+            dep_rate = v["depreciation"] / v["depreciable_non_current_assets"]
+        else:
+            missing.append("forecast_da_rate")
+    if missing:
+        return {"valid": False, "status": "INCOMPLETE", "missing_assumptions": missing}
+
+    general = v["opex"] - v["sales_marketing_expense"] - v["research_development_expense"]
+    drivers = {
+        "rev_growth_y1": g1, "growth_fade": fade, "gross_margin": v["gross_profit"] / rev,
+        "sm_pct": v["sales_marketing_expense"] / rev, "rd_pct": v["research_development_expense"] / rev, "ga_pct": general / rev,
+        "capex_pct": capex, "dso": v["receivables"] / rev * days, "dio": dio, "dpo": dpo, "interest_rate": interest,
+    }
+    drivers.update({k: val for k, val in o.items() if k in drivers})
+    base = {
+        "base_revenue": rev, "base_depreciable_ppe": v["depreciable_non_current_assets"], "base_land": v["land"],
+        "base_total_debt": v["total_debt"], "base_cash": v["cash"], "base_sti": v["short_term_investments"], "base_ar": v["receivables"],
+        "base_inventory": v["inventory"], "base_ap": v["payables"], "base_share_capital": v["share_capital"],
+        "base_retained_earnings": v["total_equity"] - v["share_capital"],
+        "terminal_growth": a["terminal_growth_rate"], "depreciation_rate": dep_rate, "tax_rate": tax,
+        "payout_ratio": a["dividend_payout_ratio"], "scheduled_debt_repayment": repayment,
+    }
+    as_text = lambda d: {k: format(x, "f") for k, x in d.items()}  # noqa: E731
+    return {"valid": True, "drivers": as_text(drivers), "base": as_text(base), "days_in_year": int(days)}
 
 
 @router.post("/v1/planning/fpa/scenario-suite")

@@ -40,11 +40,12 @@ export interface ReconciliationDashboardProps {
 
 export function ReconciliationDashboard({
   items,
-  currency = 'INR',
+  currency: currencyProp,
   asOf = 'Current Period',
   className = '',
 }: ReconciliationDashboardProps) {
-  const { can } = useWorkspace();
+  const { can, entity } = useWorkspace();
+  const currency = currencyProp ?? entity.functional_currency;
   const allReconciled = items.every((i) => i.isReconciled);
 
   return (

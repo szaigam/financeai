@@ -587,7 +587,11 @@ def _exec_plugin(plugin_ref: str, extract: str | None, env: dict[str, Decimal | 
             {"key": k, "label": k.replace("_", " ").title(), "statement": "PL" if k in ("revenue", "cogs", "net_income") else "BS", "prior": str(g_cmp(k)), "current": str(env[k])}
             for k in ("revenue", "cogs", "net_income", "total_assets") if env.get(k) is not None and g_cmp(k) is not None
         ]
-        res = anomalies.statement_movements(anomalies.StatementMovementsRequest(lines=lines, amount_threshold=str(perf_mat)))
+        if env.get("anomaly_movement_pct_threshold") is None or env.get("anomaly_consistency_tolerance") is None:
+            return None, None, "INCOMPLETE", [k for k in ("anomaly_movement_pct_threshold", "anomaly_consistency_tolerance") if env.get(k) is None], {}
+        res = anomalies.statement_movements(anomalies.StatementMovementsRequest(
+            lines=lines, amount_threshold=str(perf_mat), pct_threshold=str(env["anomaly_movement_pct_threshold"]),
+            consistency_tolerance=str(env["anomaly_consistency_tolerance"])))
         return Decimal(res["flagged_count"]), f"{res['flagged_count']} flagged", "COMPLETE", [], res
 
     return None, None, "NOT_AVAILABLE", [plugin_ref], {}

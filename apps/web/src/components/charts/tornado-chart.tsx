@@ -5,6 +5,7 @@ import type { EChartsOption } from 'echarts';
 import { EChartBase, FINAI_THEME } from './echart-base';
 import { formatMoney } from '@/lib/api';
 import { useWorkspace } from '@/lib/context';
+import { CHART_TOKENS } from '@/lib/chart-theme';
 
 export interface TornadoItem {
   driver: string;
@@ -107,7 +108,7 @@ export function TornadoChart({
               if (Math.abs(v) >= 1_000) return `${(v / 1_000).toFixed(0)}k`;
               return String(v);
             },
-            color: '#FFFFFF',
+            color: CHART_TOKENS.surface,
             fontSize: 10,
             fontWeight: 'bold',
           },

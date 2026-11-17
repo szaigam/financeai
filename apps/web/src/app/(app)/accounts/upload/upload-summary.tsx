@@ -226,7 +226,7 @@ export function UploadSummaryCard({ summary, currentEntityName, onDismiss }: Upl
             className="flex w-full items-center justify-between text-start text-[12px] font-semibold text-ink-2 hover:text-ink"
           >
             <span className="flex items-center gap-2">
-              <Sparkles size={14} className="text-[#2563eb]" />
+              <Sparkles size={14} className="text-accent" />
               <span>Verified Supporting Schedules &amp; Financial Modules ({schedules.length})</span>
             </span>
             <span className="flex items-center gap-1 text-[11px] text-accent">

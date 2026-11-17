@@ -3,6 +3,7 @@
 import React, { useEffect, useRef } from 'react';
 import { createChart, ColorType, AreaSeries, type IChartApi } from 'lightweight-charts';
 import { FINAI_THEME } from './echart-base';
+import { CHART_TOKENS } from '@/lib/chart-theme';
 
 export interface MarketDataPoint {
   time: string; // 'YYYY-MM-DD'
@@ -30,7 +31,7 @@ export function LightweightMarketChart({
 
     const chart = createChart(chartContainerRef.current, {
       layout: {
-        background: { type: ColorType.Solid, color: '#FFFFFF' },
+        background: { type: ColorType.Solid, color: CHART_TOKENS.surface },
         textColor: FINAI_THEME.textMuted,
         fontFamily: FINAI_THEME.fontFamily,
         fontSize: 11,
@@ -80,9 +81,9 @@ export function LightweightMarketChart({
   return (
     <div className={`w-full ${className}`}>
       {title && (
-        <div className="mb-2 text-[13px] font-bold text-[#172B4D]">{title}</div>
+        <div className="mb-2 text-[13px] font-bold text-ink">{title}</div>
       )}
-      <div ref={chartContainerRef} className="w-full rounded-xl overflow-hidden border border-[#E2E8F0]" />
+      <div ref={chartContainerRef} className="w-full rounded-xl overflow-hidden border border-line" />
     </div>
   );
 }

@@ -12,6 +12,7 @@ import { Segmented, Sparkline, amountSize, useMenuItems, useMoney } from '@/comp
 import { EmptyState, ErrorState, Explain, Skeleton } from '@/components/ui';
 import { api, formatDate } from '@/lib/api';
 import { useWorkspace } from '@/lib/context';
+import { CHART_TOKENS, SEQUENTIAL_BLUE } from '@/lib/chart-theme';
 
 /**
  * The Finance & Accounts Command Centre: one screen of the figures a finance team checks first. Every number is read from
@@ -45,7 +46,7 @@ export function Tile({ title, icon: Icon, note, info, actions, children, classNa
 }) {
   return (
     <section className={`flex min-w-0 flex-col rounded-[14px] border border-line bg-surface shadow-[0_1px_2px_rgba(23,43,77,0.05)] ${className}`}>
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EEF2F7] px-4 py-3">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
         <h2 className="flex min-w-0 items-center gap-2 text-[14px] font-semibold text-ink">
           <span className="flex size-7 shrink-0 items-center justify-center rounded-[8px] bg-accent-soft text-accent"><Icon size={15} aria-hidden /></span>
           <span className="truncate">{title}</span>
@@ -109,7 +110,7 @@ function TrendTile({ trend }: { trend: any }) {
   const rows: any[] = trend?.[grain]?.length ? trend[grain] : trend?.monthly ?? [];
   const keys = [['Revenue', 'revenue', 'bar'], ['Expenses', 'expenses', 'bar'], ['Gross profit', 'gross_profit', 'line']] as const;
   const series = useMemo<ChartSeries[]>(() => keys.map(([name, key, type], i) => ({
-    name, type, values: rows.map((r) => n(r[key])), color: [SERIES_COLORS[0], '#93C5FD', SERIES_COLORS[3]][i],
+    name, type, values: rows.map((r) => n(r[key])), color: [SERIES_COLORS[0], SEQUENTIAL_BLUE[2], SERIES_COLORS[3]][i],
   })), [rows]); // eslint-disable-line react-hooks/exhaustive-deps
   const labels = useMemo(() => rows.map((r) => r.label as string), [rows]);
   const tooltip = useCallback((s: number, i: number) => `${money.full(rows[i]?.[keys[s][1]] ?? null)} ${entity.functional_currency}`, [rows, money, entity.functional_currency]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -130,8 +131,8 @@ function TrendTile({ trend }: { trend: any }) {
 
 function MarginTile({ margins, previousLabel }: { margins: any; previousLabel: string }) {
   const rows: [string, string, string][] = [
-    ['gross_margin', 'Gross margin', '#1E40AF'], ['ebitda_margin', 'EBITDA margin', SERIES_COLORS[0]],
-    ['ebit_margin', 'Operating margin (EBIT)', '#60A5FA'], ['net_margin', 'Net margin', '#93C5FD'],
+    ['gross_margin', 'Gross margin', SEQUENTIAL_BLUE[5]], ['ebitda_margin', 'EBITDA margin', SERIES_COLORS[0]],
+    ['ebit_margin', 'Operating margin (EBIT)', SEQUENTIAL_BLUE[3]], ['net_margin', 'Net margin', SEQUENTIAL_BLUE[2]],
   ];
   const net = n(margins?.net_margin?.value);
   // One ring per margin, outermost first; each arc is its share of revenue, clipped to 0-100 for drawing only.
@@ -214,7 +215,7 @@ function PositionTile({ bs, asOf, href }: { bs: any; asOf: string; href?: string
         <thead><tr className="text-[11px] text-ink-2"><th className="py-1 text-start font-medium">Key items</th><th className="py-1 text-end font-medium">Amount</th><th className="py-1 text-end font-medium">% of assets</th></tr></thead>
         <tbody>
           {lines.map(([label, v]) => (
-            <tr key={label} className="border-t border-[#EEF2F7]"><td className="py-1.5">{label}</td><td className="py-1.5 text-end tabular">{money.full(v ?? null)}</td><td className="py-1.5 text-end tabular text-ink-2">{share(v)}</td></tr>
+            <tr key={label} className="border-t border-line"><td className="py-1.5">{label}</td><td className="py-1.5 text-end tabular">{money.full(v ?? null)}</td><td className="py-1.5 text-end tabular text-ink-2">{share(v)}</td></tr>
           ))}
         </tbody>
       </table>
@@ -281,7 +282,7 @@ function WorkingCapitalTile({ wc, cur, href }: { wc: any; cur: any; href?: strin
   );
 }
 
-const AGE_COLORS = ['#15803D', '#2563EB', '#D97706', '#B91C1C', '#7F1D1D', '#64748B'];
+const AGE_COLORS = [CHART_TOKENS.positive, CHART_TOKENS.accent, CHART_TOKENS.warning, CHART_TOKENS.negative, CHART_TOKENS.negativeDeep, CHART_TOKENS.inkMuted];
 
 function AgeingTile({ kind, title, href, balance }: { kind: 'AR' | 'AP'; title: string; href?: string; balance: Num }) {
   const { entity, period } = useWorkspace();
@@ -515,12 +516,12 @@ export function CommandCentre({ o, ops, observations, range }: { o: any; ops: an
   const k = o.kpis ?? {};
   const statements = route('statements');
   const kpis: Parameters<typeof Kpi>[0][] = [
-    { label: 'Total Revenue', icon: Landmark, tint: 'bg-accent-soft text-accent', value: k.net_revenue?.value, pct: k.net_revenue?.change_pct ?? null, goodWhenUp: true, trend: series('revenue'), trendColor: '#15803D', href: statements, previousLabel: prev },
-    { label: 'Total Expenses', icon: Receipt, tint: 'bg-negative-soft text-negative', value: o.current?.expenses, pct: change(o.current?.expenses, o.previous?.expenses), goodWhenUp: false, trend: series('expenses'), trendColor: '#B91C1C', href: statements, previousLabel: prev },
-    { label: 'Operating Profit (EBIT)', icon: BarChart3, tint: 'bg-accent-soft text-accent', value: k.ebit?.value, pct: k.ebit?.change_pct ?? null, goodWhenUp: true, trend: series('ebit'), trendColor: '#15803D', href: statements, previousLabel: prev },
-    { label: 'Net Profit (PAT)', icon: Wallet, tint: 'bg-positive-soft text-positive', value: k.net_income?.value, pct: k.net_income?.change_pct ?? null, goodWhenUp: true, trend: series('net_income'), trendColor: '#15803D', href: statements, previousLabel: prev },
-    { label: 'EBITDA', icon: TrendingUp, tint: 'bg-accent-soft text-accent', value: k.ebitda?.value, pct: k.ebitda?.change_pct ?? null, goodWhenUp: true, trend: series('ebitda'), trendColor: '#15803D', href: statements, previousLabel: prev },
-    { label: 'Cash & Bank Balance', icon: Landmark, tint: 'bg-positive-soft text-positive', value: k.cash?.value, pct: k.cash?.change_pct ?? null, goodWhenUp: true, trend: series('cash'), trendColor: '#2563EB', href: route('bank-rec'), previousLabel: prev },
+    { label: 'Total Revenue', icon: Landmark, tint: 'bg-accent-soft text-accent', value: k.net_revenue?.value, pct: k.net_revenue?.change_pct ?? null, goodWhenUp: true, trend: series('revenue'), trendColor: CHART_TOKENS.positive, href: statements, previousLabel: prev },
+    { label: 'Total Expenses', icon: Receipt, tint: 'bg-negative-soft text-negative', value: o.current?.expenses, pct: change(o.current?.expenses, o.previous?.expenses), goodWhenUp: false, trend: series('expenses'), trendColor: CHART_TOKENS.negative, href: statements, previousLabel: prev },
+    { label: 'Operating Profit (EBIT)', icon: BarChart3, tint: 'bg-accent-soft text-accent', value: k.ebit?.value, pct: k.ebit?.change_pct ?? null, goodWhenUp: true, trend: series('ebit'), trendColor: CHART_TOKENS.positive, href: statements, previousLabel: prev },
+    { label: 'Net Profit (PAT)', icon: Wallet, tint: 'bg-positive-soft text-positive', value: k.net_income?.value, pct: k.net_income?.change_pct ?? null, goodWhenUp: true, trend: series('net_income'), trendColor: CHART_TOKENS.positive, href: statements, previousLabel: prev },
+    { label: 'EBITDA', icon: TrendingUp, tint: 'bg-accent-soft text-accent', value: k.ebitda?.value, pct: k.ebitda?.change_pct ?? null, goodWhenUp: true, trend: series('ebitda'), trendColor: CHART_TOKENS.positive, href: statements, previousLabel: prev },
+    { label: 'Cash & Bank Balance', icon: Landmark, tint: 'bg-positive-soft text-positive', value: k.cash?.value, pct: k.cash?.change_pct ?? null, goodWhenUp: true, trend: series('cash'), trendColor: CHART_TOKENS.accent, href: route('bank-rec'), previousLabel: prev },
   ];
 
   return (

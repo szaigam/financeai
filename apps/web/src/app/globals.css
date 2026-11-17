@@ -29,19 +29,10 @@
   --color-warning-soft: #fffbeb;
   --color-info: #0284c7;
   --color-info-soft: #f0f9ff;
+  --color-violet: #6d28d9;
+  --color-violet-soft: #f1ecfe;
 
-  /* FinAI Master Enterprise Design Tokens */
-  --color-fin-navy: #163a5f;
-  --color-fin-blue: #2563eb;
-  --color-fin-bg: #f7f9fc;
-  --color-fin-card: #ffffff;
-  --color-fin-text: #172b4d;
-  --color-fin-secondary: #64748b;
-  --color-fin-border: #e2e8f0;
-  --color-fin-success: #15803d;
-  --color-fin-warning: #b45309;
-  --color-fin-error: #b91c1c;
-  --color-fin-info: #0284c7;
+  /* One token set: the duplicate --color-fin-* names (same values, never used) were removed 2026-11-17. */
 
   --radius-card: 16px;
   --radius-control: 10px;

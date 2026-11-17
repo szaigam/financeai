@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { useWorkspace } from '@/lib/context';
+import { currencySymbol } from '@/lib/financial-format';
 
 export interface FormulaBreakdownStep {
   label: string;
@@ -59,16 +60,7 @@ export function FormulaTransparencyModal({
 
   if (!isOpen || !data) return null;
 
-  const currencySymbol =
-    data.currency === 'INR'
-      ? '₹'
-      : data.currency === 'USD'
-      ? '$'
-      : data.currency === 'EUR'
-      ? '€'
-      : data.currency === 'GBP'
-      ? '£'
-      : data.currency || entity.functional_currency;
+  const symbol = currencySymbol(data.currency || entity.functional_currency);
 
   const formattedVal =
     data.value !== null && data.value !== undefined
@@ -144,7 +136,7 @@ export function FormulaTransparencyModal({
                 Current Reported Value
               </span>
               <div className="mt-1 flex items-baseline gap-1 font-mono">
-                {data.currency && <span className="text-[17px] font-bold text-slate-800">{currencySymbol}</span>}
+                {data.currency && <span className="text-[17px] font-bold text-slate-800">{symbol}</span>}
                 <span className="text-[26px] font-extrabold tracking-tight text-slate-900">
                   {formattedVal}
                 </span>
@@ -165,7 +157,7 @@ export function FormulaTransparencyModal({
                   </span>
                   <div className="flex items-center gap-2 mt-0.5 font-mono text-[14px] text-slate-700">
                     <span>
-                      {data.currency ? currencySymbol : ''}
+                      {data.currency ? symbol : ''}
                       {formattedPrev}
                       {data.unit ? ` ${data.unit}` : ''}
                     </span>
@@ -231,7 +223,7 @@ export function FormulaTransparencyModal({
                     <span className="text-[11px] font-bold uppercase text-slate-500">Numerator</span>
                     <p className="font-semibold text-slate-800 mt-0.5">{data.numerator.label}</p>
                     <p className="font-mono text-[14px] font-bold text-slate-900 mt-1">
-                      {currencySymbol} {typeof data.numerator.value === 'number' ? data.numerator.value.toLocaleString() : data.numerator.value}
+                      {symbol} {typeof data.numerator.value === 'number' ? data.numerator.value.toLocaleString() : data.numerator.value}
                     </p>
                     {data.numerator.accounts && data.numerator.accounts.length > 0 && (
                       <p className="text-[11px] text-slate-500 mt-1 truncate">
@@ -246,7 +238,7 @@ export function FormulaTransparencyModal({
                     <span className="text-[11px] font-bold uppercase text-slate-500">Denominator</span>
                     <p className="font-semibold text-slate-800 mt-0.5">{data.denominator.label}</p>
                     <p className="font-mono text-[14px] font-bold text-slate-900 mt-1">
-                      {currencySymbol} {typeof data.denominator.value === 'number' ? data.denominator.value.toLocaleString() : data.denominator.value}
+                      {symbol} {typeof data.denominator.value === 'number' ? data.denominator.value.toLocaleString() : data.denominator.value}
                     </p>
                     {data.denominator.accounts && data.denominator.accounts.length > 0 && (
                       <p className="text-[11px] text-slate-500 mt-1 truncate">

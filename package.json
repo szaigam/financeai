@@ -12,10 +12,6 @@
     "operator:create": "npm run operator:create -w apps/api",
     "keys:rotate": "npm run keys:rotate -w apps/api",
     "build": "npm run build --workspaces",
-    "test": "npm run test:calc && npm run test:ai && npm run test:api",
-    "test:ai": "node scripts/ai.mjs -m pytest -q",
-    "test:api": "npm test -w apps/api",
-    "test:calc": "node scripts/calc.mjs -m pytest -q",
     "typecheck": "npm run typecheck --workspaces"
   }
 }

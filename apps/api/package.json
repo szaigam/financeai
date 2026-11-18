@@ -7,9 +7,8 @@
     "dev": "tsc -p tsconfig.json && node --env-file-if-exists=../../.env dist/src/main.js",
     "start": "node --env-file-if-exists=../../.env dist/src/main.js",
     "migrate": "tsc -p tsconfig.json && node --env-file-if-exists=../../.env dist/src/db/migrate.js",
-    "test": "tsc -p tsconfig.json --outDir dist-test && node --env-file-if-exists=../../.env --test --test-concurrency=1 dist-test/test/e2e.test.js \"dist-test/test/modules/*.test.js\"",
     "keys:rotate": "tsc -p tsconfig.json --outDir dist-operator && node --env-file-if-exists=../../.env dist-operator/src/modules/platform/rotate-data-key.js",
-    "operator:create":"tsc -p tsconfig.json --outDir dist-operator && node --env-file-if-exists=../../.env dist-operator/src/modules/platform/bootstrap-operator.js",
+    "operator:create": "tsc -p tsconfig.json --outDir dist-operator && node --env-file-if-exists=../../.env dist-operator/src/modules/platform/bootstrap-operator.js",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {

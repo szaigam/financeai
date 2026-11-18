@@ -3,7 +3,22 @@
 // Stopping ends each service's whole process tree: on Windows, killing the npm wrapper alone leaves the real server
 // holding its port, and the next start then fails with "address in use".
 import { spawn, spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { createConnection } from 'node:net';
+import { join } from 'node:path';
+import { parseEnv } from 'node:util';
+
+/**
+ * Reads .env again before each service starts or restarts, so a changed setting (such as MYSQL_URL) reaches the next
+ * start instead of the value read when the supervisor itself began. Values set outside .env (the shell) still win.
+ */
+const outside = new Set(Object.keys(process.env));
+function refreshEnv() {
+  try {
+    const values = parseEnv(readFileSync(join(import.meta.dirname, '..', '..', '.env'), 'utf8'));
+    for (const [k, v] of Object.entries(values)) if (!outside.has(k)) process.env[k] = v;
+  } catch { /* no .env: the services use what the shell provides */ }
+}
 
 const windows = process.platform === 'win32';
 
@@ -38,6 +53,7 @@ export async function supervise(services) {
       return;
     }
     const startedAt = Date.now();
+    refreshEnv();
     const child = service.start();
     running.set(service.name, child);
     child.on('exit', (code, signal) => {

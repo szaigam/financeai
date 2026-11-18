@@ -48,16 +48,12 @@ const within = (pathname: string, route: string) => {
   return pathname === base || pathname.startsWith(`${base}/`);
 };
 
-const OPEN_GROUPS = 'nav.openGroups';
-const readOpenGroups = (): string[] => {
-  try { return JSON.parse(window.localStorage.getItem(OPEN_GROUPS) ?? '[]'); } catch { return []; }
+const OPEN_GROUP = 'nav.openGroup';
+const readOpenGroup = (): string | null => {
+  try { return window.localStorage.getItem(OPEN_GROUP); } catch { return null; }
 };
-const writeOpenGroup = (code: string, open: boolean) => {
-  try {
-    const now = new Set(readOpenGroups());
-    if (open) now.add(code); else now.delete(code);
-    window.localStorage.setItem(OPEN_GROUPS, JSON.stringify([...now]));
-  } catch { /* storage unavailable: the menu still works, it just forgets */ }
+const writeOpenGroup = (code: string | null) => {
+  try { if (code) window.localStorage.setItem(OPEN_GROUP, code); else window.localStorage.removeItem(OPEN_GROUP); } catch { /* not remembered */ }
 };
 
 /** The menu item a page belongs to. Items sharing a path differ by query string (?view=kpi); the one matching wins. */
@@ -70,26 +66,21 @@ function ownerOf(modules: Module[], pathname: string, query: URLSearchParams) {
     ?? same.find((m) => !m.route!.includes('?')) ?? same[0];
 }
 
-function Group({ group, items, collapsed, lockedCodes, badges, activeCode, favourites, onPin, onExpand, onNavigate }: {
-  group: Module; items: Module[]; collapsed: boolean; lockedCodes: Set<string>; badges: Record<string, number>; activeCode: string | null;
-  favourites: Set<string>; onPin: (code: string, on: boolean) => void; onExpand: () => void; onNavigate: () => void;
+function Group({ group, items, open, onToggle, collapsed, lockedCodes, badges, activeCode, favourites, onPin, onExpand, onNavigate }: {
+  group: Module; items: Module[]; open: boolean; onToggle: () => void; collapsed: boolean; lockedCodes: Set<string>; badges: Record<string, number>;
+  activeCode: string | null; favourites: Set<string>; onPin: (code: string, on: boolean) => void; onExpand: () => void; onNavigate: () => void;
 }) {
   const locked = lockedCodes.has(group.code);
   const visibleItems = items;
   const built = visibleItems.filter((i) => i.route).length;
   const containsActive = items.some((i) => i.code === activeCode);
-  const [open, setOpen] = useState(() => containsActive || readOpenGroups().includes(group.code));
-  useEffect(() => {
-    if (containsActive) setOpen(true);
-  }, [containsActive]);
-  const toggle = () => setOpen((v) => { writeOpenGroup(group.code, !v); return !v; });
   const Icon = (group.icon && ICONS[group.icon]) || Circle;
 
   if (collapsed) {
     return (
       <button
         className={`group/rail relative mx-auto flex size-10 items-center justify-center rounded-control transition hover:bg-nav-hover ${containsActive ? 'bg-accent text-white shadow-[0_4px_12px_rgba(37,99,235,0.35)]' : 'text-nav-muted hover:text-nav-ink'}`}
-        aria-label={group.label} onClick={() => { setOpen(true); onExpand(); }}
+        aria-label={group.label} onClick={() => { if (!open) onToggle(); onExpand(); }}
       >
         <Icon size={17} aria-hidden />
         <span role="tooltip" className="pointer-events-none absolute start-full z-50 ms-2 whitespace-nowrap rounded-md bg-navy-dark px-2 py-1 text-[12px] font-medium text-nav-ink opacity-0 shadow-lg transition group-hover/rail:opacity-100 group-focus-visible/rail:opacity-100">{group.label}</span>
@@ -99,19 +90,19 @@ function Group({ group, items, collapsed, lockedCodes, badges, activeCode, favou
   return (
     <div>
       <button
-        className={`flex w-full items-center gap-2.5 rounded-control px-2.5 py-2 text-[13.5px] font-medium transition hover:bg-nav-hover ${containsActive ? 'text-white' : 'text-nav-ink/90'}`}
-        aria-expanded={open} onClick={toggle}
+        className={`flex h-9 w-full items-center gap-2.5 rounded-control px-2.5 text-[13px] font-medium transition hover:bg-nav-hover ${open ? 'bg-nav-hover' : ''} ${containsActive ? 'text-white' : 'text-nav-ink/90'}`}
+        aria-expanded={open} onClick={onToggle} title={group.label}
       >
-        <Icon size={17} className={containsActive ? 'text-accent-soft' : 'text-nav-muted'} aria-hidden />
-        <span className="flex-1 text-start leading-snug">{group.label}</span>
+        <Icon size={16} className={`shrink-0 ${containsActive ? 'text-accent-soft' : 'text-nav-muted'}`} aria-hidden />
+        <span className="min-w-0 flex-1 truncate text-start">{group.label}</span>
         {locked ? <Lock size={12} className="text-nav-muted" aria-label="Not in your plan" /> : built === 0 && <span className="text-[11px] font-normal text-nav-muted">Planned</span>}
-        <ChevronDown size={14} className={`text-nav-muted transition-transform duration-200 ${open ? '' : '-rotate-90'}`} aria-hidden />
+        <ChevronDown size={14} className={`shrink-0 text-nav-muted transition-transform duration-200 ${open ? '' : '-rotate-90'}`} aria-hidden />
       </button>
       {open && (
-        <div className="mb-2 ms-[18px] border-s border-nav-line ps-2.5 pt-0.5">
+        <div className="mb-1.5 ms-[17px] mt-0.5 border-s border-nav-line ps-2">
           {sectionsOf(visibleItems).map((section, si) => (
             <div key={section.label ?? `s${si}`} className={section.label ? 'mt-2' : ''}>
-              {section.label && <p className="px-2.5 pb-1 pt-0.5 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-nav-section">{section.label}</p>}
+              {section.label && <p className="truncate px-2.5 pb-1 pt-0.5 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-nav-section">{section.label}</p>}
               <ul className="space-y-0.5">
                 {section.items.map((item) => {
                   if (!item.route) {
@@ -130,7 +121,7 @@ function Group({ group, items, collapsed, lockedCodes, badges, activeCode, favou
                     <li key={item.code} className="group/item relative">
                       <Link
                         href={item.route} onClick={onNavigate} aria-current={active ? 'page' : undefined} title={item.description ?? item.label}
-                        className={`flex items-center justify-between gap-2 rounded-[9px] px-2.5 py-[7px] pe-7 text-[13px] leading-snug transition-colors ${active ? 'bg-accent font-semibold text-white shadow-[0_4px_12px_rgba(37,99,235,0.35)]' : 'text-nav-muted hover:bg-nav-hover hover:text-nav-ink'}`}
+                        className={`flex min-h-8 items-center justify-between gap-2 rounded-[8px] px-2.5 py-1.5 pe-7 text-[13px] leading-snug transition-colors ${active ? 'bg-accent font-semibold text-white shadow-[0_4px_12px_rgba(37,99,235,0.35)]' : 'text-nav-muted hover:bg-nav-hover hover:text-nav-ink'}`}
                       >
                         {item.label}
                         {Boolean(badges[item.code]) && <span className="rounded-full bg-white/20 px-1.5 text-[11px] font-semibold tabular text-white">{badges[item.code]}</span>}
@@ -295,8 +286,10 @@ function GlobalSearch() {
 }
 
 /** Every menu item whose name matches, with its group, so a page is two keystrokes away. */
-function NavSearch({ modules, lockedCodes, onNavigate }: { modules: Module[]; lockedCodes: Set<string>; onNavigate: () => void }) {
+function NavSearch({ modules, lockedCodes, recent, onNavigate }: { modules: Module[]; lockedCodes: Set<string>; recent: string[]; onNavigate: () => void }) {
   const [q, setQ] = useState('');
+  const [focused, setFocused] = useState(false);
+  const recentItems = recent.map((c) => modules.find((m) => m.code === c)).filter((m): m is Module => Boolean(m?.route && m.parent_code)).slice(0, 6);
   const term = q.trim().toLowerCase();
   // Label matches first, then description matches, so a term such as "accruals" finds the page that covers it.
   const matches = term ? [
@@ -309,11 +302,21 @@ function NavSearch({ modules, lockedCodes, onNavigate }: { modules: Module[]; lo
     <div className="px-2 pb-2">
       <div className="relative">
         <Search size={13} className="absolute start-2.5 top-2.5 text-nav-muted" aria-hidden />
-        <input aria-label="Find a page" placeholder="Find a page" className="h-8 w-full rounded-lg border border-nav-line bg-nav-raised/60 ps-8 pe-2 text-[12px] text-nav-ink placeholder:text-nav-muted focus:border-accent focus:bg-nav-raised outline-none transition" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => {
+        <input aria-label="Find a page" placeholder="Find a page" className="h-8 w-full rounded-lg border border-nav-line bg-nav-raised/60 ps-8 pe-2 text-[12px] text-nav-ink placeholder:text-nav-muted focus:border-accent focus:bg-nav-raised outline-none transition" value={q} onChange={(e) => setQ(e.target.value)} onFocus={() => setFocused(true)} onBlur={() => setTimeout(() => setFocused(false), 150)} onKeyDown={(e) => {
           if (e.key === 'Escape') setQ('');
           if (e.key === 'Enter' && matches[0]) { router.push(hrefOf(matches[0])); setQ(''); onNavigate(); }
         }} />
       </div>
+      {!term && focused && recentItems.length > 0 && (
+        <ul className="mt-1" aria-label="Recently opened">
+          <li className="flex items-center gap-1.5 px-2 pb-0.5 pt-1 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-nav-section"><Clock size={11} aria-hidden />Recent</li>
+          {recentItems.map((m) => (
+            <li key={m.code}>
+              <Link href={hrefOf(m)} onClick={onNavigate} className="block truncate rounded-[6px] px-2 py-1 text-[13px] text-nav-ink/90 hover:bg-nav-hover">{m.label}</Link>
+            </li>
+          ))}
+        </ul>
+      )}
       {term && (
         <ul className="mt-1 max-h-80 overflow-y-auto" aria-label="Matching pages">
           {matches.length ? matches.map((m) => (
@@ -395,6 +398,10 @@ export function Shell({ children }: { children: ReactNode }) {
   const [activeCode, setActiveCode] = useState<string | null>(null);
   const onOwner = useCallback((code: string | null) => setActiveCode(code), []);
   const nav = useNavigationPreferences();
+  const activeGroup = modules.find((m) => m.code === activeCode)?.parent_code ?? null;
+  const [openGroup, setOpenGroup] = useState<string | null>(null);
+  useEffect(() => { setOpenGroup(activeGroup ?? readOpenGroup()); }, [activeGroup]);
+  const toggleGroup = (code: string) => setOpenGroup((current) => { const next = current === code ? null : code; writeOpenGroup(next); return next; });
   const favourites = new Set(nav.favourites);
   const menuPage = useMemo(() => {
     const page = modules.find((m) => m.code === activeCode) ?? null;
@@ -416,7 +423,7 @@ export function Shell({ children }: { children: ReactNode }) {
       {mobileOpen && <div className="fixed inset-0 z-30 bg-ink/30 lg:hidden" onClick={() => setMobileOpen(false)} />}
       <aside
         className={`fixed inset-y-0 start-0 z-40 flex flex-col bg-nav border-e border-nav-line text-nav-ink lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 ${
-          collapsed ? 'lg:w-16' : 'lg:w-[17rem]'} w-[17rem] ${mobileOpen ? '' : 'max-lg:-translate-x-full rtl:max-lg:translate-x-full'} transition-all duration-200`}
+          collapsed ? 'lg:w-16' : 'lg:w-[18.5rem]'} w-[18.5rem] ${mobileOpen ? '' : 'max-lg:-translate-x-full rtl:max-lg:translate-x-full'} transition-all duration-200`}
       >
         <div className="flex h-16 items-center justify-between gap-2 px-3">
           {!collapsed && (
@@ -432,34 +439,29 @@ export function Shell({ children }: { children: ReactNode }) {
             {collapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
           </button>
         </div>
-        {!collapsed && <NavSearch modules={modules} lockedCodes={locked} onNavigate={() => setMobileOpen(false)} />}
+        {!collapsed && <NavSearch modules={modules} lockedCodes={locked} recent={nav.recent} onNavigate={() => setMobileOpen(false)} />}
         <Suspense fallback={null}><OwnerTracker modules={modules} onOwner={onOwner} /></Suspense>
         <nav aria-label="Main" className="flex-1 space-y-1 overflow-y-auto px-2 py-3">
           {!collapsed && (
             <>
               <QuickList title="Favourites" icon={Star} codes={nav.favourites} modules={modules} lockedCodes={locked} activeCode={activeCode} onNavigate={() => setMobileOpen(false)} />
-              <QuickList title="Recent" icon={Clock} codes={nav.recent.filter((c) => !favourites.has(c)).slice(0, 5)} modules={modules} lockedCodes={locked} activeCode={activeCode} onNavigate={() => setMobileOpen(false)} />
             </>
           )}
           {modules.filter((m) => !m.parent_code).map((group) => (
             <Group
               key={group.code} group={group} items={modules.filter((m) => m.parent_code === group.code)} lockedCodes={locked} badges={badges}
+              open={openGroup === group.code} onToggle={() => toggleGroup(group.code)}
               activeCode={activeCode} favourites={favourites} onPin={nav.pin}
               collapsed={collapsed} onExpand={() => setCollapsed(false)} onNavigate={() => setMobileOpen(false)}
             />
           ))}
         </nav>
         {!collapsed && can('copilot.use') && (
-          <div className="mx-3 mb-3 rounded-card border border-nav-line bg-nav-raised p-3.5">
-            <div className="flex items-center gap-1.5">
-              <Bot size={15} className="text-accent-soft" aria-hidden />
-              <p className="text-[13px] font-semibold text-white">AI Finance Assistant</p>
-            </div>
-            <p className="mt-1 text-[11px] leading-relaxed text-nav-muted">Answers from your ledger, citing accounts and periods. It can only read.</p>
-            <Link href="/intelligence/assistant" onClick={() => setMobileOpen(false)} className="mt-2.5 inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-1 text-[12px] font-semibold text-navy-dark shadow-xs transition hover:bg-accent-soft">
-              Ask a question <ArrowRight size={13} aria-hidden />
-            </Link>
-          </div>
+          <Link href="/intelligence/assistant" onClick={() => setMobileOpen(false)} className="mx-2 mb-2 flex items-center gap-2.5 rounded-control border border-nav-line px-2.5 py-2 text-[13px] font-medium text-nav-ink/90 transition hover:bg-nav-hover">
+            <Bot size={16} className="shrink-0 text-accent-soft" aria-hidden />
+            <span className="flex-1">Ask the AI Finance Assistant</span>
+            <ArrowRight size={14} className="text-nav-muted" aria-hidden />
+          </Link>
         )}
       </aside>
 

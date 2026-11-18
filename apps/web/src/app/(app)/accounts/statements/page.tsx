@@ -119,6 +119,27 @@ function TwoColumn({ data, currentLabel, comparativeLabel, from, to, entityId, p
   );
 }
 
+function DirectCashFlow({ data }: { data: any }) {
+  return (
+    <table className="fin-table">
+      <thead><tr><th>Line</th><th className="num">Amount</th></tr></thead>
+      <tbody>
+        {data.sections.map((sec: any) => (
+          <Fragment key={sec.activity}>
+            <tr className="font-medium"><td colSpan={2} className="bg-subtle/60">{sec.label}</td></tr>
+            {sec.lines.length ? sec.lines.map((l: any) => <tr key={l.code}><td className="ps-6">{l.label}</td><td className="num"><Money value={l.amount} /></td></tr>)
+              : <tr><td className="ps-6 text-ink-2" colSpan={2}>No cash moved in this activity.</td></tr>}
+            <tr className="font-medium"><td>Net cash from {sec.label.toLowerCase()}</td><td className="num"><Money value={sec.total} /></td></tr>
+          </Fragment>
+        ))}
+        <tr className="font-semibold"><td>Net change in cash</td><td className="num"><Money value={data.net_change} /></td></tr>
+        <tr><td>Opening cash</td><td className="num"><Money value={data.opening_cash} /></td></tr>
+        <tr className="font-semibold"><td>Closing cash</td><td className="num"><Money value={data.closing_cash} /></td></tr>
+      </tbody>
+    </table>
+  );
+}
+
 function CashFlow({ data }: { data: any }) {
   const label = data.labels as Record<string, string>;
   const section = (title: string, lines: any[], total: string, totalLabel: string, leading?: any[]) => (
@@ -164,6 +185,12 @@ function Statements() {
   useEffect(() => { setTab(fromAddress); }, [fromAddress]);
   const [showVisual, setShowVisual] = useState(true);
   const [editingAccount, setEditingAccount] = useState<any | null | undefined>(undefined);
+  const [cashMethod, setCashMethod] = useState<'indirect' | 'direct'>('indirect');
+  const direct = useQuery<any>({
+    queryKey: ['statement', 'cash-flow-direct', entity.id, period?.id, view],
+    queryFn: ({ signal }) => api(`/reports/cash-flow/direct?entityId=${entity.id}&periodId=${period!.id}&view=${view}`, { signal }),
+    enabled: Boolean(period) && tab === 'cash-flow' && cashMethod === 'direct',
+  });
   const query = useQuery({
     queryKey: ['statement', tab, entity.id, period?.id, view, compare],
     queryFn: ({ signal }) => api(`/reports/${tab}?entityId=${entity.id}&periodId=${period!.id}&view=${view}&compare=${compare}`, { signal }),
@@ -251,6 +278,16 @@ function Statements() {
             </button>
           ))}
         </div>
+        {tab === 'cash-flow' && (
+          <div role="tablist" aria-label="Cash flow method" className="inline-flex rounded-control border border-line bg-surface p-0.5">
+            {(['indirect', 'direct'] as const).map((m) => (
+              <button key={m} role="tab" aria-selected={cashMethod === m} onClick={() => setCashMethod(m)}
+                className={`rounded-[5px] px-3 py-1 text-[13px] ${cashMethod === m ? 'bg-accent-soft font-medium text-accent' : 'text-ink-2 hover:text-ink'}`}>
+                {m === 'indirect' ? 'Indirect method' : 'Direct method'}
+              </button>
+            ))}
+          </div>
+        )}
         {tab !== 'balance-sheet' && (
           <select className="field" aria-label="Range" value={view} onChange={(e) => setRange(e.target.value as ReportRange)}>
             <option value="period">Period</option>
@@ -333,7 +370,19 @@ function Statements() {
             <EquityChanges data={data} />
           </>
         )}
-        {data && tab === 'cash-flow' && (
+        {tab === 'cash-flow' && cashMethod === 'direct' && (
+          direct.error ? <ErrorState error={direct.error} onRetry={() => direct.refetch()} /> : !direct.data ? <Skeleton rows={8} /> : (
+            <>
+              <div className="border-b border-line px-4 py-2">
+                <CheckBadge ok={direct.data.agrees} good="Agrees with the cash accounts' movement" bad={`Differs from the cash accounts' movement (${direct.data.cash_movement})`} />
+                <span className="ms-3 text-[12px] text-ink-2">Every journal that moved cash, classified by its other lines. Transfers between cash accounts: {direct.data.transfers}.</span>
+              </div>
+              {direct.data.notice && <div role="note" className="border-b border-line bg-warning-soft px-4 py-2 text-[13px] text-warning">{direct.data.notice}</div>}
+              <DirectCashFlow data={direct.data} />
+            </>
+          )
+        )}
+        {data && tab === 'cash-flow' && cashMethod === 'indirect' && (
           <>
             <div className="border-b border-line px-4 py-2"><CheckBadge ok={data.reconciled} good="Reconciles to cash accounts" bad="Does not reconcile to cash accounts" /></div>
             {data.notice && (

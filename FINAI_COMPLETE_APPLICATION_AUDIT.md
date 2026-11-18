@@ -27,8 +27,8 @@ and verified by the method stated), **OPEN** (not fixed; reason given), **ACCEPT
 | CRITICAL | 2 (A-01 = DB-01, A-02) | 2 | 0 | 0 |
 | HIGH (raised 2026-11-18 by the owner) | 1 (OPS-01) | 1 | 0 | 0 |
 | HIGH | 9 | 9 | 0 | 0 |
-| MEDIUM | 11 | 8 | 0 | 3 (A-14, DB-04, N-06) |
-| LOW | 5 | 1 | 2 | 2 (N-07, N-08) |
+| MEDIUM | 11 | 9 | 0 | 2 (DB-04, N-06) |
+| LOW | 6 | 2 | 2 | 2 (N-07, N-08) |
 
 ## 3. Findings: data, calculation and ingestion
 
@@ -47,8 +47,8 @@ and verified by the method stated), **OPEN** (not fixed; reason given), **ACCEPT
 | A-11 | HIGH | Corporate finance | Model results (DCF, LBO, merger, projection and the rest) were not stamped with the calculation status of the standard | Models predate the status standard | Each model kind holds its result status and reason (`model_kinds.result_status`, migration 095): FORECAST for projections, ESTIMATED for market or peer assumptions, CALCULATED for exact allocations; scenario rows are SCENARIO. The API stamps every result; the model page shows it | `corporate.test.ts` (DCF is FORECAST with its reason) | RESOLVED |
 | A-12 | MEDIUM | Reports | Exports carried no statement of company, period, currency, data status or who produced them | Missing feature | "About this report" first sheet, page or slide on every Excel, CSV, PDF and PowerPoint export | `platform.test.ts` (70 passed) | RESOLVED |
 | A-13 | MEDIUM | AI | The assistant's ledger-entries tool selected a column that does not exist and did not filter by tenant; its instructions named example account codes and fixed two decimals | Defects in the tool and prompt | Fixed; codes only as a tool returned them, decimals from the currency, missing data disclosed | `intelligence.test.ts` (new test) | RESOLVED |
-| A-14 | MEDIUM | Calculation | Diluted EPS and the direct cash-flow method were not built | No diluted share count input; the ledger is not classified by cash counterparty | Diluted EPS added: the company states the weighted average diluted share count; formula INP-013D = net income / diluted shares, MISSING_INPUT without it (migration 096). Direct method still to do | `formula-registry.test.ts` (MISSING_INPUT without the count; 3.0060 by hand with it; only dependent formulas recalculated) | PARTLY RESOLVED (direct method open) |
-| A-15 | LOW | Calculation inputs | The list of company assumption keys is repeated by hand in four places (companies validation, history tracking, formula inputs, dependency classification) | Grew one key at a time | Diluted shares added consistently to all four; one shared list is the follow-up | Typecheck; registry test | OPEN |
+| A-14 | MEDIUM | Calculation | Diluted EPS and the direct cash-flow method were not built | No diluted share count input; the ledger is not classified by cash counterparty | Diluted EPS added: the company states the weighted average diluted share count; formula INP-013D = net income / diluted shares, MISSING_INPUT without it (migration 096). Direct method added: every journal that moved cash is read line by line; each non-cash line's cash effect is minus its own debit less credit, so the lines add up exactly to the cash movement with no allocation; activity from the cash-flow tag, line from the subtype (data, migration 097); transfers between cash accounts drop out; checked against the cash accounts | `formula-registry.test.ts` (diluted EPS 3.0060 by hand); `test_cash_flow_direct.py` (5, by hand); `cash-flow-direct.test.ts` (closing cash equals the indirect statement's) | RESOLVED |
+| A-15 | LOW | Calculation inputs | The list of company assumption keys was repeated by hand in four places (formula inputs, dependency classification, change history, validation) | Grew one key at a time | One exported list (`companies/assumption-keys.ts`) now drives formula inputs, dependency classification and change history; validation and the SQL insert stay explicit because each column has its own type and range | `formula-registry`, `companies`, `workbook-parity` suites (18 passed) | RESOLVED |
 
 ## 4. Findings: database
 

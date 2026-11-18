@@ -326,3 +326,92 @@ class NetRequest(BaseModel):
 def net_debits(req: NetRequest) -> dict:
     """Debit less credit for each trial balance line, so a credit balance comes out negative."""
     return {"nets": [to_storage(p.debit - p.credit) for p in req.pairs]}
+
+
+# ---------------------------------------------------------------- Direct-method cash flow
+
+class DirectLine(BaseModel):
+    subtype: str
+    cash_flow_tag: str  # CASH, OPERATING, INVESTING, FINANCING or NON_CASH
+    debit: Amount
+    credit: Amount
+
+
+class DirectJournal(BaseModel):
+    journal_id: str
+    lines: list[DirectLine]
+
+
+class DirectLineDef(BaseModel):
+    code: str
+    activity: str
+    label: str
+    sort_order: int
+
+
+class DirectMapRow(BaseModel):
+    activity: str
+    subtype_code: str
+    line_code: str
+
+
+class DirectCashFlowRequest(BaseModel):
+    journals: list[DirectJournal]
+    lines: list[DirectLineDef]
+    map: list[DirectMapRow]
+    opening_cash: Amount | None = None
+
+
+FALLBACK = {"OPERATING": "OTHER_OPERATING", "INVESTING": "OTHER_INVESTING", "FINANCING": "OTHER_FINANCING", "NON_CASH": "NON_CASH"}
+ACTIVITIES = (("OPERATING", "Operating activities"), ("INVESTING", "Investing activities"), ("FINANCING", "Financing activities"), ("NON_CASH", "Non-cash items"))
+
+
+@router.post("/v1/statements/cash-flow-direct")
+def cash_flow_direct(req: DirectCashFlowRequest) -> dict:
+    """Direct-method cash flow from the journals that moved cash.
+
+    In a balanced journal the cash lines equal minus the other lines, so each non-cash line's cash effect is minus its own
+    debit less credit: the parts add up exactly to the cash movement, with nothing allocated or rounded. The account's
+    cash-flow tag gives the activity and its subtype the line (held as data). A journal moving only cash accounts is a
+    transfer and adds nothing. The result is checked against the cash accounts' own movement.
+    """
+    mapping = {(m.activity, m.subtype_code): m.line_code for m in req.map}
+    totals: dict[str, Decimal] = {}
+    cash_movement = ZERO
+    transfers = 0
+    unbalanced: list[str] = []
+    for j in req.journals:
+        if sum((ln.debit - ln.credit for ln in j.lines), ZERO) != ZERO:
+            unbalanced.append(j.journal_id)  # never expected for a posted journal; reported rather than absorbed
+            continue
+        cash_movement += sum((ln.debit - ln.credit for ln in j.lines if ln.cash_flow_tag == "CASH"), ZERO)
+        others = [ln for ln in j.lines if ln.cash_flow_tag != "CASH"]
+        if not others:
+            transfers += 1
+            continue
+        for ln in others:
+            activity = ln.cash_flow_tag if ln.cash_flow_tag in FALLBACK else "OPERATING"
+            code = mapping.get((activity, ln.subtype), FALLBACK[activity])
+            totals[code] = totals.get(code, ZERO) - (ln.debit - ln.credit)
+    defs = sorted(req.lines, key=lambda d: d.sort_order)
+    sections = []
+    for activity, label in ACTIVITIES:
+        present = [d for d in defs if d.activity == activity and d.code in totals]
+        if present or activity != "NON_CASH":
+            sections.append({
+                "activity": activity, "label": label,
+                "lines": [{"code": d.code, "label": d.label, "amount": to_storage(totals[d.code])} for d in present],
+                "total": to_storage(sum((totals[d.code] for d in present), ZERO)),
+            })
+    net = sum(totals.values(), ZERO)
+    return {
+        "sections": sections,
+        "net_change": to_storage(net),
+        "cash_movement": to_storage(cash_movement),
+        # The parts must equal the cash accounts' own movement; anything else is a defect to show, not to hide.
+        "agrees": net == cash_movement,
+        "opening_cash": None if req.opening_cash is None else to_storage(req.opening_cash),
+        "closing_cash": None if req.opening_cash is None else to_storage(req.opening_cash + cash_movement),
+        "transfers": transfers,
+        "unbalanced_journals": unbalanced,
+    }

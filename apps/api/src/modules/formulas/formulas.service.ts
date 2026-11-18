@@ -1,6 +1,7 @@
 import {
   Inject, Injectable, NotFoundException, UnprocessableEntityException,
 } from '@nestjs/common';
+import { FORMULA_ASSUMPTION_KEYS } from '../companies/assumption-keys.js';
 import { z } from 'zod';
 import { type Actor } from '../../auth/auth.js';
 import { CalcClient } from '../../calc.js';
@@ -68,12 +69,7 @@ function parseJson<T>(value: unknown, fallback: T): T {
 
 function classifyDepType(dep: string, formulaIds: Set<string>): 'FORMULA' | 'ASSUMPTION' | 'MEASURE' {
   if (formulaIds.has(dep) || /^(INP|STM|RAT|SCR|TRS|FPA|CORP|AUD|REG|ANO|KPI)-/.test(dep)) return 'FORMULA';
-  const assumptionKeys = new Set([
-    'share_price', 'shares_outstanding', 'diluted_shares_outstanding', 'risk_free_rate', 'equity_beta', 'equity_risk_premium',
-    'terminal_growth_rate', 'forecast_da_rate', 'scheduled_ltd_repayment', 'dividend_payout_ratio',
-    'revenue_growth_y1', 'growth_fade_pp', 'capex_pct_revenue', 'sti_market_yield',
-    'min_operating_cash_days', 'audit_materiality_pct', 'days_in_year',
-  ]);
+  const assumptionKeys = new Set<string>([...FORMULA_ASSUMPTION_KEYS, 'days_in_year']);
   return assumptionKeys.has(dep) ? 'ASSUMPTION' : 'MEASURE';
 }
 
@@ -648,22 +644,7 @@ export class FinancialInputService {
 
     const numStr = (v: unknown): string | null => (v === null || v === undefined ? null : String(v));
     const assumptions: Record<string, string | null> = {
-      share_price: numStr(aRow?.share_price),
-      shares_outstanding: numStr(aRow?.shares_outstanding),
-      diluted_shares_outstanding: numStr(aRow?.diluted_shares_outstanding),
-      risk_free_rate: numStr(aRow?.risk_free_rate),
-      equity_beta: numStr(aRow?.equity_beta),
-      equity_risk_premium: numStr(aRow?.equity_risk_premium),
-      terminal_growth_rate: numStr(aRow?.terminal_growth_rate),
-      forecast_da_rate: numStr(aRow?.forecast_da_rate),
-      scheduled_ltd_repayment: numStr(aRow?.scheduled_ltd_repayment),
-      dividend_payout_ratio: numStr(aRow?.dividend_payout_ratio),
-      revenue_growth_y1: numStr(aRow?.revenue_growth_y1),
-      growth_fade_pp: numStr(aRow?.growth_fade_pp),
-      capex_pct_revenue: numStr(aRow?.capex_pct_revenue),
-      sti_market_yield: numStr(aRow?.sti_market_yield),
-      min_operating_cash_days: numStr(aRow?.min_operating_cash_days),
-      audit_materiality_pct: numStr(aRow?.audit_materiality_pct),
+      ...Object.fromEntries(FORMULA_ASSUMPTION_KEYS.map((k) => [k, numStr(aRow?.[k])])),
       // Performance materiality is a platform benchmark (ISA 320), read from settings rather than assumed.
       audit_performance_materiality_pct: numStr((await this.db.query("SELECT value FROM platform_settings WHERE setting_key = 'audit_performance_materiality_pct'"))[0]?.value),
       anomaly_movement_pct_threshold: numStr((await this.db.query("SELECT value FROM platform_settings WHERE setting_key = 'anomaly_movement_pct_threshold'"))[0]?.value),

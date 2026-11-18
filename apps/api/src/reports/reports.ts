@@ -177,6 +177,50 @@ export class ReportsService {
     return { ...this.meta(entity, period, { range: current, labels }), ...result, notice };
   }
 
+  /**
+   * The direct method: every posted journal in the range that moved a cash account, read line by line by the engine.
+   * Lines and their mapping are data (direct_cash_flow_lines, direct_cash_flow_map). Where the range holds uploaded
+   * statements, the journals carry balance movements rather than transactions, so the lines are derived from them (the
+   * standard derivation: receipts are revenue less the increase in receivables, and so on) and the reader is told so.
+   */
+  async cashFlowDirect(actor: Actor, q: z.infer<typeof Statement>) {
+    const { entity, period } = await this.scope(actor, q.entityId, q.periodId);
+    const { current } = this.ranges(entity, period, q.view, q.compare);
+    const [rows, lines, map, [opening], [uploaded]] = await Promise.all([
+      this.db.query(
+        `SELECT j.id AS journal_id, a.subtype, a.cash_flow_tag, l.base_debit AS debit, l.base_credit AS credit
+         FROM journals j JOIN journal_lines l ON l.journal_id = j.id JOIN accounts a ON a.id = l.account_id
+         WHERE j.tenant_id = ? AND j.entity_id = ? AND j.status IN ('POSTED', 'REVERSED') AND j.journal_date BETWEEN ? AND ?
+           AND EXISTS (SELECT 1 FROM journal_lines c JOIN accounts ca ON ca.id = c.account_id WHERE c.journal_id = j.id AND ca.cash_flow_tag = 'CASH')
+         ORDER BY j.journal_date, j.id, l.line_no`, [actor.tenantId, q.entityId, current.from, current.to],
+      ),
+      this.db.query('SELECT code, activity, label, sort_order FROM direct_cash_flow_lines ORDER BY sort_order'),
+      this.db.query('SELECT activity, subtype_code, line_code FROM direct_cash_flow_map'),
+      this.db.query(
+        `SELECT SUM(l.base_debit - l.base_credit) AS cash FROM journals j JOIN journal_lines l ON l.journal_id = j.id JOIN accounts a ON a.id = l.account_id
+         WHERE j.tenant_id = ? AND j.entity_id = ? AND j.status IN ('POSTED', 'REVERSED') AND j.journal_date < ? AND a.cash_flow_tag = 'CASH'`,
+        [actor.tenantId, q.entityId, current.from],
+      ),
+      this.db.query(
+        `SELECT COUNT(*) AS n FROM journals WHERE tenant_id = ? AND entity_id = ? AND source = 'STATEMENT_IMPORT' AND status = 'POSTED' AND journal_date BETWEEN ? AND ?`,
+        [actor.tenantId, q.entityId, current.from, current.to],
+      ),
+    ]);
+    const journals = new Map<string, any[]>();
+    for (const r of rows) {
+      if (!journals.has(r.journal_id)) journals.set(r.journal_id, []);
+      journals.get(r.journal_id)!.push({ subtype: r.subtype, cash_flow_tag: r.cash_flow_tag, debit: String(r.debit), credit: String(r.credit) });
+    }
+    const result = await this.calc.call('/v1/statements/cash-flow-direct', {
+      journals: [...journals].map(([journal_id, ls]) => ({ journal_id, lines: ls })),
+      lines, map, opening_cash: opening?.cash === null || opening?.cash === undefined ? '0' : String(opening.cash),
+    });
+    const notice = Number(uploaded.n)
+      ? 'This range holds uploaded statements, which post balance movements rather than transactions, so these lines are derived from those movements (for example, receipts are revenue less the increase in receivables).'
+      : null;
+    return { ...this.meta(entity, period, { range: current }), method: 'DIRECT', ...result, notice };
+  }
+
   /** Opening equity, the period's result and every journal that moved an equity account, closing to the balance sheet. */
   async equityChanges(actor: Actor, q: z.infer<typeof Statement>) {
     const { entity, period } = await this.scope(actor, q.entityId, q.periodId);
@@ -393,6 +437,12 @@ export class ReportsController {
   @RequirePermission('reports.read')
   balanceSheet(@CurrentActor() actor: Actor, @Query() query: unknown) {
     return this.reports.balanceSheet(actor, parse(Base, query));
+  }
+
+  @Get('cash-flow/direct')
+  @RequirePermission('reports.read')
+  cashFlowDirect(@CurrentActor() actor: Actor, @Query() query: unknown) {
+    return this.reports.cashFlowDirect(actor, parse(Statement, query));
   }
 
   @Get('cash-flow')

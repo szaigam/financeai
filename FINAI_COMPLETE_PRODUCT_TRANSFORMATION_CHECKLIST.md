@@ -22,7 +22,7 @@ frontend, calculation and test work have passed. Earlier phases are in FINAI_GLO
 | Financial calculations | Engine is the single source; no browser formulas in the rewritten areas | VERIFIED | Scanner: silent zeros 68 → 9 (counts and chart scaling only), thresholds ~40 real → 0 financial |
 | Financial calculations | Five display calculations still in the browser (football-field bounds, peer and LBO display, score grouping) | IN_PROGRESS | Audit §6 |
 | Financial calculations | Diluted EPS (INP-013D) on the stated diluted share count | VERIFIED | Migration 096; `formula-registry.test.ts` |
-| Financial calculations | Direct-method cash flow | NOT_STARTED | The ledger is not classified by cash counterparty |
+| Financial calculations | Direct-method cash flow (engine, API `/reports/cash-flow/direct`, Cash Flow tab Direct/Indirect) | VERIFIED | Migration 097; `test_cash_flow_direct.py`; `cash-flow-direct.test.ts` |
 | Accounting logic | Maker-checker, immutable posted records, reversals | VERIFIED | Earlier phases; triggers present in the fresh schema |
 | Data ingestion | Excel, CSV, PDF (text), trial balance, statements; long-format duplicates refused | VERIFIED | `statements.test.ts`, `data-foundation.test.ts` |
 | Data ingestion | OCR for scanned PDFs | BLOCKED | No licensed OCR engine |
@@ -50,7 +50,7 @@ frontend, calculation and test work have passed. Earlier phases are in FINAI_GLO
 | Security | Tenant isolation, RBAC, maker-checker, secrets, webhooks | VERIFIED | FINAI_SECURITY_AUDIT.md; security probe |
 | Security | Sign-in lockout shared across instances on every sign-in route | VERIFIED | `foundation.test.ts` "counts failures in the database" |
 | Security | General API throttle shared across instances | NOT_STARTED | Per instance (GAP-S1) |
-| Performance | Endpoint timings | IN_PROGRESS | FINAI_PRODUCTION_READINESS_REPORT.md |
+| Performance | Endpoint timings on the restored live copy (medians 16 to 127 ms); load test at volume still needed | COMPLETED | FINAI_PRODUCTION_READINESS_REPORT.md §2 |
 | Responsive | Phone (390px) and tablet (820px): no horizontal overflow on dashboard, statements, ratios | VERIFIED | Mobile check; compact top bar on phones is a follow-up |
 | Testing | Engine, AI service, API full regression | VERIFIED | API 633/633, engine 364/364, AI 8/8; later changes re-run per suite (FINAI_COMPLETE_TESTING_REPORT.md) |
 | Testing | Browser sweep of every menu page | IN_PROGRESS | Sweep of the 130 entries in progress |

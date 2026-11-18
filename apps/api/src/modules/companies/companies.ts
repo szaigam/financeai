@@ -1,4 +1,5 @@
 import { Body, ConflictException, Controller, Get, HttpCode, Inject, Injectable, Optional, Param, Post, Put, UnprocessableEntityException } from '@nestjs/common';
+import { ASSUMPTION_SETTING_KEYS, FORMULA_ASSUMPTION_KEYS } from './assumption-keys.js';
 import { ModuleRef } from '@nestjs/core';
 import { z } from 'zod';
 import { type Actor, CurrentActor, holdsIn, RequirePermission } from '../../auth/auth.js';
@@ -291,13 +292,7 @@ export class CompaniesService {
       validation_status: data.validation_status ?? 'VALID',
     };
     const nextVersion = Number(current.assumption_version || 0) + 1;
-    const trackedKeys = [
-      'share_price', 'shares_outstanding', 'diluted_shares_outstanding', 'risk_free_rate', 'equity_beta', 'equity_risk_premium',
-      'terminal_growth_rate', 'forecast_da_rate', 'scheduled_ltd_repayment', 'dividend_payout_ratio',
-      'revenue_growth_y1', 'growth_fade_pp', 'capex_pct_revenue', 'sti_market_yield', 'min_operating_cash_days',
-      'audit_materiality_pct', 'days_in_year', 'ratio_basis', 'score_convention',
-      'reporting_currency', 'reporting_scale', 'effective_period_id',
-    ] as const;
+    const trackedKeys = [...FORMULA_ASSUMPTION_KEYS, ...ASSUMPTION_SETTING_KEYS];
     const changedKeys = trackedKeys.filter((k) => (current as any)[k] !== (next as any)[k]);
     const now = timestamp();
     const rowId = current.id ?? crypto.randomUUID();

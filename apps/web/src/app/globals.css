@@ -34,6 +34,15 @@
 
   /* One token set: the duplicate --color-fin-* names (same values, never used) were removed 2026-11-17. */
 
+  /* Navigation surface: deep navy with light text. Contrast of nav-ink on nav is above 12:1, nav-muted above 4.5:1. */
+  --color-nav: #0f2744;
+  --color-nav-raised: #163a5f;
+  --color-nav-ink: #f1f5f9;
+  --color-nav-muted: #9fb3c8;
+  --color-nav-line: rgb(255 255 255 / 0.08);
+  --color-nav-hover: rgb(255 255 255 / 0.07);
+  --color-nav-section: #7d93ab;
+
   --radius-card: 16px;
   --radius-control: 10px;
 }

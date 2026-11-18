@@ -17,7 +17,7 @@ const NAMESPACE: Record<string, string> = {
   'investment-banking': '/investment-banking',
   risk: '/risk',
   intelligence: '/intelligence',
-  automation: '/automation',
+  reports: '/reporting',
   admin: '/administration',
 };
 
@@ -28,22 +28,22 @@ before(async () => {
 after(async () => { await w.close(); });
 
 describe('navigation structure', () => {
-  it('has the thirteen modules in order', async () => {
+  it('has the thirteen domains in the order of the finance workflow (migration 093)', async () => {
     const groups = (await w.db.query('SELECT label FROM modules WHERE parent_code IS NULL ORDER BY sort_order')).map((g: any) => g.label);
     assert.deepEqual(groups, [
-      'Dashboard',
-      'Data & Integrations',
-      'Accounting',
+      'Executive Dashboard',
+      'Accounting & General Ledger',
       'Financial Statements',
-      'Financial Analysis',
+      'Financial Analysis & Performance',
       'FP&A & Forecasting',
       'Treasury & Cash Management',
       'Corporate Finance',
       'Investment Banking & Valuation',
       'Risk & Compliance',
-      'Analytics & Intelligence',
-      'Automation & Workflows',
-      'Administration',
+      'Data & Integrations',
+      'Reports & Analytics',
+      'AI Financial Intelligence',
+      'Administration & Settings',
     ]);
   });
 
@@ -54,7 +54,7 @@ describe('navigation structure', () => {
     for (const m of items) {
       const allowed = NAMESPACE[m.parent_code];
       const matches = m.route.startsWith(allowed) ||
-        (m.parent_code === 'admin' && (m.route.startsWith('/admin') || m.route.startsWith('/workspace'))) ||
+        (m.parent_code === 'admin' && (m.route.startsWith('/admin') || m.route.startsWith('/workspace') || m.route.startsWith('/automation'))) ||
         (m.parent_code === 'accounting' && m.route.startsWith('/accounts')) ||
         (m.parent_code === 'risk' && m.route.startsWith('/risk-compliance')) ||
         (m.parent_code === 'data' && m.route.startsWith('/integrations')) ||
@@ -82,7 +82,34 @@ describe('navigation structure', () => {
     assert.equal(parent('scenarios'), 'fpa');
     assert.equal(parent('wacc'), 'corporate-finance');
     const dashboard = menu.filter((m) => m.parent_code === 'dashboard').map((m) => m.code).sort();
-    assert.deepEqual(dashboard, ['notifications', 'overview', 'recent-activity', 'tasks']);
+    assert.deepEqual(dashboard, ['exec-accounting', 'exec-cash', 'exec-finance', 'exec-insights', 'exec-performance', 'notifications', 'overview', 'recent-activity', 'tasks']);
+    assert.equal(parent('account-mapping'), 'data', 'mapping is a data step, before the ledger');
+    assert.equal(parent('reconciliation'), 'data');
+    assert.equal(parent('modelling'), 'fpa', 'the three-statement model sits with planning');
+    assert.equal(parent('rules'), 'admin', 'automation settings sit with administration');
+  });
+
+  it('groups the larger domains under section headings, in menu order', async () => {
+    const rows = await w.db.query("SELECT code, nav_section FROM modules WHERE parent_code = 'accounting' ORDER BY sort_order");
+    const sections = rows.map((r: any) => r.nav_section).filter((v: any, i: number, a: any[]) => v && a.indexOf(v) === i);
+    assert.deepEqual(sections, ['General Ledger', 'Payables & Receivables', 'Banking & Tax', 'Assets, Inventory & Projects', 'Group & Currency', 'Period Close']);
+    // A section never resumes after another has started, so each heading appears once in the sidebar.
+    const runs = rows.map((r: any) => r.nav_section ?? '').filter((v: string, i: number, a: string[]) => i === 0 || v !== a[i - 1]);
+    assert.equal(new Set(runs).size, runs.length);
+  });
+
+  it('offers one AI Finance Assistant, with the personas chosen on its page', async () => {
+    const ai = menu.filter((m) => m.parent_code === 'intelligence').map((m) => m.code);
+    assert.deepEqual(ai.sort(), ['ai-cfo', 'an-scores']);
+    assert.equal((await w.db.query("SELECT COUNT(*) AS n FROM ai_personas"))[0].n > 1, true, 'the personas themselves remain');
+  });
+
+  it('gives every new view the plan entitlement of the page it shows, so no plan gains or loses a page', async () => {
+    const pairs: [string, string][] = [['fs-balance-sheet', 'statements'], ['an-liquidity', 'ratios'], ['exec-finance', 'finance-overview'], ['tr-forecast', 'cash-flow-mgmt'], ['data-gl-import', 'data-imports']];
+    for (const [view, source] of pairs) {
+      const plans = async (code: string) => (await w.db.query('SELECT plan_code FROM plan_modules WHERE module_code = ? ORDER BY plan_code', [code])).map((r: any) => r.plan_code);
+      assert.deepEqual(await plans(view), await plans(source), view);
+    }
   });
 
   it('keeps plan enforcement on the API for a moved feature', async () => {

@@ -444,6 +444,9 @@ def ratios(req: RatiosRequest) -> dict:
             "value": _opt(c["value"]), "comparative": _opt(p["value"]),
             "change": to_storage(c["value"] - p["value"]) if comparable else None,
             "review": _review(d, c["value"]),
+            # The limits the review flag is judged against, from ratio_definitions, so a screen can say why without its own numbers.
+            "review_below": None if d.review_below is None else to_storage(d.review_below),
+            "review_above": None if d.review_above is None else to_storage(d.review_above),
             "peers": [
                 {
                     "id": x.id, "peer_name": x.peer_name, "period_label": x.period_label, "value": to_storage(x.value),

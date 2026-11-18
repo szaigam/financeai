@@ -330,6 +330,67 @@ describe('statement upload', () => {
     assert.ok(!res.sheets.some((s: any) => !s.kind_code && s.skipped));
   });
 
+  it('keeps a coded income statement beside a closing trial balance, and plans the profit out of retained earnings in exact decimals', async () => {
+    // A trial balance after the year-end close: no income or expense accounts, profit 500.25 already in retained earnings.
+    const book = toXlsx([
+      { name: 'Trial_Balance', rows: [
+        ['Account_Code', 'Account_Name', 'Closing_Debit', 'Closing_Credit', 'Period_End'],
+        ['1000', 'Cash', '1500.25', '0', '2026-12-31'],
+        ['3000', 'Share capital', '0', '1000', '2026-12-31'],
+        ['3100', 'Retained earnings', '0', '500.25', '2026-12-31'],
+      ] },
+      { name: 'Income_Statement', rows: [
+        ['Period_End', 'Account_Code', 'Line_Item', 'Amount'],
+        ['2026-12-31', '4000', 'Revenue', '800.40'],
+        ['2026-12-31', '5000', 'Cost of sales', '300.15'],
+      ] },
+    ]);
+    const next = ok(await maker.post('/statement-imports', { entityId: w.entityId, title: 'Closing TB with P&L' }), 201).id;
+    const res = ok(await maker.post(`/statement-imports/${next}/files`, { kindCode: 'AUTO', fileName: 'closing.xlsx', content: book.toString('base64'), encoding: 'base64' }), 201);
+    const income = res.sheets.find((s: any) => s.sheet === 'Income_Statement');
+    assert.equal(income.skipped, null, JSON.stringify(income));
+    assert.match(income.note, /year-end close/);
+    ok(await maker.post(`/statement-imports/${next}/confirm-mappings`, {}));
+    // Every line is mapped to the account its code names; the income statement states expenses as positive figures.
+    const upload = ok(await maker.get(`/statement-imports/${next}`));
+    const lines = upload.lines.map((l: any) => {
+      const accountId = w.account[l.line_key.split(' ')[0]];
+      return { kindCode: l.kind_code, lineKey: l.line_key, treatment: accountId ? 'ACCOUNT' : 'IGNORE', accountId: accountId ?? null };
+    });
+    assert.equal(lines.filter((l: any) => l.treatment === 'ACCOUNT').length, 5, JSON.stringify(upload.lines.map((l: any) => l.line_key)));
+    ok(await maker.patch(`/statement-imports/${next}`, { expensesNegative: false, lines }));
+    const preview = ok(await maker.get(`/statement-imports/${next}/preview`));
+    const [year] = preview.periods;
+    assert.equal(year.profit, '500.2500', 'profit comes from the income statement, added exactly');
+    // Retained earnings in the ledger becomes the trial balance figure less the year's profit, which sits in the P&L accounts.
+    assert.equal(year.checks.find((c: any) => c.code === 'V1').status, 'PASS');
+  });
+
+  it('sets aside an income statement without account codes when a trial balance is used, and says why', async () => {
+    const book = toXlsx([
+      { name: 'Trial_Balance', rows: [
+        ['Account_Code', 'Account_Name', 'Closing_Debit', 'Closing_Credit', 'Period_End'],
+        ['1000', 'Cash', '10', '0', '2026-12-31'], ['3000', 'Share capital', '0', '10', '2026-12-31'],
+      ] },
+      { name: 'Income_Statement', rows: [['Period_End', 'Line_Item', 'Amount'], ['2026-12-31', 'Revenue', '800']] },
+    ]);
+    const next = ok(await maker.post('/statement-imports', { entityId: w.entityId, title: 'Uncoded P&L' }), 201).id;
+    const res = ok(await maker.post(`/statement-imports/${next}/files`, { kindCode: 'AUTO', fileName: 'uncoded.xlsx', content: book.toString('base64'), encoding: 'base64' }), 201);
+    const income = res.sheets.find((s: any) => s.sheet === 'Income_Statement');
+    assert.match(income.skipped, /without an account code on every line/);
+  });
+
+  it('refuses a long-format statement that states the same line twice for one period', async () => {
+    const book = toXlsx([{ name: 'Income_Statement', rows: [
+      ['Period_End', 'Account_Code', 'Line_Item', 'Amount'],
+      ['2026-12-31', '4000', 'Revenue', '800'], ['2026-12-31', '4000', 'Revenue', '100'],
+    ] }]);
+    const next = ok(await maker.post('/statement-imports', { entityId: w.entityId, title: 'Twice' }), 201).id;
+    const res = await maker.post(`/statement-imports/${next}/files`, { kindCode: 'INCOME', fileName: 'twice.xlsx', content: book.toString('base64'), encoding: 'base64' });
+    assert.equal(res.status, 422);
+    assert.match(JSON.stringify(res.body), /appears twice/);
+  });
+
   it('imports supporting schedules only as stated, skipping incomplete rows and never changing company settings', async () => {
     const [before] = await w.db.query('SELECT name, jurisdiction_code, functional_currency, standard_code FROM legal_entities WHERE id = ?', [w.entityId]);
     const [debtAccount] = await w.db.query(`SELECT a.code FROM accounts a WHERE a.tenant_id = (SELECT tenant_id FROM legal_entities WHERE id = ?) AND a.subtype = 'LONG_TERM_DEBT' LIMIT 1`, [w.entityId]);

@@ -407,6 +407,13 @@ def overview(req: OverviewRequest) -> dict:
                 })
     expense_accounts.sort(key=lambda a: Decimal(a["amount"]), reverse=True)
     top_expenses = expense_accounts[:10]
+    # Each part as a share of total expenses, so screens show proportions without working them out. No share when the
+    # total is not positive (a share of a negative or zero total has no meaning).
+    total_expenses = cur["expenses"]
+    def _share(amount):
+        return None if amount is None or total_expenses is None or total_expenses <= ZERO else str(quantize(Decimal(amount) / total_expenses * HUNDRED, 1))
+    for a in top_expenses:
+        a["share_pct"] = _share(a["amount"])
 
     # Profitability waterfall
     waterfall = [
@@ -503,6 +510,7 @@ def overview(req: OverviewRequest) -> dict:
                 "tax_and_finance_cost": to_storage(cur["income_tax"] + cur["finance_cost"]),
                 "total_expenses": to_storage(cur["expenses"]),
             },
+            "composition_share_pct": {k: _share(cur[k]) for k in ("cogs", "operating_expenses", "depreciation", "finance_cost", "income_tax")},
             "top_accounts": top_expenses,
         },
         "trend": {

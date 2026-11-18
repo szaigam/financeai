@@ -1,8 +1,9 @@
 'use client';
 
 import {
-  ArrowRight, ArrowUpRight, Bell, BookOpen, Bot, Briefcase, Building2, CalendarDays, ChevronDown, Circle, Clock, Cog, Coins, LayoutDashboard, LifeBuoy, LineChart, Lock, LogOut, type LucideIcon,
-  Menu, PanelLeftClose, PanelLeftOpen, Plug, Search, ShieldAlert, ShieldCheck, Star, Wallet, Workflow, X,
+  ArrowRight, ArrowUpRight, Bell, BookOpen, Bot, Briefcase, Building2, CalendarDays, CalendarRange, ChevronDown, Circle, Clock, Cog, Coins, Database, FileBarChart, FileText, Landmark,
+  LayoutDashboard, LifeBuoy, LineChart, Lock, LogOut, type LucideIcon, Menu, PanelLeftClose, PanelLeftOpen, Plug, Search, ShieldAlert, ShieldCheck, Sparkles, Star, Target,
+  Wallet, Workflow, X,
 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
@@ -15,8 +16,19 @@ import { MetricCards } from '@/components/metrics/metric-cards';
 
 // Modules name their icon in the database; this only maps those names to the imported components.
 const ICONS: Record<string, LucideIcon> = {
-  BookOpen, Bot, Briefcase, Building2, Cog, LayoutDashboard, LineChart, Plug, ShieldCheck, Wallet, Workflow,
+  BookOpen, Bot, Briefcase, Building2, Cog, FileBarChart, FileText, Landmark, LayoutDashboard, LineChart, Plug, ShieldCheck, Sparkles, Target, Wallet, Workflow,
 };
+
+/** Items of a group in menu order, split where the section heading changes (modules.nav_section). */
+function sectionsOf(items: Module[]) {
+  const out: { label: string | null; items: Module[] }[] = [];
+  for (const item of items) {
+    const label = item.nav_section ?? null;
+    if (!out.length || out[out.length - 1].label !== label) out.push({ label, items: [] });
+    out[out.length - 1].items.push(item);
+  }
+  return out;
+}
 
 interface OrgStatus {
   plan: { code: string; name: string; status: string; status_label: string } | null;
@@ -76,57 +88,61 @@ function Group({ group, items, collapsed, lockedCodes, badges, activeCode, favou
   if (collapsed) {
     return (
       <button
-        className={`mx-auto flex size-10 items-center justify-center rounded-[10px] transition hover:bg-white/10 ${containsActive ? 'bg-accent text-white shadow-[0_4px_12px_rgba(37,99,235,0.35)]' : 'text-slate-300'}`}
-        aria-label={group.label} title={group.label} onClick={() => { setOpen(true); onExpand(); }}
+        className={`group/rail relative mx-auto flex size-10 items-center justify-center rounded-control transition hover:bg-nav-hover ${containsActive ? 'bg-accent text-white shadow-[0_4px_12px_rgba(37,99,235,0.35)]' : 'text-nav-muted hover:text-nav-ink'}`}
+        aria-label={group.label} onClick={() => { setOpen(true); onExpand(); }}
       >
         <Icon size={17} aria-hidden />
+        <span role="tooltip" className="pointer-events-none absolute start-full z-50 ms-2 whitespace-nowrap rounded-md bg-navy-dark px-2 py-1 text-[12px] font-medium text-nav-ink opacity-0 shadow-lg transition group-hover/rail:opacity-100 group-focus-visible/rail:opacity-100">{group.label}</span>
       </button>
     );
   }
   return (
     <div>
       <button
-        className={`flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-[13.5px] font-medium transition hover:bg-white/10 ${containsActive ? 'text-white' : 'text-slate-200'}`}
+        className={`flex w-full items-center gap-2.5 rounded-control px-2.5 py-2 text-[13.5px] font-medium transition hover:bg-nav-hover ${containsActive ? 'text-white' : 'text-nav-ink/90'}`}
         aria-expanded={open} onClick={toggle}
       >
-        <Icon size={17} className={containsActive ? 'text-blue-300' : 'text-slate-400'} aria-hidden />
-        <span className="flex-1 text-start">{group.label}</span>
-        {locked ? <Lock size={12} className="text-white/60" aria-label="Not in your plan" /> : built === 0 && <span className="text-[11px] font-normal text-white/60">Planned</span>}
-        <ChevronDown size={14} className={`text-white/60 ${open ? '' : '-rotate-90'}`} aria-hidden />
+        <Icon size={17} className={containsActive ? 'text-accent-soft' : 'text-nav-muted'} aria-hidden />
+        <span className="flex-1 text-start leading-snug">{group.label}</span>
+        {locked ? <Lock size={12} className="text-nav-muted" aria-label="Not in your plan" /> : built === 0 && <span className="text-[11px] font-normal text-nav-muted">Planned</span>}
+        <ChevronDown size={14} className={`text-nav-muted transition-transform duration-200 ${open ? '' : '-rotate-90'}`} aria-hidden />
       </button>
       {open && (
-        <ul className="mb-2 ms-[18px] space-y-0.5 border-s border-white/10 ps-2.5 pt-0.5">
-          {visibleItems.map((item) => {
-            if (!item.route) {
-              return (
-                <li key={item.code} className="flex items-center justify-between gap-2 px-2 py-1 text-[13px] text-white/60" title="Planned; not built yet">
-                  <span>{item.label}</span>
-                </li>
-              );
-            }
-            // The owner of the current page (path and any ?view=) is the one active item.
-            const active = item.code === activeCode;
-            if (locked || lockedCodes.has(item.code)) {
-              return (
-                <li key={item.code}>
-                  <Link href="/admin/billing" onClick={onNavigate} title="Not in your plan" className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[13px] text-white/50 hover:bg-white/10 hover:text-white/80">{item.label}<Lock size={11} aria-label="Not in your plan" /></Link>
-                </li>
-              );
-            }
-            return (
-              <li key={item.code} className="group/item relative">
-                <Link
-                  href={item.route} onClick={onNavigate} aria-current={active ? 'page' : undefined} title={item.description ?? undefined}
-                  className={`flex items-center justify-between gap-2 rounded-[9px] px-2.5 py-[7px] pe-7 text-[13px] transition-colors ${active ? 'bg-accent font-semibold text-white shadow-[0_4px_12px_rgba(37,99,235,0.35)]' : 'text-slate-300 hover:bg-white/[0.07] hover:text-white'}`}
-                >
-                  {item.label}
-                  {Boolean(badges[item.code]) && <span className="rounded-full bg-white/20 px-1.5 text-[11px] font-semibold tabular text-white">{badges[item.code]}</span>}
-                </Link>
-                <PinButton code={item.code} label={item.label} pinned={favourites.has(item.code)} onPin={onPin} />
-              </li>
-            );
-          })}
-        </ul>
+        <div className="mb-2 ms-[18px] border-s border-nav-line ps-2.5 pt-0.5">
+          {sectionsOf(visibleItems).map((section, si) => (
+            <div key={section.label ?? `s${si}`} className={section.label ? 'mt-2' : ''}>
+              {section.label && <p className="px-2.5 pb-1 pt-0.5 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-nav-section">{section.label}</p>}
+              <ul className="space-y-0.5">
+                {section.items.map((item) => {
+                  if (!item.route) {
+                    return <li key={item.code} className="px-2 py-1 text-[13px] text-nav-muted" title="Planned; not built yet">{item.label}</li>;
+                  }
+                  // The owner of the current page (path and any ?view=) is the one active item.
+                  const active = item.code === activeCode;
+                  if (locked || lockedCodes.has(item.code)) {
+                    return (
+                      <li key={item.code}>
+                        <Link href="/admin/billing" onClick={onNavigate} title="Not in your plan" className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[13px] text-nav-muted hover:bg-nav-hover">{item.label}<Lock size={11} aria-label="Not in your plan" /></Link>
+                      </li>
+                    );
+                  }
+                  return (
+                    <li key={item.code} className="group/item relative">
+                      <Link
+                        href={item.route} onClick={onNavigate} aria-current={active ? 'page' : undefined} title={item.description ?? item.label}
+                        className={`flex items-center justify-between gap-2 rounded-[9px] px-2.5 py-[7px] pe-7 text-[13px] leading-snug transition-colors ${active ? 'bg-accent font-semibold text-white shadow-[0_4px_12px_rgba(37,99,235,0.35)]' : 'text-nav-muted hover:bg-nav-hover hover:text-nav-ink'}`}
+                      >
+                        {item.label}
+                        {Boolean(badges[item.code]) && <span className="rounded-full bg-white/20 px-1.5 text-[11px] font-semibold tabular text-white">{badges[item.code]}</span>}
+                      </Link>
+                      <PinButton code={item.code} label={item.label} pinned={favourites.has(item.code)} onPin={onPin} />
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          ))}
+        </div>
       )}
     </div>
   );
@@ -137,7 +153,7 @@ function PinButton({ code, label, pinned, onPin }: { code: string; label: string
     <button
       type="button" onClick={() => onPin(code, !pinned)} aria-pressed={pinned}
       aria-label={pinned ? `Remove ${label} from favourites` : `Add ${label} to favourites`} title={pinned ? 'Remove from favourites' : 'Add to favourites'}
-      className={`absolute end-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 focus:opacity-100 ${pinned ? 'text-amber-300' : 'text-white/50 opacity-0 group-hover/item:opacity-100 hover:text-amber-200'}`}
+      className={`absolute end-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 focus:opacity-100 ${pinned ? 'text-warning-soft' : 'text-nav-muted opacity-0 group-hover/item:opacity-100 hover:text-nav-ink'}`}
     >
       <Star size={12} fill={pinned ? 'currentColor' : 'none'} aria-hidden />
     </button>
@@ -182,13 +198,13 @@ function QuickList({ title, icon: Icon, codes, modules, lockedCodes, activeCode,
   const isLocked = (m: Module) => lockedCodes.has(m.code) || Boolean(m.parent_code && lockedCodes.has(m.parent_code));
   return (
     <div className="mb-2">
-      <p className="flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400"><Icon size={12} aria-hidden />{title}</p>
+      <p className="flex items-center gap-1.5 px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-nav-section"><Icon size={12} aria-hidden />{title}</p>
       <ul className="space-y-0.5">
         {items.map((m) => (
           <li key={m.code}>
             <Link
               href={isLocked(m) ? '/admin/billing' : m.route!} onClick={onNavigate} aria-current={m.code === activeCode ? 'page' : undefined}
-              className={`flex items-center justify-between gap-2 rounded-[9px] px-2.5 py-1.5 text-[13px] ${m.code === activeCode ? 'bg-white/10 text-white' : 'text-slate-300 hover:bg-white/[0.07] hover:text-white'}`}
+              className={`flex items-center justify-between gap-2 rounded-[9px] px-2.5 py-1.5 text-[13px] ${m.code === activeCode ? 'bg-nav-hover text-white' : 'text-nav-muted hover:bg-nav-hover hover:text-nav-ink'}`}
             >
               <span className="truncate">{m.label}</span>
               {isLocked(m) && <Lock size={11} aria-label="Not in your plan" />}
@@ -292,8 +308,8 @@ function NavSearch({ modules, lockedCodes, onNavigate }: { modules: Module[]; lo
   return (
     <div className="px-2 pb-2">
       <div className="relative">
-        <Search size={13} className="absolute start-2.5 top-2.5 text-slate-400" aria-hidden />
-        <input aria-label="Find a page" placeholder="Find a page" className="h-8 w-full rounded-lg border border-white/10 bg-navy/70 ps-8 pe-2 text-[12px] text-white placeholder:text-slate-400 focus:border-accent focus:bg-navy outline-none transition" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => {
+        <Search size={13} className="absolute start-2.5 top-2.5 text-nav-muted" aria-hidden />
+        <input aria-label="Find a page" placeholder="Find a page" className="h-8 w-full rounded-lg border border-nav-line bg-nav-raised/60 ps-8 pe-2 text-[12px] text-nav-ink placeholder:text-nav-muted focus:border-accent focus:bg-nav-raised outline-none transition" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => {
           if (e.key === 'Escape') setQ('');
           if (e.key === 'Enter' && matches[0]) { router.push(hrefOf(matches[0])); setQ(''); onNavigate(); }
         }} />
@@ -361,7 +377,20 @@ export function Shell({ children }: { children: ReactNode }) {
   const taskCount = useQuery<{ assigned_open: number }>({ queryKey: ['task-summary'], queryFn: () => api('/tasks/summary'), refetchInterval: 120_000, retry: false }).data?.assigned_open ?? 0;
   const badges: Record<string, number> = { tasks: taskCount, notifications: unread };
   const initials = user.name.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
-  const plainPeriods = periods;
+  // Fiscal years from the periods' end dates and the company's first fiscal month (grouping by date, no arithmetic on figures).
+  const fiscalYearOf = useCallback((end: string) => {
+    const [y, m] = end.slice(0, 7).split('-').map(Number);
+    const start = Number(entity.fiscal_year_start_month ?? 1);
+    return start === 1 ? y : m >= start ? y + 1 : y;
+  }, [entity.fiscal_year_start_month]);
+  const years = useMemo(() => [...new Set(periods.map((p) => fiscalYearOf(String(p.end_date))))].sort((a, b) => b - a), [periods, fiscalYearOf]);
+  const year = period ? fiscalYearOf(String(period.end_date)) : years[0];
+  const plainPeriods = periods.filter((p) => fiscalYearOf(String(p.end_date)) === year);
+  const chooseYear = (y: number) => {
+    const inYear = periods.filter((p) => fiscalYearOf(String(p.end_date)) === y);
+    const target = [...inYear].reverse().find((p) => p.has_postings) ?? inYear[inYear.length - 1];
+    if (target) setPeriodId(target.id);
+  };
   const locked = new Set(status?.locked_modules ?? []);
   const [activeCode, setActiveCode] = useState<string | null>(null);
   const onOwner = useCallback((code: string | null) => setActiveCode(code), []);
@@ -386,18 +415,18 @@ export function Shell({ children }: { children: ReactNode }) {
     <div className="flex min-h-screen">
       {mobileOpen && <div className="fixed inset-0 z-30 bg-ink/30 lg:hidden" onClick={() => setMobileOpen(false)} />}
       <aside
-        className={`fixed inset-y-0 start-0 z-40 flex flex-col bg-[linear-gradient(180deg,#0b1f3a_0%,#0f2a4f_55%,#0b1f3a_100%)] border-e border-white/5 text-white lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 ${
-          collapsed ? 'lg:w-16' : 'lg:w-64'} w-64 ${mobileOpen ? '' : 'max-lg:-translate-x-full rtl:max-lg:translate-x-full'} transition-all duration-200`}
+        className={`fixed inset-y-0 start-0 z-40 flex flex-col bg-nav border-e border-nav-line text-nav-ink lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 ${
+          collapsed ? 'lg:w-16' : 'lg:w-[17rem]'} w-[17rem] ${mobileOpen ? '' : 'max-lg:-translate-x-full rtl:max-lg:translate-x-full'} transition-all duration-200`}
       >
         <div className="flex h-16 items-center justify-between gap-2 px-3">
           {!collapsed && (
             <span className="flex items-center gap-2.5">
-              <span className="flex size-9 items-center justify-center rounded-[10px] bg-[linear-gradient(135deg,#3b82f6,#2563eb)] text-[16px] font-bold text-white shadow-[0_4px_12px_rgba(37,99,235,0.4)]">F</span>
-              <span className="leading-tight"><span className="block text-[15px] font-semibold tracking-tight text-white">FinanceAI</span><span className="block text-[11px] text-slate-400">Enterprise Finance Suite</span></span>
+              <span className="flex size-9 items-center justify-center rounded-control bg-accent text-[16px] font-bold text-white shadow-[0_4px_12px_rgba(37,99,235,0.4)]">F</span>
+              <span className="leading-tight"><span className="block text-[15px] font-semibold tracking-tight text-white">FinAI Suite</span><span className="block text-[11px] text-nav-muted">Financial intelligence</span></span>
             </span>
           )}
           <button
-            className="hidden rounded p-1 text-slate-400 hover:bg-white/10 hover:text-white lg:block transition"
+            className="hidden rounded p-1 text-nav-muted hover:bg-nav-hover hover:text-nav-ink lg:block transition"
             aria-label={collapsed ? 'Expand navigation' : 'Collapse navigation'} onClick={() => setCollapsed((v) => !v)}
           >
             {collapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
@@ -421,14 +450,14 @@ export function Shell({ children }: { children: ReactNode }) {
           ))}
         </nav>
         {!collapsed && can('copilot.use') && (
-          <div className="mx-3 mb-2 rounded-2xl border border-indigo-400/20 bg-[linear-gradient(145deg,#1e3a8a_0%,#312e81_100%)] p-3.5 shadow-md">
+          <div className="mx-3 mb-3 rounded-card border border-nav-line bg-nav-raised p-3.5">
             <div className="flex items-center gap-1.5">
-              <Bot size={15} className="text-blue-400" />
-              <p className="text-[13px] font-semibold text-white">AI Finance Copilot</p>
+              <Bot size={15} className="text-accent-soft" aria-hidden />
+              <p className="text-[13px] font-semibold text-white">AI Finance Assistant</p>
             </div>
-            <p className="mt-1 text-[11px] leading-relaxed text-slate-300">Ask, analyse and get finance insights from your ledger.</p>
-            <Link href="/copilot" onClick={() => setMobileOpen(false)} className="mt-2.5 inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-1 text-[12px] font-semibold text-navy-dark shadow-xs transition hover:bg-slate-100">
-              Ask FinanceAI <ArrowRight size={13} aria-hidden />
+            <p className="mt-1 text-[11px] leading-relaxed text-nav-muted">Answers from your ledger, citing accounts and periods. It can only read.</p>
+            <Link href="/intelligence/assistant" onClick={() => setMobileOpen(false)} className="mt-2.5 inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-1 text-[12px] font-semibold text-navy-dark shadow-xs transition hover:bg-accent-soft">
+              Ask a question <ArrowRight size={13} aria-hidden />
             </Link>
           </div>
         )}
@@ -440,28 +469,40 @@ export function Shell({ children }: { children: ReactNode }) {
           <div className="flex flex-wrap items-center gap-2 px-4 py-2.5">
             <button className="btn lg:hidden" aria-label="Open navigation" onClick={() => setMobileOpen(true)}><Menu size={16} /></button>
             <span className="flex items-center gap-1.5 rounded-lg border border-line bg-subtle/70 px-2.5 py-1 text-[13px] font-semibold text-ink max-xl:hidden" title="Organisation"><Building2 size={14} className="text-accent" />{tenant.name}</span>
-            <label className="flex items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1 hover:border-slate-300 transition cursor-pointer">
+            <label className="flex items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1 hover:border-ink-3 transition cursor-pointer">
               <Building2 size={14} className="text-ink-2" aria-hidden />
               <span className="text-[11px] font-medium text-ink-2">Company:</span>
               <select className="bg-transparent text-[13px] font-semibold outline-none cursor-pointer" value={entity.id} onChange={(e) => setEntityId(e.target.value)}>
                 {entities.map((e) => <option key={e.id} value={e.id}>{e.name}{e.status_code === 'ARCHIVED' ? ' (archived)' : ''}</option>)}
               </select>
             </label>
-            <label className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 transition cursor-pointer ${
-              period?.has_postings ? 'border-emerald-300 bg-emerald-50/40 text-emerald-900' : 'border-line bg-surface hover:border-slate-300'
-            }`}>
-              <CalendarDays size={14} className={period?.has_postings ? 'text-emerald-600' : 'text-ink-2'} aria-hidden />
-              <span className={`text-[11px] font-medium ${period?.has_postings ? 'text-emerald-700' : 'text-ink-2'}`}>Period:</span>
+            {years.length > 1 && (
+              <label className="flex items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1 transition hover:border-ink-3 cursor-pointer">
+                <CalendarRange size={14} className="text-ink-2" aria-hidden />
+                <span className="text-[11px] font-medium text-ink-2">Year:</span>
+                <select className="bg-transparent text-[13px] font-semibold outline-none cursor-pointer" aria-label="Financial year" value={year} onChange={(e) => chooseYear(Number(e.target.value))}>
+                  {years.map((y) => <option key={y} value={y}>FY {y}</option>)}
+                </select>
+              </label>
+            )}
+            <label className="flex items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1 transition hover:border-ink-3 cursor-pointer">
+              <CalendarDays size={14} className="text-ink-2" aria-hidden />
+              <span className="text-[11px] font-medium text-ink-2">Period:</span>
               <select className="bg-transparent text-[13px] font-semibold outline-none cursor-pointer" value={period?.id ?? ''} onChange={(e) => setPeriodId(e.target.value)} disabled={!plainPeriods.length}>
                 {plainPeriods.map((p) => <option key={p.id} value={p.id}>{p.name}{p.has_postings ? ' · posted' : ''}{p.status === 'CLOSED' ? ' · closed' : ''}</option>)}
               </select>
-              {period?.has_postings && <span className="size-1.5 rounded-full bg-emerald-500" title="This period has posted journals" />}
             </label>
-            <span className="flex items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1" title="Functional Currency">
+            <span className="flex items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1" title="The company's functional currency. Figures are shown as recorded and never converted silently.">
               <Coins size={14} className="text-ink-2" aria-hidden />
               <span className="text-[11px] font-medium text-ink-2">Currency:</span>
               <span className="text-[13px] font-semibold text-ink">{entity.functional_currency}</span>
             </span>
+            {period && (
+              <Link href="/data/validation" title={period.has_postings ? 'This period has posted journals. Open Data Validation for the checks.' : 'Nothing is posted in this period yet. Upload data or post journals.'}
+                className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[12px] font-medium transition max-lg:hidden ${period.has_postings ? 'border-positive/30 bg-positive-soft text-positive' : 'border-warning/30 bg-warning-soft text-warning'}`}>
+                <Database size={13} aria-hidden />{period.has_postings ? 'Posted data' : 'No data in period'}
+              </Link>
+            )}
             <div className="ms-auto flex items-center gap-2">
               <GlobalSearch />
               {user.isOperator && !user.impersonation?.isImpersonated && (

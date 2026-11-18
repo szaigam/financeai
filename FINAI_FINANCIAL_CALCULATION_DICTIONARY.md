@@ -1653,3 +1653,11 @@ Company assumptions (`entity_financial_assumptions`, Company settings): share pr
 | RAT-SOL-09C | C05 Debt & Financing | C13 | Preserves C05 actual cash debt reduction without overwriting F09 | RESOLVED |
 | RAT-SOL-09R | R08 Regulatory Reporting | D9 | Registered under R08 statutory compliance schedule | RESOLVED |
 | SCR-ALT-Z | R01 Financial Risk | D21 vs D11 | R01 D21 uses market equity (5.9791 at coeff 1.0; DB coeff 0.999 gives 5.9783); D11 uses book equity | RESOLVED |
+
+## Additions of 2026-11-18
+
+| Output | Definition | Status rule |
+|---|---|---|
+| Expense share (`composition_share_pct`, `share_pct`) | Part ÷ total expenses × 100, one decimal | Not given when total expenses are not above zero |
+| Ratio review limits (`review_below`, `review_above`) | As held in `ratio_definitions` | The `review` flag is set when the value lies outside them |
+| Model result status | FORECAST (projected cash flows, earnings or dividends), ESTIMATED (market or peer assumptions), CALCULATED (exact from the inputs) | Per model kind (`model_kinds.result_status`); scenario rows SCENARIO |

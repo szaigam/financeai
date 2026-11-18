@@ -77,3 +77,30 @@ in the sample, such as share price), 7 blocked by them.
 | 17 Three-statement model | Engine `projection`; shows an unbalanced projection instead of forcing a plug | Implemented |
 | 18 WACC, capital budgeting (NPV, IRR, MIRR, payback, discounted payback, PI), DCF (WACC > g enforced), comparables, LBO (MOIC, IRR, sensitivity), merger (accretion and dilution, synergies, integration costs), purchase price allocation (goodwill) | Engine `corporate` plugin | Implemented and tested |
 | 19 Calculation API consumed by the web | `/formulas/*`, `/analysis/*`, `/corporate/*`; the web formats only | Implemented |
+
+## 5. Advanced modules (Prompt 5, 2026-11-18)
+
+Each row is checked by tests that recompute the figure by hand (the test name says so) and by API tests that run the same
+model through the routes with permissions. Engine: `services/calc/tests`, 363 passing. API: `apps/api/test/modules`.
+
+| Area | What is validated | Engine tests | API tests | Status |
+|---|---|---|---|---|
+| FP&A: budgets, variance, forecasts, drivers, scenarios | Favourable/adverse by account nature; no percentage on a zero plan; moving average, seasonal naive and linear trend with intervals checked by hand; short history refused rather than guessed; driver precedence and traces; scenarios compound against the base | `test_planning.py` (24), `test_planning_measures.py` | `planning.test.ts` (26) | VERIFIED |
+| Three-statement projection | Balance sheet balances in every projected year; losses relieve later tax; scenarios and revenue mix | `test_corporate.py` (`three_statement_projection_balances`, `projection_*`) | `corporate.test.ts` | VERIFIED |
+| Treasury | Position ties to the ledger; amortisation ends at exactly zero for every method; accruals by day count; maturity ladder; forecast buckets; stress and runway by hand; covenants; FX exposure; floating-rate sensitivity; holdings; floats rejected | `test_treasury.py` (35) | `treasury.test.ts` (21) | VERIFIED |
+| Corporate finance: NPV, IRR, MIRR, XIRR, payback, capital budgeting, CAPM, WACC, EVA | Hand figures; IRR reports no solution rather than guessing; multiple sign changes flagged | `test_corporate.py` | `corporate.test.ts` | VERIFIED |
+| Valuation: DCF (perpetuity and exit multiple), comparables, precedents, blend, sum of the parts, dividend discount | DCF refuses growth at or above WACC; peer quartiles interpolate like a spreadsheet; a multiple is used only where both figures exist; sensitivity steps come from configuration | `test_corporate.py` | `corporate.test.ts`; `pitchbooks.test.ts` (figures drawn from models, frozen when finalised) | VERIFIED |
+| M&A: accretion/dilution, synergies, integration costs, earn-out, purchase price allocation | By hand; earn-out cap respected; goodwill from PPA | `test_corporate.py` | `corporate.test.ts`; `deal-pipeline.test.ts` (deal stages, probability-weighted pipeline) | VERIFIED |
+| LBO | Sources and uses, debt schedule with PIK, revolver and minimum cash, tax losses carried forward, distributions, MOIC and solved IRR, covenant headroom, entry/exit and leverage grids | `test_corporate.py` (13 LBO tests) | `lbo.test.ts` | VERIFIED |
+| Risk and credit scores | Altman Z (three variants), Piotroski, Beneish, quality of earnings, growth; incomplete when a component is missing, never zero | `test_scores.py` (15) | `scores.test.ts` | VERIFIED |
+| Liquidity and solvency ratios, DuPont | Undefined ratios not available; negative equity makes equity ratios unavailable; averages use opening balances where they exist | `test_engine.py`, `test_calculation_engine.py` | `financial-analysis.test.ts` | VERIFIED |
+| Fraud and anomaly signals | Benford first and first-two digits with conformity bands; weekend, outside period and late posting, round amounts, below approval threshold, same user, rare account, large versus history, period-end clustering; scores add each rule once | `test_anomalies.py` (16) | `anomalies.test.ts` | VERIFIED as signals. They are reasons to investigate, not findings of fraud |
+| Duplicate journals, suspense balances, unmapped lines | Shown on Data Validation with the evidence | `test_trial_balance_checks.py` | `data-foundation.test.ts` | VERIFIED |
+| Consolidation | Translation, goodwill and NCI by hand; intercompany elimination with differences kept visible; a missing rate reported, never assumed | `test_consolidation.py` (17) | `consolidation.test.ts` | VERIFIED |
+| Audit and assurance | Materiality needs the company's percentage; sampling, substantiation, ECL, concentration, Schedule III | `test_assurance.py` | `assurance.test.ts` | VERIFIED |
+| AI assistant figures | Every figure it states is matched against tool results; unmatched figures are flagged; it cites codes the tools returned and discloses missing data | n/a | `intelligence.test.ts` (20), `ai-gateway.test.ts` | VERIFIED |
+| Report exports | "About this report" on every Excel, CSV, PDF and PowerPoint export: company, period, currency, generated at and by, ledger balance check, unposted journals, pending mappings, latest calculation run, disclosures | n/a | `platform.test.ts` (report builder) | VERIFIED |
+
+Gaps found in this pass: corporate-finance model results are not yet stamped with the FORECAST or SCENARIO status of the
+metric standard (their inputs are labelled by source instead); diluted EPS and the direct cash-flow method remain
+NOT_STARTED (section 4).

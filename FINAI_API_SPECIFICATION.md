@@ -84,3 +84,15 @@ Units come from the registry (`CURRENCY`, `PERCENT`, `TIMES`, `DAYS`, `PER_SHARE
 calculation status standard (FINAI_FINANCIAL_CALCULATION_DICTIONARY.md); a formula not yet run for the period is
 `NOT_CALCULATED`, and an unavailable value carries its explanation (missing inputs, where they come from, what they hold
 up, what to do). Results come from stored runs (`POST /api/v1/formulas/execute`); the endpoint calculates nothing itself.
+
+## Changes of 2026-11-18
+
+| Endpoint | Change |
+|---|---|
+| `GET /api/ready` | Adds `checks.schema`: `ok`, or `migrations_pending` (503) when the database lacks migrations the code needs. The API also logs the missing migrations at start-up |
+| `GET /api/context` | Each menu row carries `nav_section`, the heading it sits under in the sidebar (migration 093) |
+| `GET /api/report-builder/definitions/:id/export`, `GET /api/report-builder/packs/:id/export` | `format` accepts `csv`, `xlsx`, `pdf`, `pptx`. Every file opens with "About this report": company, period, currency, standard, generated at (UTC) and by, source, posted ledger balance check, journals not yet posted, mappings awaiting confirmation, latest calculation run, disclosures; a draft pack says so |
+| `GET /api/analysis/ratios` | Each ratio row adds `review_below` and `review_above`, the limits its `review` flag is judged against (from `ratio_definitions`) |
+| `GET /api/reports/overview` | `expense_analytics.composition_share_pct` (each part's share of total expenses) and `top_accounts[].share_pct`, worked out by the engine; null when total expenses are not positive |
+| `POST /api/corporate/calculate`, model save and version | Results carry `calculation_status` (FORECAST, ESTIMATED or CALCULATED, from `model_kinds.result_status`) and `calculation_note`; scenario rows carry `SCENARIO` (migration 095) |
+| `POST /api/statement-imports/:id/files` | A coded income statement uploaded with a trial balance that holds none of its accounts is kept (sheet report `note`); without codes on every line it is set aside with the reason. A long-format statement stating a line twice for one period is refused (422) |

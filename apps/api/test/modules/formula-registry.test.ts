@@ -211,6 +211,9 @@ describe('Executable Formula Registry, Dependency DAG & Traceability', () => {
     assert.equal(byId.get('INP-003')?.result, '1945000.00');
     assert.equal(byId.get('INP-012')?.result, '375750.00');
     assert.equal(byId.get('INP-013')?.result, '3.7575');
+    // Diluted EPS needs the diluted share count; without it the result is missing, never basic EPS in its place (migration 096).
+    assert.equal(byId.get('INP-013D')?.calculation_status, 'MISSING_INPUT');
+    assert.equal(byId.get('INP-013D')?.result ?? null, null);
     assert.equal(byId.get('STM-001')?.result, '725000.00');
     assert.equal(byId.get('RAT-LIQ-01')?.result, '14.2857');
     assert.equal(byId.get('RAT-LIQ-03')?.result, '12.0724');
@@ -247,6 +250,16 @@ describe('Executable Formula Registry, Dependency DAG & Traceability', () => {
     assert.equal(hist.history.length, 2);
     assert.equal(hist.history[0].assumption_version, 2);
     assert.deepEqual(hist.history[0].changed_fields, ['share_price']);
+
+    // With 125,000 weighted average diluted shares: 375,750 / 125,000 = 3.0060, worked by hand. Only the formulas that
+    // depend on the diluted share count are recalculated.
+    const dil = ok(await admin.put(`/companies/${entityId}/assumptions`, { diluted_shares_outstanding: 125000 }));
+    assert.deepEqual(dil.changed_fields, ['diluted_shares_outstanding']);
+    const dilIds = new Set(dil.recalculation.results.map((r: any) => r.formula_id));
+    assert.equal(dilIds.has('INP-013D'), true);
+    assert.equal(dilIds.has('INP-001'), false);
+    const dByid = new Map<string, any>(dil.recalculation.results.map((r: any) => [r.formula_id, r]));
+    assert.equal(dByid.get('INP-013D')?.result, '3.0060');
   });
 
   it('supports custom formula registration, immutable versioning, rollback, and rejects circular dependencies', async () => {

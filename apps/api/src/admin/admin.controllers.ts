@@ -486,7 +486,7 @@ export class ContextController {
         [actor.tenantId],
       ),
       // A module customers may not have yet (planned, in testing, disabled) is not shown at all.
-      this.db.query(`SELECT m.code, m.parent_code, m.label, m.icon, m.route, m.permission_code, m.description FROM modules m
+      this.db.query(`SELECT m.code, m.parent_code, m.label, m.icon, m.route, m.permission_code, m.description, m.nav_section FROM modules m
         JOIN module_release_states r ON r.code = m.release_state_code WHERE r.is_customer_available = 1 ORDER BY m.sort_order, m.code`),
       this.db.query('SELECT code, label, party_label, party_plural, document_plural, settlement_label, settlement_plural FROM subledgers ORDER BY sort_order'),
       this.db.query('SELECT code, ledger_code, label, direction, is_system FROM document_types ORDER BY sort_order'),

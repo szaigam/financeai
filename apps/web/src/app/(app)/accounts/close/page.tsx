@@ -3,7 +3,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { Card, ConfirmDialog, EmptyState, FinancialContext, PageHeader, StatusBadge } from '@/components/ui';
-import { ModuleNavTabs, CLOSE_TABS } from '@/components/module-nav-tabs';
 import { ReconciliationDashboard, type ReconciliationItem } from '@/components/financial-ui';
 import { api, formatDate } from '@/lib/api';
 import { type Period, useWorkspace } from '@/lib/context';
@@ -61,7 +60,6 @@ export default function ClosePage() {
 
   return (
     <>
-      <ModuleNavTabs tabs={CLOSE_TABS} />
       <PageHeader
         title="Financial Close"
         description="Closing a period stops anything further being posted into it."

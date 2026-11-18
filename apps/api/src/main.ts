@@ -5,6 +5,8 @@ import { ExpressAdapter, type NestExpressApplication } from '@nestjs/platform-ex
 import cookieParser from 'cookie-parser';
 import { AppModule } from './app.module.js';
 import { config } from './config.js';
+import { DB } from './db/db.js';
+import { pendingMigrations } from './db/migrate.js';
 import { front } from './front.js';
 import { loadPlugins } from './plugin.js';
 
@@ -53,5 +55,16 @@ process.on('uncaughtException', (error: any) => {
 if (process.argv[1]?.endsWith('main.js')) {
   const app = await createApp({ log: true });
   await app.listen(config.port, config.host);
+  // A proxy or load balancer in front (the web app's /api proxy, a cloud balancer) keeps idle connections longer than
+  // Node's default 5 s. If the API closes first, the proxy can reuse a socket that is already gone and the request fails
+  // with ECONNRESET. Keep idle sockets open longer than the proxy does, and the header timeout above that.
+  const server = app.getHttpServer();
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
   console.log(`API listening on http://${config.host}:${config.port}/api`);
+  // A database behind the code fails later on a missing column; say so now, with the fix. /api/ready reports it too.
+  const pending = await pendingMigrations(app.get(DB)).catch(() => []);
+  if (pending.length) {
+    console.error(`DATABASE IS BEHIND THE CODE: ${pending.length} migration(s) not applied (${pending.join(', ')}). Run "npm run migrate" against this database, after a backup.`);
+  }
 }

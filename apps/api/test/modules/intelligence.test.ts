@@ -103,6 +103,19 @@ describe('copilot', () => {
     assert.deepEqual(ok(await ask(cfo, 'Cash?'), 201).unmatched_figures, []);
   });
 
+  it('reads ledger entries for an account, with journal numbers, and tells the model to disclose missing figures', async () => {
+    script = [() => call('get_general_ledger_entries', { account_code: '1000' }), () => done('Entries are listed.')];
+    const answer = ok(await ask(cfo, 'Show bank entries'), 201);
+    assert.equal(answer.sources[0].tool, 'get_general_ledger_entries');
+    const [row] = await w.db.query(`SELECT c.ok, c.error FROM ai_tool_calls c JOIN ai_messages m ON m.id = c.message_id WHERE m.conversation_id = ?`, [answer.conversation_id]);
+    assert.equal(Boolean(row.ok), true, row.error);
+    const sent = requests.at(-1)!;
+    assert.match(JSON.stringify(sent.messages), /journal_number/);
+    assert.match(sent.system, /Never treat a missing figure as zero/);
+    assert.match(sent.system, /Never use an account code a tool did not return/);
+    assert.match(JSON.stringify(sent.messages), /USD \(2 decimals\)/);
+  });
+
   it('keeps a restricted user to their own entities', async () => {
     const limited = await w.addUser('limited', 'CFO', { allEntities: false, entityIds: [w.jpyEntityId] });
     assert.equal((await ask(limited, 'Show me the other entity')).status, 404);

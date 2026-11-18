@@ -63,3 +63,22 @@ One for checks (`components/data-quality-results.tsx`): Fails, Review, Not set u
 Focus rings on every control (`:focus-visible`), labelled pickers and inputs, `aria-current` on the active menu item,
 `role="status"` on messages that appear after an action, reduced motion respected for loaders, tables with headers and
 captions where they summarise.
+
+## Navigation tokens (2026-11-18)
+
+| Token | Value | Use |
+|---|---|---|
+| `--color-nav` | #0f2744 | Sidebar surface |
+| `--color-nav-raised` | #163a5f | Search field, assistant card |
+| `--color-nav-ink` | #f1f5f9 | Group labels (contrast above 12:1 on the surface) |
+| `--color-nav-muted` | #9fb3c8 | Page labels, icons (above 4.5:1) |
+| `--color-nav-section` | #7d93ab | Section headings, uppercase 10.5px |
+| `--color-nav-line` | white at 8% | Rails and borders |
+| `--color-nav-hover` | white at 7% | Hover |
+
+The active page uses `--color-accent` with white text. Collapsed rail icons show a tooltip with the group name.
+The sidebar is 17rem wide, 4rem collapsed, and a drawer below the `lg` breakpoint. See FINAI_SIDEBAR_NAVIGATION_ARCHITECTURE.md.
+
+Page anatomy now in force on every menu page: breadcrumb (from the menu tree) → title and description (the menu entry's, or
+the view's) → primary actions → engine KPI cards for that entry (`module_metrics`) with status, comparison, trend and formula
+drawer → filters → charts and tables → export.

@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
-import { notFound } from 'next/navigation';
+import { notFound, useSearchParams } from 'next/navigation';
 import { use, useEffect, useMemo, useState } from 'react';
 import { Card, EmptyState, ErrorState, Field, FinancialContext, FormError, Money, PageHeader, Skeleton, StatusBadge } from '@/components/ui';
 import { BudgetVarianceChart, type BudgetVarianceItem } from '@/components/financial-ui';
@@ -240,10 +240,21 @@ const VIEWS: Record<string, [string, () => React.ReactNode]> = { variance: ['Var
 
 export default function PlanningViewPage({ params }: { params: Promise<{ view: string }> }) {
   const { view } = use(params);
+  const focus = useSearchParams().get('focus');
   const screen = VIEWS[view];
   if (!screen) notFound();
   const [title, View] = screen;
-  // FP&A opens on the dashboard, with the account-by-account variance under it.
+  // FP&A opens on the dashboard, with the account-by-account variance under it; ?focus=variance (Budget vs Actual &
+  // Variance in the menu) shows the variance alone.
+  if (view === 'variance' && focus === 'variance') {
+    return (
+      <>
+        <PageHeader title="Budget vs Actual & Variance" description="Account by account against the budget, favourable or adverse by the account's nature. No percentage is given on a zero budget." />
+        <FinancialContext />
+        <Variance />
+      </>
+    );
+  }
   if (view === 'variance') {
     return (
       <>

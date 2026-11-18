@@ -17,6 +17,20 @@ export interface RouteAlias {
 export const ROUTE_ALIASES: RouteAlias[] = [
   // Menu addresses (modules.route, migrations 084 and 086), each served by the page that implements it. Listed first,
   // so canonical() and the redirects prefer them over the older addresses below.
+  // Addresses introduced with the 13-domain menu (migration 093), first so canonical() and the redirects prefer them.
+  { path: '/fpa/rolling-forecast', page: '/planning/forecasts' },
+  { path: '/fpa/three-statement-model', page: '/corporate/projection' },
+  { path: '/treasury/position', page: '/treasury/position', noRedirect: true },
+  { path: '/treasury/forecast', page: '/treasury/forecast', noRedirect: true },
+  { path: '/treasury/holdings', page: '/treasury/holdings', noRedirect: true },
+  { path: '/treasury/exposure', page: '/treasury/exposure', noRedirect: true },
+  { path: '/treasury/debt-covenants', page: '/treasury/covenants' },
+  { path: '/data/mapping', page: '/accounts/account-mapping' },
+  { path: '/data/reconciliation', page: '/accounts/reconciliation' },
+  { path: '/accounting/projects', page: '/projects' },
+  { path: '/accounting/payroll', page: '/payroll' },
+  { path: '/reporting', page: '/reports' },
+  { path: '/intelligence/financial-health', page: '/analysis/scores' },
   // Dashboard (/dashboard)
   { path: '/dashboard', page: '/overview' },
   { path: '/dashboard/overview', page: '/overview' },

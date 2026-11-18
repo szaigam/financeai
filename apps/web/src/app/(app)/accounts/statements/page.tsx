@@ -3,16 +3,12 @@
 import { useQuery } from '@tanstack/react-query';
 import { Download, Eye, EyeOff, Plus, Printer } from 'lucide-react';
 import Link from 'next/link';
-import { Fragment, useMemo, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { Fragment, Suspense, useEffect, useMemo, useState } from 'react';
 import { Card, CheckBadge, EmptyState, ErrorState, FinancialContext, Money, PageHeader, Skeleton } from '@/components/ui';
 import { AccountFormDrawer } from '@/components/account-form-drawer';
 import { InlineEditableAmount } from '@/components/inline-editable-amount';
-import { ModuleNavTabs, STATEMENTS_TABS } from '@/components/module-nav-tabs';
-import {
-  ProfitLossWaterfall,
-  BalanceSheetComposition,
-  CashFlowWaterfall,
-} from '@/components/financial-ui';
+import { CashFlowWaterfall } from '@/components/financial-ui';
 import { api, formatDate } from '@/lib/api';
 import { type Comparison, type ReportRange, useWorkspace } from '@/lib/context';
 import { downloadCsv } from '@/lib/csv';
@@ -156,9 +152,16 @@ function CashFlow({ data }: { data: any }) {
 }
 
 export default function StatementsPage() {
+  return <Suspense><Statements /></Suspense>;
+}
+
+function Statements() {
   // Range and comparison are the workspace's, shared with the analysis screens and kept across pages.
   const { entity, period, user, can, range: view, setRange, comparison: compare, setComparison } = useWorkspace();
-  const [tab, setTab] = useState<Tab>('income-statement');
+  const requested = useSearchParams().get('tab');
+  const fromAddress = (TABS.find((t) => t.id === requested)?.id ?? 'income-statement') as Tab;
+  const [tab, setTab] = useState<Tab>(fromAddress);
+  useEffect(() => { setTab(fromAddress); }, [fromAddress]);
   const [showVisual, setShowVisual] = useState(true);
   const [editingAccount, setEditingAccount] = useState<any | null | undefined>(undefined);
   const query = useQuery({
@@ -169,76 +172,14 @@ export default function StatementsPage() {
   const data = query.data;
   const range = (r: { from: string; to: string }) => `${formatDate(r.from, user.locale)} to ${formatDate(r.to, user.locale)}`;
 
-  const plMetrics = useMemo(() => {
-    if (!data || tab !== 'income-statement' || !data.rows) return null;
-    const findRowVal = (nameRegex: RegExp) => {
-      for (const r of data.rows) {
-        if (r.kind === 'total' && nameRegex.test(r.label)) {
-          return Number(r.current || 0);
-        }
-        if (r.lines) {
-          for (const l of r.lines) {
-            if (nameRegex.test(l.name)) return Number(l.current || 0);
-          }
-        }
-      }
-      return 0;
-    };
-    const getSectionSum = (keyRegex: RegExp) => {
-      const sec = data.rows.find((r: any) => keyRegex.test(r.key || '') || keyRegex.test(r.label || ''));
-      if (!sec || !sec.lines) return 0;
-      return sec.lines.reduce((s: number, l: any) => s + Number(l.current || 0), 0);
-    };
-
-    const grossRevenue = getSectionSum(/revenue|sales/i) || findRowVal(/revenue|sales/i);
-    const cogs = getSectionSum(/cost of sales|cogs/i);
-    const salaries = findRowVal(/salary|salaries|employee/i);
-    const rent = findRowVal(/rent/i);
-    const marketing = findRowVal(/marketing/i);
-    const depreciation = findRowVal(/depreciation|amortisation/i);
-    const financeCosts = findRowVal(/finance cost|interest/i);
-    const tax = findRowVal(/tax/i);
-    const netIncome = Number(data.net_income ?? findRowVal(/net profit|net income/i));
-    const totalOpex = getSectionSum(/operating expenses|opex/i);
-    const adminExpenses = Math.max(0, totalOpex - (salaries + rent + marketing));
-
-    return { grossRevenue, cogs, salaries, rent, marketing, adminExpenses, depreciation, financeCosts, tax, netIncome };
-  }, [data, tab]);
-
-  const bsMetrics = useMemo(() => {
-    if (!data || tab !== 'balance-sheet' || !data.rows) return null;
-    const getSectionSum = (keyRegex: RegExp) => {
-      const sec = data.rows.find((r: any) => keyRegex.test(r.key || '') || keyRegex.test(r.label || ''));
-      if (!sec || !sec.lines) return 0;
-      return sec.lines.reduce((s: number, l: any) => s + Number(l.current || 0), 0);
-    };
-
-    const currentAssets = getSectionSum(/current.*asset/i);
-    const nonCurrentAssets = getSectionSum(/non.*current.*asset|fixed.*asset/i);
-    const currentLiabilities = getSectionSum(/current.*liabilit/i);
-    const longTermDebt = getSectionSum(/non.*current.*liabilit|long.*term/i);
-    const equity = getSectionSum(/equity|capital/i);
-    const retainedEarnings = Number(data.accumulated_results ?? 0);
-
-    return {
-      currentAssets: currentAssets || getSectionSum(/asset/i),
-      nonCurrentAssets,
-      currentLiabilities: currentLiabilities || getSectionSum(/liabilit/i),
-      longTermDebt,
-      equity: equity || getSectionSum(/equity/i),
-      retainedEarnings,
-    };
-  }, [data, tab]);
-
+  // The cash flow bridge uses the engine's own section totals, and is shown only when every one of them is there:
+  // a missing figure is not drawn as zero.
   const cfMetrics = useMemo(() => {
     if (!data || tab !== 'cash-flow') return null;
-    return {
-      openingCash: Number(data.opening_cash ?? 0),
-      operatingFlow: Number(data.operating ?? 0),
-      investingFlow: Number(data.investing ?? 0),
-      financingFlow: Number(data.financing ?? 0),
-      closingCash: Number(data.closing_cash ?? 0),
-    };
+    const parts = [data.opening_cash, data.operating, data.investing, data.financing, data.closing_cash];
+    if (parts.some((v) => v === null || v === undefined)) return null;
+    const [openingCash, operatingFlow, investingFlow, financingFlow, closingCash] = parts.map(Number);
+    return { openingCash, operatingFlow, investingFlow, financingFlow, closingCash };
   }, [data, tab]);
 
   const exportCsv = () => {
@@ -270,7 +211,6 @@ export default function StatementsPage() {
 
   return (
     <>
-      <ModuleNavTabs tabs={STATEMENTS_TABS} />
       <PageHeader
         title="Financial Statements"
         description="Official financial statements derived dynamically from posted double-entry journal records."
@@ -340,34 +280,6 @@ export default function StatementsPage() {
       {/* Level 2: Visual Waterfall & Composition Intelligence */}
       {showVisual && data && (
         <div className="mb-4">
-          {tab === 'income-statement' && plMetrics && plMetrics.grossRevenue > 0 && (
-            <ProfitLossWaterfall
-              grossRevenue={plMetrics.grossRevenue}
-              cogs={plMetrics.cogs}
-              salaries={plMetrics.salaries}
-              rent={plMetrics.rent}
-              marketing={plMetrics.marketing}
-              adminExpenses={plMetrics.adminExpenses}
-              depreciation={plMetrics.depreciation}
-              financeCosts={plMetrics.financeCosts}
-              tax={plMetrics.tax}
-              netIncome={plMetrics.netIncome}
-              currency={data.currency}
-            />
-          )}
-
-          {tab === 'balance-sheet' && bsMetrics && (bsMetrics.currentAssets > 0 || bsMetrics.nonCurrentAssets > 0) && (
-            <BalanceSheetComposition
-              currentAssets={bsMetrics.currentAssets}
-              nonCurrentAssets={bsMetrics.nonCurrentAssets}
-              currentLiabilities={bsMetrics.currentLiabilities}
-              longTermDebt={bsMetrics.longTermDebt}
-              equity={bsMetrics.equity}
-              retainedEarnings={bsMetrics.retainedEarnings}
-              currency={data.currency}
-            />
-          )}
-
           {tab === 'cash-flow' && cfMetrics && (
             <CashFlowWaterfall
               openingCash={cfMetrics.openingCash}

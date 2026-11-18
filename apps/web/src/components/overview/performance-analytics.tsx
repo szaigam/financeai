@@ -38,8 +38,10 @@ interface Props {
   margins: Record<string, { value: string | null; previous: string | null; change_pp: string | null }>;
   waterfall: { step: string; amount: string; type: string }[];
   expenseAnalytics: {
-    composition: Record<string, string>;
-    top_accounts: { account_id: string; code: string; name: string; section: string; amount: string }[];
+    composition: Record<string, string | null>;
+    /** Each part's share of total expenses, worked out by the engine; null when the total is not positive. */
+    composition_share_pct?: Record<string, string | null>;
+    top_accounts: { account_id: string; code: string; name: string; section: string; amount: string; share_pct?: string | null }[];
   };
   current: Record<string, any>;
   previousLabel: string;
@@ -91,11 +93,11 @@ export function PerformanceAnalytics({
     const metrics = ['Revenue', 'Gross Profit', 'Expenses', 'Net Income'];
     const dataPoints: [number, number, number][] = [];
 
+    // A month without a figure has no cell, rather than a cell coloured as zero.
     months.forEach((m, mIdx) => {
-      dataPoints.push([mIdx, 0, Number(m.revenue ?? 0)]);
-      dataPoints.push([mIdx, 1, Number(m.gross_profit ?? 0)]);
-      dataPoints.push([mIdx, 2, Number(m.expenses ?? 0)]);
-      dataPoints.push([mIdx, 3, Number(m.net_income ?? 0)]);
+      [m.revenue, m.gross_profit, m.expenses, m.net_income].forEach((v, row) => {
+        if (v !== null && v !== undefined) dataPoints.push([mIdx, row, Number(v)]);
+      });
     });
 
     return {
@@ -105,26 +107,18 @@ export function PerformanceAnalytics({
     };
   }, [trend.monthly]);
 
-  // Operating leverage calculation: % change in EBIT / % change in Revenue
-  const operatingLeverage = useMemo(() => {
-    const revChg = current.revenue_change_pct ? Number(current.revenue_change_pct) : null;
-    const ebitChg = current.ebit_change_pct ? Number(current.ebit_change_pct) : null;
-    if (revChg && ebitChg && revChg !== 0) {
-      return (ebitChg / revChg).toFixed(2);
-    }
-    return null;
-  }, [current]);
-
   // Expense breakdown percentages for donut / composition
   const comp = expenseAnalytics?.composition ?? {};
-  const totalExp = Number(comp.total_expenses ?? 0);
-  const expenseCategories = useMemo(() => [
-    { key: 'cogs', label: 'Cost of Goods Sold', value: Number(comp.cogs ?? 0), color: SERIES_PALETTE[0] },
-    { key: 'operating_expenses', label: 'Operating Expenses (OPEX)', value: Number(comp.operating_expenses ?? 0), color: SERIES_PALETTE[2] },
-    { key: 'depreciation', label: 'Depreciation & Amort.', value: Number(comp.depreciation ?? 0), color: SERIES_PALETTE[4] },
-    { key: 'finance_cost', label: 'Finance Costs', value: Number(comp.finance_cost ?? 0), color: SERIES_PALETTE[6] },
-    { key: 'income_tax', label: 'Income Tax', value: Number(comp.income_tax ?? 0), color: SERIES_PALETTE[1] },
-  ].filter((c) => c.value > 0), [comp]);
+  // Parts of total expenses with the share the engine worked out; a part without a figure, or not above zero, is left out.
+  const shares = expenseAnalytics?.composition_share_pct ?? {};
+  const expenseCategories = useMemo(() => ([
+    ['cogs', 'Cost of Goods Sold', 0], ['operating_expenses', 'Operating Expenses (OPEX)', 2], ['depreciation', 'Depreciation & Amort.', 4],
+    ['finance_cost', 'Finance Costs', 6], ['income_tax', 'Income Tax', 1],
+  ] as const).flatMap(([key, label, colour]) => {
+    const raw = comp[key];
+    if (raw === null || raw === undefined || !(Number(raw) > 0)) return [];
+    return [{ key, label, value: Number(raw), amount: String(raw), share: shares[key] ?? null, color: SERIES_PALETTE[colour] }];
+  }), [comp, shares]);
 
   // Treemap data for expenses
   const expenseTreemapData = useMemo(() => {
@@ -139,26 +133,23 @@ export function PerformanceAnalytics({
     return [
       {
         name: 'Operating Costs',
-        value: Number(comp.operating_expenses ?? 0),
+        value: comp.operating_expenses === null || comp.operating_expenses === undefined ? 0 : Number(comp.operating_expenses),
         children: topAccounts
           .filter((a) => a.section === 'OPEX')
           .map((a) => ({ name: a.name, value: Number(a.amount) })),
       },
       {
         name: 'Cost of Goods Sold',
-        value: Number(comp.cogs ?? 0),
+        value: comp.cogs === null || comp.cogs === undefined ? 0 : Number(comp.cogs),
         children: topAccounts
           .filter((a) => a.section === 'COGS')
           .map((a) => ({ name: a.name, value: Number(a.amount) })),
       },
       {
         name: 'Taxes & Finance',
-        value: Number(comp.tax_and_finance_cost ?? 0),
-        children: [
-          { name: 'Income Tax', value: Number(comp.income_tax ?? 0) },
-          { name: 'Finance Costs', value: Number(comp.finance_cost ?? 0) },
-          { name: 'Depreciation', value: Number(comp.depreciation ?? 0) },
-        ].filter((x) => x.value > 0),
+        value: comp.tax_and_finance_cost === null || comp.tax_and_finance_cost === undefined ? 0 : Number(comp.tax_and_finance_cost),
+        children: ([['Income Tax', comp.income_tax], ['Finance Costs', comp.finance_cost], ['Depreciation', comp.depreciation]] as const)
+          .filter(([, v]) => v !== null && v !== undefined && Number(v) > 0).map(([name, v]) => ({ name, value: Number(v) })),
       },
     ].filter((g) => g.value > 0);
   }, [expenseAnalytics, expenseCategories, comp]);
@@ -273,7 +264,7 @@ export function PerformanceAnalytics({
             height={220}
             summary="Revenue, Gross Profit and EBITDA trends."
             format={money.compact}
-            tooltipValue={(sIdx, dIdx) => `${money.full(String(revSeries[sIdx].values[dIdx] ?? 0))} ${entity.functional_currency}`}
+            tooltipValue={(sIdx, dIdx) => (revSeries[sIdx].values[dIdx] === null ? 'No figure' : `${money.full(String(revSeries[sIdx].values[dIdx]))} ${entity.functional_currency}`)}
           />
         ) : (
           <HeatmapChart
@@ -312,7 +303,6 @@ export function PerformanceAnalytics({
               height={220}
             />
             <div className="mt-2 flex flex-wrap items-center justify-between text-[11px] text-ink-2 border-t border-line pt-2">
-              <span>Operating Leverage: <b>{operatingLeverage ? `${operatingLeverage}x` : 'n/a'}</b></span>
               <div className="flex items-center gap-3">
                 <span className="flex items-center gap-1"><span className="size-2 rounded-full bg-navy" /> Totals</span>
                 <span className="flex items-center gap-1"><span className="size-2 rounded-full bg-negative" /> Deductions</span>
@@ -387,13 +377,12 @@ export function PerformanceAnalytics({
                 {/* Stacked Progress Bar */}
                 <div className="w-full">
                   <div className="h-4 w-full overflow-hidden rounded-full bg-line flex">
-                    {expenseCategories.map((cat) => {
-                      const pct = totalExp > 0 ? (cat.value / totalExp) * 100 : 0;
+                    {expenseCategories.filter((cat) => cat.share !== null).map((cat) => {
                       return (
                         <div
                           key={cat.key}
-                          style={{ width: `${pct}%`, background: cat.color }}
-                          title={`${cat.label}: ${pct.toFixed(1)}%`}
+                          style={{ width: `${cat.share}%`, background: cat.color }}
+                          title={`${cat.label}: ${cat.share}%`}
                           className="transition-all"
                         />
                       );
@@ -404,7 +393,6 @@ export function PerformanceAnalytics({
                 {/* Expense Metric Cards */}
                 <div className="grid w-full grid-cols-2 gap-3 sm:grid-cols-5">
                   {expenseCategories.map((cat) => {
-                    const pct = totalExp > 0 ? (cat.value / totalExp) * 100 : 0;
                     return (
                       <div key={cat.key} className="rounded-xl border border-line bg-white p-3 shadow-2xs">
                         <div className="flex items-center gap-2">
@@ -412,9 +400,9 @@ export function PerformanceAnalytics({
                           <span className="truncate text-[11px] font-medium text-ink-2">{cat.label}</span>
                         </div>
                         <p className="mt-1 text-[16px] font-bold text-ink tabular">
-                          <Money value={String(cat.value)} />
+                          <Money value={cat.amount} />
                         </p>
-                        <span className="text-[11px] text-ink-2">{pct.toFixed(1)}% of total</span>
+                        <span className="text-[11px] text-ink-2">{cat.share === null ? 'Share not available' : `${cat.share}% of total`}</span>
                       </div>
                     );
                   })}
@@ -442,8 +430,6 @@ export function PerformanceAnalytics({
                 </thead>
                 <tbody>
                   {(expenseAnalytics?.top_accounts || []).map((acc) => {
-                    const amt = Number(acc.amount);
-                    const pct = totalExp > 0 ? (amt / totalExp) * 100 : 0;
                     return (
                       <tr key={acc.account_id}>
                         <td className="font-mono text-[12px] text-ink-2">{acc.code}</td>
@@ -456,7 +442,7 @@ export function PerformanceAnalytics({
                         <td className="num font-bold text-ink">
                           <Money value={acc.amount} />
                         </td>
-                        <td className="num text-[12px] text-ink-2 tabular">{pct.toFixed(1)}%</td>
+                        <td className="num text-[12px] text-ink-2 tabular">{acc.share_pct === null || acc.share_pct === undefined ? '—' : `${acc.share_pct}%`}</td>
                         <td>
                           <Link
                             href={`/accounts/ledger?accountId=${acc.account_id}`}

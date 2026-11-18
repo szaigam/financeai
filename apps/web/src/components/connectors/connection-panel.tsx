@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Fragment, useEffect, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { Card, ConfirmDialog, EmptyState, ErrorState, Field, FormError, Skeleton, StatusBadge } from '@/components/ui';
 import { api, formatDate, humanize } from '@/lib/api';
 import { useWorkspace } from '@/lib/context';
@@ -307,6 +308,7 @@ function Runs({ connection }: { connection: any }) {
 
 export function ConnectionPanel({ id, connector, frequencies }: { id: string; connector: any; frequencies: any[] }) {
   const { can, user } = useWorkspace();
+  const focusKind = useSearchParams().get('kind');
   const client = useQueryClient();
   const query = useQuery<any>({ queryKey: ['connection', id], queryFn: () => api(`/connections/${id}`) });
   const refresh = () => {
@@ -347,7 +349,9 @@ export function ConnectionPanel({ id, connector, frequencies }: { id: string; co
       {connector.adapter === 'feed' ? manage && <FeedToken connection={c} onSaved={refresh} /> : (
         <Card title="Datasets">
           <div className="space-y-3 p-4">
-            {c.datasets.map((d: any) => <Dataset key={`${c.id}-${d.code}`} connection={c} connector={connector} dataset={d} frequencies={frequencies} onSaved={refresh} />)}
+            {/* ?kind= (a menu entry such as General Ledger Import) shows that one dataset; the rest are a click away. */}
+            {(focusKind && c.datasets.some((d: any) => d.code === focusKind) ? c.datasets.filter((d: any) => d.code === focusKind) : c.datasets).map((d: any) => <Dataset key={`${c.id}-${d.code}`} connection={c} connector={connector} dataset={d} frequencies={frequencies} onSaved={refresh} />)}
+            {focusKind && c.datasets.length > 1 && c.datasets.some((d: any) => d.code === focusKind) && <a href={window.location.pathname} className="text-[12px] text-accent hover:underline">Show every dataset</a>}
           </div>
         </Card>
       )}

@@ -215,3 +215,21 @@ def test_annual_statements_group_years_from_every_month_and_give_no_monthly_runw
     assert [m["label"] for m in r["trend"]["monthly"]] == ["2026-03", "2026-04"], "the monthly views show the latest months"
     assert r["trend"]["yearly"][0]["revenue"] == "570.0000", "years add up every month sent"
     assert r["runway"]["status"] == "ANNUAL_DATA" and r["runway"]["months"] is None
+
+
+def test_expense_shares_are_worked_out_in_the_engine_and_withheld_without_a_positive_total():
+    # Expenses 100 of operating expenses only: OPEX is 100% of the total and every other part 0.0%.
+    e = overview(request())["expense_analytics"]
+    assert e["composition_share_pct"]["operating_expenses"] == "100.0"
+    assert e["composition_share_pct"]["cogs"] == "0.0"
+    assert e["top_accounts"][0]["share_pct"] == "100.0"
+    # Two expense accounts of 30 and 10: 75.0% and 25.0%, by hand.
+    two = period("2026-04", "200", "30", "1210")
+    two["movements"].append(row("6100", "OPEX", "DEBIT", debit="10"))
+    two["closing"].append(row("6100", "OPEX", "DEBIT", debit="10"))
+    shares = {a["code"]: a["share_pct"] for a in overview(request(current=two))["expense_analytics"]["top_accounts"]}
+    assert shares == {"6000": "75.0", "6100": "25.0"}
+    # No expenses at all: no share is given rather than a division by zero or a 0%.
+    none = period("2026-04", "200", "0", "1210")
+    e = overview(request(current=none))["expense_analytics"]
+    assert e["composition_share_pct"]["operating_expenses"] is None

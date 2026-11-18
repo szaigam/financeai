@@ -4,7 +4,7 @@ import {
 } from '@nestjs/common';
 import { z } from 'zod';
 import { assertCompanyRoles, assertRoleCodes, type CompanyRole, createUser, setCompanyRoles } from '../../admin/provision.js';
-import { type Actor, CurrentActor, hashPassword, Public, RequirePermission } from '../../auth/auth.js';
+import { type Actor, CurrentActor, hashPassword, loginLockedOut, Public, recordLoginFailure, RequirePermission } from '../../auth/auth.js';
 import { config } from '../../config.js';
 import { DB, type Db, getSetting, type Queryable, timestamp } from '../../db/db.js';
 import { parse, patchOf } from '../../http.js';
@@ -69,17 +69,12 @@ async function fetchJson(url: string, init?: RequestInit) {
 export class SecurityService {
   constructor(@Inject(DB) private db: Db) {}
 
-  async lockedOut(key: string) {
-    const [row] = await this.db.query('SELECT locked_until FROM login_failures WHERE login_key = ?', [key]);
-    return Boolean(row?.locked_until && row.locked_until > timestamp());
+  lockedOut(key: string) {
+    return loginLockedOut(this.db, key);
   }
 
-  async recordFailure(key: string) {
-    const [max, minutes] = await Promise.all([getSetting(this.db, 'login_max_failures'), getSetting(this.db, 'login_lockout_minutes')]);
-    await this.db.run(
-      'INSERT INTO login_failures (login_key, failures) VALUES (?, 1) ON DUPLICATE KEY UPDATE failures = failures + 1', [key],
-    );
-    await this.db.run('UPDATE login_failures SET locked_until = ? WHERE login_key = ? AND failures >= ?', [inMinutes(minutes), key, max]);
+  recordFailure(key: string) {
+    return recordLoginFailure(this.db, key);
   }
 
   async assertTenantActive(tenantId: string) {

@@ -72,3 +72,20 @@ Every refusal says what to do: "Choose the company's functional currency. The fi
 assumed."; "Bank Statement: confirm or change the suggested mapping of "Net sales" (New account by wording)."; "Save the
 workbook as .xlsx or .csv first." File imports keep each rejected row with its errors (`import_rows.errors`) and the batch's
 error count; no invalid row is skipped silently.
+
+## Trial balance with an income statement (2026-11-18)
+
+A workbook may carry a trial balance prepared after the year-end close (no income or expense accounts; the year's profit
+already in retained earnings) together with an income statement. The rules:
+
+1. The trial balance is used for posting.
+2. An income statement in the same upload is also used when every line carries an account code and none of those codes is
+   in the trial balance. No account can then be counted twice. The engine's import plan posts both in decimal arithmetic and
+   books the difference, the year's profit, back out of retained earnings, so retained earnings plus the profit in the income
+   and expense accounts equals the trial balance figure.
+3. Otherwise the statement is set aside and the sheet report says why ("without an account code on every line…" or "the
+   trial balance already holds these accounts").
+4. Long-format statements (one row per line and period) refuse a line stated twice for the same period.
+
+This replaces an earlier step that rebuilt the profit with floating-point arithmetic and assumed account codes (audit
+finding A-02). Tests: `statements.test.ts`.

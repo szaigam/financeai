@@ -35,6 +35,9 @@ describe('models', () => {
     const result = ok(await cfo.post('/corporate/calculate', { kind: 'dcf', assumptions: dcf }));
     assert.equal(figure(result, 'Enterprise value'), '1000.00');
     assert.equal(ok(await cfo.get(`/corporate/models?entityId=${w.entityId}`)).length, 0);
+    // A model output is never an actual: a DCF rests on projected cash flows, so it is FORECAST, with the reason (migration 095).
+    assert.equal(result.calculation_status, 'FORECAST');
+    assert.match(result.calculation_note, /projected cash flows/);
   });
 
   it('refuses numbers, so a float can never enter a model', async () => {

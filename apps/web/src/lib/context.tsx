@@ -17,6 +17,8 @@ interface Coded { code: string; name: string }
 export interface Module {
   code: string; parent_code: string | null; label: string; icon: string | null; route: string | null; permission_code: string | null;
   description?: string | null;
+  /** A heading inside the group that this item sits under (modules.nav_section); null for the group's first items. */
+  nav_section?: string | null;
 }
 interface ContextData {
   tenant: { id: string; name: string };

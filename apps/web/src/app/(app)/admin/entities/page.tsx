@@ -88,6 +88,7 @@ function AssumptionsDrawer({ entity, onClose }: { entity: Entity; onClose: () =>
     setForm({
       share_price: str(d.share_price),
       shares_outstanding: str(d.shares_outstanding),
+      diluted_shares_outstanding: str(d.diluted_shares_outstanding),
       risk_free_rate: str(d.risk_free_rate),
       equity_beta: str(d.equity_beta),
       equity_risk_premium: str(d.equity_risk_premium),
@@ -118,6 +119,7 @@ function AssumptionsDrawer({ entity, onClose }: { entity: Entity; onClose: () =>
       body: {
         share_price: numOrNull(form.share_price ?? ''),
         shares_outstanding: numOrNull(form.shares_outstanding ?? ''),
+        diluted_shares_outstanding: numOrNull(form.diluted_shares_outstanding ?? ''),
         risk_free_rate: numOrNull(form.risk_free_rate ?? ''),
         equity_beta: numOrNull(form.equity_beta ?? ''),
         equity_risk_premium: numOrNull(form.equity_risk_premium ?? ''),
@@ -177,6 +179,7 @@ function AssumptionsDrawer({ entity, onClose }: { entity: Entity; onClose: () =>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {numField('share_price', `Share price (${entity.functional_currency})`)}
             {numField('shares_outstanding', 'Shares outstanding')}
+            {numField('diluted_shares_outstanding', 'Weighted average diluted shares (for diluted EPS)')}
             {numField('risk_free_rate', 'Risk-free rate (decimal)')}
             {numField('equity_beta', 'Equity beta')}
             {numField('equity_risk_premium', 'Equity risk premium (decimal)')}

@@ -1,33 +1,13 @@
 'use client';
 
-import {
-  AlertTriangle,
-  ArrowDownRight,
-  ArrowUpRight,
-  CheckCircle2,
-  Coins,
-  DollarSign,
-  Layers,
-  LineChart as LineIcon,
-  Scale,
-  ShieldCheck,
-  TrendingDown,
-  TrendingUp,
-  Wallet,
-} from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Scale, Wallet } from 'lucide-react';
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
-import { Chart, type ChartSeries } from '@/components/chart';
-import {
-  LightweightMarketChart,
-  TreemapChart,
-  WaterfallChart,
-} from '@/components/charts';
+import { TreemapChart, WaterfallChart } from '@/components/charts';
 import { Panel, Segmented, useMoney } from '@/components/finance';
-import { Explain, Money } from '@/components/ui';
+import { Money } from '@/components/ui';
 import { formatMoney } from '@/lib/api';
 import { useWorkspace } from '@/lib/context';
-import { CHART_TOKENS } from '@/lib/chart-theme';
 
 interface Props {
   balanceSheetSummary: {
@@ -72,7 +52,6 @@ export function BalanceSheetAndCashFlow({
   const { entity, user } = useWorkspace();
   const money = useMoney();
   const [bsTab, setBsTab] = useState<'summary' | 'treemap' | 'reconciliation'>('summary');
-  const [customBurnRate, setCustomBurnRate] = useState<string>('');
 
   const bs = balanceSheetSummary ?? {
     assets: {},
@@ -94,78 +73,33 @@ export function BalanceSheetAndCashFlow({
     ];
   }, [cashBridge]);
 
-  // Balance Sheet Treemap Data
-  const bsTreemapData = useMemo(() => {
+  // Balance sheet treemap from the engine's classifications. A box needs a positive figure to have an area, so a missing
+  // or negative figure (negative equity, an overdrawn account) is left out of the picture and named under it instead;
+  // nothing is drawn as zero.
+  const { bsTreemapData, notDrawn } = useMemo(() => {
     const a = bs.assets ?? {};
     const l = bs.liabilities ?? {};
     const e = bs.equity ?? {};
+    const omitted: string[] = [];
+    const box = (name: string, value: unknown) => {
+      if (value === null || value === undefined) return null;
+      const n = Number(value);
+      if (!(n > 0)) { if (n < 0) omitted.push(`${name} (${money.compact(n)})`); return null; }
+      return { name, value: n };
+    };
+    const group = (label: string, total: unknown, children: (ReturnType<typeof box>)[]) => {
+      const head = box(label, total);
+      return head ? { name: `${label} (${entity.functional_currency} ${money.compact(head.value)})`, value: head.value, children: children.filter(Boolean) } : null;
+    };
+    const groups = [
+      group('Assets', a.total_assets, [box('Cash & Bank', a.cash_and_bank), box('Accounts Receivable', a.accounts_receivable), box('Inventory', a.inventory),
+        box('Short-Term Investments', a.short_term_investments), box('Other Current Assets', a.other_current_assets), box('Non-Current Assets', a.total_non_current_assets)]),
+      group('Liabilities', l.total_liabilities, [box('Trade Payables', l.trade_payables), box('Current Liabilities', l.other_current_liabilities), box('Long-Term Borrowings', l.long_term_debt)]),
+      group('Equity', e.total_equity, [box('Share Capital & Reserves', e.share_capital_reserves), box('Retained Earnings', e.current_period_earnings)]),
+    ].filter(Boolean);
+    return { bsTreemapData: groups as any[], notDrawn: omitted };
+  }, [bs, money, entity.functional_currency]);
 
-    return [
-      {
-        name: `Assets (${entity.functional_currency} ` + money.compact(Number(a.total_assets ?? 0)) + ')',
-        value: Number(a.total_assets ?? 0),
-        children: [
-          { name: 'Cash & Bank', value: Number(a.cash_and_bank ?? 0) },
-          { name: 'Accounts Receivable', value: Number(a.accounts_receivable ?? 0) },
-          { name: 'Inventory', value: Number(a.inventory ?? 0) },
-          // Every current asset class, so the boxes add up to total assets.
-          { name: 'Short-Term Investments', value: Number(a.short_term_investments ?? 0) },
-          { name: 'Other Current Assets', value: Number(a.other_current_assets ?? 0) },
-          { name: 'Non-Current Assets', value: Number(a.total_non_current_assets ?? 0) },
-        ].filter((x) => x.value > 0),
-      },
-      {
-        name: `Liabilities (${entity.functional_currency} ` + money.compact(Number(l.total_liabilities ?? 0)) + ')',
-        value: Number(l.total_liabilities ?? 0),
-        children: [
-          { name: 'Trade Payables', value: Number(l.trade_payables ?? 0) },
-          { name: 'Current Liabilities', value: Number(l.other_current_liabilities ?? 0) },
-          { name: 'Long-Term Borrowings', value: Number(l.long_term_debt ?? 0) },
-        ].filter((x) => x.value > 0),
-      },
-      {
-        name: `Equity (${entity.functional_currency} ` + money.compact(Number(e.total_equity ?? 0)) + ')',
-        value: Number(e.total_equity ?? 0),
-        children: [
-          { name: 'Share Capital & Reserves', value: Number(e.share_capital_reserves ?? 0) },
-          { name: 'Retained Earnings', value: Number(e.current_period_earnings ?? 0) },
-        ].filter((x) => x.value > 0),
-      },
-    ].filter((g) => g.value > 0);
-  }, [bs, money]);
-
-  // Monthly cash trend series
-  const cashTrendSeries: ChartSeries[] = [
-    {
-      name: 'Cash & Bank Balance',
-      type: 'line',
-      area: true,
-      values: trend.monthly.map((m) => (m.cash === null ? null : Number(m.cash))),
-      color: CHART_TOKENS.accent,
-    },
-  ];
-
-  // Market time-series data for Lightweight Charts
-  const marketCashData = useMemo(() => {
-    return (trend.monthly || []).map((m) => ({
-      time: m.start ? String(m.start).slice(0, 10) : '2026-03-01',
-      value: Number(m.cash ?? 0),
-    }));
-  }, [trend.monthly]);
-
-  // Current closing cash
-  const closingCash = Number(trend.monthly[trend.monthly.length - 1]?.cash ?? 0);
-
-  // Runway projection with user-configurable assumption
-  const projectedMonths = useMemo(() => {
-    if (customBurnRate && Number(customBurnRate) > 0) {
-      if (closingCash > 0) {
-        return (closingCash / Number(customBurnRate)).toFixed(1);
-      }
-      return '0.0';
-    }
-    return runway.months;
-  }, [customBurnRate, closingCash, runway.months]);
 
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -273,10 +207,10 @@ export function BalanceSheetAndCashFlow({
             </div>
           </div>
         ) : bsTab === 'treemap' ? (
-          <TreemapChart
-            data={bsTreemapData}
-            height={260}
-          />
+          <>
+            <TreemapChart data={bsTreemapData} height={260} />
+            {notDrawn.length > 0 && <p className="mt-2 text-[11px] text-ink-2">Not drawn (no area for a negative figure): {notDrawn.join(", ")}.</p>}
+          </>
         ) : (
           /* Balance Sheet Verification & Audit Reconciliation */
           <div className="space-y-3">
@@ -351,29 +285,15 @@ export function BalanceSheetAndCashFlow({
                 <span className="text-[11px] text-ink-2">Projected Runway</span>
                 <p className="text-[20px] font-extrabold text-ink tabular">
                   {runway.status === 'GENERATING' ? (
-                    <span className="text-positive text-[16px]">Generating (+{money.compact(Number(runway.average_monthly_change ?? 0))}/mo)</span>
-                  ) : projectedMonths ? (
-                    `${projectedMonths} Months`
+                    <span className="text-positive text-[16px]">{runway.average_monthly_change === null || runway.average_monthly_change === undefined ? 'Generating cash' : `Generating (+${money.compact(Number(runway.average_monthly_change))}/mo)`}</span>
+                  ) : runway.months !== null && runway.months !== undefined ? (
+                    `${runway.months} months`
                   ) : (
                     '—'
                   )}
                 </p>
               </div>
 
-              {/* Interactive Sensitivity Input for Burn Rate */}
-              <div className="flex items-center gap-2">
-                <label htmlFor="custom-burn" className="text-[11px] text-ink-2">
-                  Simulate Monthly Burn:
-                </label>
-                <input
-                  id="custom-burn"
-                  type="number"
-                  placeholder="e.g. 200000"
-                  value={customBurnRate}
-                  onChange={(e) => setCustomBurnRate(e.target.value)}
-                  className="w-28 rounded-lg border border-line bg-white px-2 py-1 text-[11px] text-ink focus:border-accent focus:outline-none"
-                />
-              </div>
             </div>
           </div>
         </div>

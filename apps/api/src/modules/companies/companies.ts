@@ -13,6 +13,7 @@ const OptNum = (min = -1e12, max = 1e12) => z.union([z.number().min(min).max(max
 const AssumptionsBody = z.object({
   share_price: OptNum(0),
   shares_outstanding: OptNum(0),
+  diluted_shares_outstanding: OptNum(0),
   risk_free_rate: OptNum(0, 1),
   equity_beta: OptNum(0, 10),
   equity_risk_premium: OptNum(0, 1),
@@ -188,7 +189,7 @@ export class CompaniesService {
     if (!row) {
       return {
         configured: false, id: null, entity_id: id,
-        share_price: null, shares_outstanding: null, risk_free_rate: null, equity_beta: null,
+        share_price: null, shares_outstanding: null, diluted_shares_outstanding: null, risk_free_rate: null, equity_beta: null,
         equity_risk_premium: null, terminal_growth_rate: null, forecast_da_rate: null,
         scheduled_ltd_repayment: null, dividend_payout_ratio: null, revenue_growth_y1: null,
         growth_fade_pp: null, capex_pct_revenue: null, sti_market_yield: null,
@@ -206,6 +207,7 @@ export class CompaniesService {
       entity_id: row.entity_id,
       share_price: numOrNull(row.share_price),
       shares_outstanding: numOrNull(row.shares_outstanding),
+      diluted_shares_outstanding: numOrNull(row.diluted_shares_outstanding),
       risk_free_rate: numOrNull(row.risk_free_rate),
       equity_beta: numOrNull(row.equity_beta),
       equity_risk_premium: numOrNull(row.equity_risk_premium),
@@ -265,6 +267,7 @@ export class CompaniesService {
     const next = {
       share_price: data.share_price !== undefined ? data.share_price : current.share_price,
       shares_outstanding: data.shares_outstanding !== undefined ? data.shares_outstanding : current.shares_outstanding,
+      diluted_shares_outstanding: data.diluted_shares_outstanding !== undefined ? data.diluted_shares_outstanding : current.diluted_shares_outstanding,
       risk_free_rate: data.risk_free_rate !== undefined ? data.risk_free_rate : current.risk_free_rate,
       equity_beta: data.equity_beta !== undefined ? data.equity_beta : current.equity_beta,
       equity_risk_premium: data.equity_risk_premium !== undefined ? data.equity_risk_premium : current.equity_risk_premium,
@@ -289,7 +292,7 @@ export class CompaniesService {
     };
     const nextVersion = Number(current.assumption_version || 0) + 1;
     const trackedKeys = [
-      'share_price', 'shares_outstanding', 'risk_free_rate', 'equity_beta', 'equity_risk_premium',
+      'share_price', 'shares_outstanding', 'diluted_shares_outstanding', 'risk_free_rate', 'equity_beta', 'equity_risk_premium',
       'terminal_growth_rate', 'forecast_da_rate', 'scheduled_ltd_repayment', 'dividend_payout_ratio',
       'revenue_growth_y1', 'growth_fade_pp', 'capex_pct_revenue', 'sti_market_yield', 'min_operating_cash_days',
       'audit_materiality_pct', 'days_in_year', 'ratio_basis', 'score_convention',
@@ -301,16 +304,16 @@ export class CompaniesService {
     await this.db.tx(async (tx) => {
       await tx.run(
         `INSERT INTO entity_financial_assumptions (
-          id, entity_id, share_price, shares_outstanding, risk_free_rate, equity_beta, equity_risk_premium,
+          id, entity_id, share_price, shares_outstanding, diluted_shares_outstanding, risk_free_rate, equity_beta, equity_risk_premium,
           terminal_growth_rate, forecast_da_rate, scheduled_ltd_repayment, dividend_payout_ratio,
           revenue_growth_y1, growth_fade_pp, capex_pct_revenue, sti_market_yield, min_operating_cash_days,
           audit_materiality_pct, days_in_year, ratio_basis, score_convention,
           reporting_currency, reporting_scale, assumption_version, effective_period_id, assumption_source, validation_status,
           updated_by, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON DUPLICATE KEY UPDATE
           id = COALESCE(id, VALUES(id)),
-          share_price = VALUES(share_price), shares_outstanding = VALUES(shares_outstanding),
+          share_price = VALUES(share_price), shares_outstanding = VALUES(shares_outstanding), diluted_shares_outstanding = VALUES(diluted_shares_outstanding),
           risk_free_rate = VALUES(risk_free_rate), equity_beta = VALUES(equity_beta),
           equity_risk_premium = VALUES(equity_risk_premium), terminal_growth_rate = VALUES(terminal_growth_rate),
           forecast_da_rate = VALUES(forecast_da_rate), scheduled_ltd_repayment = VALUES(scheduled_ltd_repayment),
@@ -324,7 +327,7 @@ export class CompaniesService {
           assumption_source = VALUES(assumption_source), validation_status = VALUES(validation_status),
           updated_by = VALUES(updated_by), updated_at = VALUES(updated_at)`,
         [
-          rowId, id, next.share_price, next.shares_outstanding, next.risk_free_rate, next.equity_beta, next.equity_risk_premium,
+          rowId, id, next.share_price, next.shares_outstanding, next.diluted_shares_outstanding, next.risk_free_rate, next.equity_beta, next.equity_risk_premium,
           next.terminal_growth_rate, next.forecast_da_rate, next.scheduled_ltd_repayment, next.dividend_payout_ratio,
           next.revenue_growth_y1, next.growth_fade_pp, next.capex_pct_revenue, next.sti_market_yield, next.min_operating_cash_days,
           next.audit_materiality_pct, next.days_in_year, next.ratio_basis, next.score_convention,

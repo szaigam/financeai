@@ -17,8 +17,8 @@ import {
   Upload,
 } from 'lucide-react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { type ReactNode, useEffect, useMemo, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { type ReactNode, Suspense, useEffect, useMemo, useState } from 'react';
 import { Chart, type ChartSeries, SERIES_COLORS } from '@/components/chart';
 import { DashboardFilters, type DashboardFilterState } from '@/components/dashboard-filters';
 import { DashboardActions, DashboardCustomiser, DashboardGrid, useDashboardLayout } from '@/components/dashboard-layout';
@@ -28,7 +28,6 @@ import { AiCopilotPanel } from '@/components/overview/ai-copilot-panel';
 import { BalanceSheetAndCashFlow } from '@/components/overview/balance-sheet-cash-flow';
 import { BudgetForecastVariance } from '@/components/overview/budget-forecast-variance';
 import { ExportModal } from '@/components/overview/export-modal';
-import { KpiCardGrid } from '@/components/overview/kpi-card-grid';
 import { PerformanceAnalytics } from '@/components/overview/performance-analytics';
 import { RiskAndDataQuality } from '@/components/overview/risk-data-quality';
 import { WorkingCapitalAndRatios } from '@/components/overview/working-capital-ratios';
@@ -470,8 +469,30 @@ function DataQualityPanel({ ops, months }: { ops: any; months: any[] }) {
   );
 }
 
+/**
+ * The executive dashboards are focused views of one page: each shows the sections that answer its question, and the
+ * engine's KPI cards for its menu entry sit under the header. Without a focus the whole dashboard is shown, in the
+ * person's chosen layout. Every section reads the same engine-calculated overview, so the views always agree.
+ */
+type Section = 'performance' | 'balance' | 'working' | 'budget' | 'risk' | 'insights';
+const FOCUS: Record<string, { title: string; description: string; sections: Section[] }> = {
+  executive: { title: 'Executive Overview', description: 'Performance, position, cash, working capital, plan and risk in one place.', sections: ['performance', 'balance', 'working', 'budget', 'risk', 'insights'] },
+  finance: { title: 'Finance Dashboard', description: 'Revenue, margins, expenses and results against budget and forecast.', sections: ['performance', 'budget'] },
+  accounting: { title: 'Accounting Dashboard', description: 'Financial position, balance checks, close and data quality.', sections: ['balance', 'risk'] },
+  cash: { title: 'Cash Position', description: 'Cash balance, the cash bridge, runway and working capital.', sections: ['balance', 'working'] },
+  performance: { title: 'Financial Performance', description: 'Margins, returns and the working capital cycle over time.', sections: ['performance', 'working'] },
+  insights: { title: 'Business Insights', description: 'Findings from the observation rules, what needs attention, and questions for the AI Finance Assistant.', sections: ['insights', 'risk'] },
+};
+
 export default function OverviewPage() {
+  return <Suspense><Overview /></Suspense>;
+}
+
+function Overview() {
   const { entity, period, periods, setPeriodId, can, modules, user } = useWorkspace();
+  const focusKey = useSearchParams().get('focus');
+  const focus = focusKey && FOCUS[focusKey] ? FOCUS[focusKey] : null;
+  const shown = new Set<Section>((focus ?? FOCUS.executive).sections);
   const router = useRouter();
   const allowed = can('reports.read');
   const home = modules.find((m) => m.route)?.route;
@@ -491,8 +512,9 @@ export default function OverviewPage() {
   });
 
   // UI View state: Full Enterprise Command Centre vs Custom Grid Layout
-  const [viewMode, setViewMode] = useState<'command' | 'detailed' | 'custom-grid'>('command');
-  const tabs = useMenuItems(['overview', 'statements', 'ledger', 'trial-balance', 'payable', 'receivable', 'fixed-assets', 'bank-rec', 'fpa', 'compliance']);
+  const [chosenMode, setViewMode] = useState<'command' | 'detailed' | 'custom-grid'>('command');
+  // A focused dashboard always shows its sections; the layout choice applies to the full dashboard.
+  const viewMode = focus ? 'detailed' : chosenMode;
   const actions = useMenuItems(['statement-upload', 'close', 'custom-reports']);
   const [isExportOpen, setIsExportOpen] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -537,9 +559,9 @@ export default function OverviewPage() {
   const header = (
     <div className="mb-5 space-y-4">
       <PageHeader
-        title="Finance & Accounts Command Centre"
+        title={focus?.title ?? 'Executive Overview'}
         description={<>
-          {entity.name} · {period?.name ?? 'No period selected'} · {filters.targetCurrency || entity.functional_currency} · {entity.accounting_standard}
+          {focus ? `${focus.description} ` : ''}{entity.name} · {period?.name ?? 'No period selected'} · {filters.targetCurrency || entity.functional_currency} · {entity.accounting_standard}
           {ops.data?.last_posted_at ? ` · Last journal posted ${formatDate(ops.data.last_posted_at, user.locale, user.timeZone)}` : ''}
         </>}
         icon={BarChart3}
@@ -553,25 +575,14 @@ export default function OverviewPage() {
         )}
       />
       <div className="no-print flex flex-wrap items-center justify-between gap-3">
-        <nav aria-label="Finance and accounts modules" className="flex max-w-full gap-1 overflow-x-auto rounded-[12px] border border-line bg-surface p-1 shadow-[0_1px_2px_rgba(23,43,77,0.04)]">
-          {tabs.map((t) => {
-            const active = t.code === 'overview';
-            return (
-              <Link key={t.code} href={t.route!} aria-current={active ? 'page' : undefined}
-                className={`whitespace-nowrap rounded-[9px] px-3.5 py-1.5 text-[13px] font-medium transition ${active ? 'bg-navy text-white shadow-xs' : 'text-ink hover:bg-subtle'}`}>
-                {t.label}
-              </Link>
-            );
-          })}
-        </nav>
-        <div role="tablist" aria-label="Layout" className="inline-flex rounded-[10px] border border-line bg-surface p-1">
+        {!focus && <div role="tablist" aria-label="Layout" className="ms-auto inline-flex rounded-[10px] border border-line bg-surface p-1">
           {views.map((v) => (
             <button key={v.id} role="tab" aria-selected={viewMode === v.id} onClick={() => setViewMode(v.id)}
               className={`flex items-center gap-1.5 rounded-[7px] px-2.5 py-1 text-[12px] font-medium transition ${viewMode === v.id ? 'bg-accent text-white' : 'text-ink-2 hover:text-ink'}`}>
               <v.icon size={13} aria-hidden />{v.label}
             </button>
           ))}
-        </div>
+        </div>}
       </div>
     </div>
   );
@@ -666,18 +677,8 @@ export default function OverviewPage() {
       ) : viewMode === 'detailed' ? (
         /* ================= MASTER COMMAND CENTRE SECTIONS ================= */
         <div className="space-y-6">
-          {/* Section 1: Executive KPI Engine (24 KPIs with Customizer & Modals) */}
-          <section aria-label="Executive KPIs">
-            <KpiCardGrid
-              kpis={o.kpis}
-              trendMonths={o.trend?.monthly || []}
-              previousLabel={prevLabel}
-              rangeLabel={filters.range}
-            />
-          </section>
-
           {/* Section 2: Financial Performance Analytics (Revenue, Margins, Waterfall, Expenses) */}
-          <section aria-label="Financial Performance Analytics">
+          {shown.has('performance') && <section aria-label="Financial Performance Analytics">
             <PerformanceAnalytics
               trend={o.trend}
               margins={o.margins}
@@ -686,10 +687,10 @@ export default function OverviewPage() {
               current={o.current}
               previousLabel={prevLabel}
             />
-          </section>
+          </section>}
 
           {/* Section 3: Balance Sheet & Cash Flow Command (Classifications, Parity, Indirect Waterfall, Runway) */}
-          <section aria-label="Balance Sheet and Cash Flow">
+          {shown.has('balance') && <section aria-label="Balance Sheet and Cash Flow">
             <BalanceSheetAndCashFlow
               balanceSheetSummary={o.balance_sheet_classifications}
               cashBridge={o.cash_bridge}
@@ -698,41 +699,31 @@ export default function OverviewPage() {
               workingCapitalDetails={o.current}
               currentLabel={curLabel}
             />
-          </section>
+          </section>}
 
           {/* Section 4: Liquidity, Working Capital & Ratio Registry (DSO/DPO/DIO, Aging, Altman Z, Piotroski, Beneish) */}
-          <section aria-label="Working Capital and Ratios">
-            <WorkingCapitalAndRatios
-              ratios={o.ratios ? Object.values(o.ratios).flatMap((r: any) => Object.values(r || {})) : []}
-              currentMetrics={o.current}
-              asOf={period.end_date}
-              periodId={period.id}
-              healthScore={o.health}
-            />
-          </section>
+          {shown.has('working') && <section aria-label="Working Capital and Ratios">
+            <WorkingCapitalAndRatios asOf={period.end_date} periodId={period.id} />
+          </section>}
 
           {/* Section 5: FP&A Budget vs Actual vs Forecast Variance */}
-          <section aria-label="Budget and Forecast Variance">
+          {shown.has('budget') && <section aria-label="Budget and Forecast Variance">
             <BudgetForecastVariance range={filters.range} />
-          </section>
+          </section>}
 
           {/* Section 6: Risk, Governance & Accounting Data Quality */}
-          <section aria-label="Risk and Data Quality">
+          {shown.has('risk') && <section aria-label="Risk and Data Quality">
             <RiskAndDataQuality
               ops={ops.data}
               months={o.trend?.monthly || []}
               asOf={period.end_date}
             />
-          </section>
+          </section>}
 
           {/* Section 7: AI Financial Copilot Strategic Intelligence */}
-          <section aria-label="AI Financial Intelligence">
-            <AiCopilotPanel
-              overviewData={o}
-              dashboardData={dashboard.data}
-              opsData={ops.data}
-            />
-          </section>
+          {shown.has('insights') && <section aria-label="Business Insights">
+            <AiCopilotPanel observations={dashboard.data?.observations ?? []} opsData={ops.data} />
+          </section>}
         </div>
       ) : (
         /* ================= MODULAR CUSTOMIZABLE GRID VIEW ================= */

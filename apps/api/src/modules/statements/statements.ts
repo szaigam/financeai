@@ -232,7 +232,7 @@ export class StatementsService implements JournalHooks {
 
     type Table = { sheet: string; kind: string; headings: { heading: string; period_end: string | null }[]; lines: { label: string; amounts: (string | null)[] }[]; balanced: boolean | null; hidden?: boolean };
     const tables: Table[] = [];
-    const report: { sheet: string; kind_code: string | null; lines: number; columns: number; balanced: boolean | null; skipped: string | null; hidden?: boolean }[] = [];
+    const report: { sheet: string; kind_code: string | null; lines: number; columns: number; balanced: boolean | null; skipped: string | null; hidden?: boolean; note?: string }[] = [];
     // A statement type chosen for a one-sheet file is taken as given; in a workbook, or left to the file, each sheet says what it is.
     const chosenFits = sheets.length === 1 && input.kindCode !== AUTO && input.kindCode !== TRIAL_BALANCE;
     const hasVisible = sheets.some((s) => !s.hidden);
@@ -291,24 +291,28 @@ export class StatementsService implements JournalHooks {
       throw new UnprocessableEntityException(`No sheet holds figures to read. ${report.map((r) => `${r.sheet}: ${r.skipped}`).join(' ')}`.trim());
     }
 
-    // If Trial_Balance is present, check whether it has P&L lines. If not, synthesize P&L from Income_Statement
-    const tbTable = tables.find((t) => t.kind === TRIAL_BALANCE);
-    if (tbTable) {
-      const tbHasPl = tbTable.lines.some((l) => /^[4-8]\d{3}\b/.test(l.label.trim()) || (!/^[1-3]\d{3}\b/.test(l.label.trim()) && /^(sales|revenue|operating income|cost of goods|operating expenses?)\b/i.test(l.label.trim())));
-      if (!tbHasPl) {
-        const incomeSheet = sheets.find((s) => /^(income[_\s]*statement|profit[_\s]*(and|&)?\s*loss|p[_\s]*&?[_\s]*l)$/i.test(s.name));
-        if (incomeSheet && incomeSheet.rows.length > 1) {
-          this.synthesizePlIntoTrialBalance(tbTable, incomeSheet);
-        }
-      }
-    }
-
     // A trial balance covers every statement, so once one is present, statements in the same upload are left aside.
     const existingKinds: string[] = (await this.db.query('SELECT DISTINCT kind_code FROM statement_import_lines WHERE import_id = ?', [id])).map((r) => r.kind_code);
     const hasTrial = tables.some((t) => t.kind === TRIAL_BALANCE) || existingKinds.includes(TRIAL_BALANCE);
-    const used = hasTrial ? tables.filter((t) => t.kind === TRIAL_BALANCE) : tables;
+    // A trial balance prepared after the year-end close has no income or expense accounts: the year's profit is already in
+    // retained earnings. An income statement in the same upload then adds what the trial balance lacks, and is kept when
+    // every one of its lines carries an account code and none of those codes is in the trial balance (so no account can be
+    // counted twice). The engine posts both and books the difference, the year's profit, back out of retained earnings.
+    // Without codes on every line there is no safe way to tell, so the statement is set aside and the reason given.
+    const code = (label: string) => { const first = label.trim().split(/\s+/)[0] ?? ''; return /\d/.test(first) ? first : null; };
+    const trialCodes = new Set(tables.filter((t) => t.kind === TRIAL_BALANCE).flatMap((t) => t.lines.map((l) => code(l.label))).filter(Boolean));
+    const complements = (t: Table) => t.kind === 'INCOME' && tables.some((x) => x.kind === TRIAL_BALANCE) && t.lines.length > 0
+      && t.lines.every((l) => code(l.label) !== null) && t.lines.every((l) => !trialCodes.has(code(l.label)));
+    const used = hasTrial ? tables.filter((t) => t.kind === TRIAL_BALANCE || complements(t)) : tables;
+    for (const t of used.filter((x) => x.kind !== TRIAL_BALANCE && hasTrial)) {
+      report.push({ sheet: t.sheet, kind_code: t.kind, lines: t.lines.length, columns: t.headings.length, balanced: t.balanced, skipped: null, hidden: t.hidden,
+        note: 'Kept with the trial balance: it holds none of these accounts, as after a year-end close. The year\'s profit is booked back out of retained earnings.' });
+    }
     for (const t of tables.filter((x) => !used.includes(x))) {
-      report.push({ sheet: t.sheet, kind_code: t.kind, lines: t.lines.length, columns: t.headings.length, balanced: t.balanced, skipped: 'Preserved: Trial balance provides comprehensive double-entry balances for ledger posting.', hidden: t.hidden });
+      report.push({ sheet: t.sheet, kind_code: t.kind, lines: t.lines.length, columns: t.headings.length, balanced: t.balanced, hidden: t.hidden,
+        skipped: t.kind === 'INCOME' && !t.lines.every((l) => code(l.label) !== null)
+          ? 'Set aside: the trial balance is used for posting, and without an account code on every line this statement cannot be checked against it for accounts counted twice.'
+          : 'Set aside: the trial balance already holds these accounts and is used for posting.' });
     }
     // Extract company profile if present in workbook
     const profileSheet = sheets.find((s) => /company[_\s]*profile/i.test(s.name));
@@ -510,6 +514,9 @@ export class StatementsService implements JournalHooks {
           linesMap.set(label, periods.map(() => null));
         }
         if (pIdx >= 0 && amount !== null) {
+          if (linesMap.get(label)![pIdx] !== null) {
+            throw new UnprocessableEntityException(`"${label}" appears twice for ${periodVal || 'the same period'}. Give each line one row per period, or combine the figures.`);
+          }
           linesMap.get(label)![pIdx] = amount;
         }
       }
@@ -606,69 +613,6 @@ export class StatementsService implements JournalHooks {
     }
 
     return { headings, lines };
-  }
-
-  private synthesizePlIntoTrialBalance(tbTable: any, incomeSheet: any) {
-    const norm = (s: string) => (s ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-    const h = incomeSheet.rows[0].map(norm);
-    const codeCol = h.findIndex((c: string) => c.includes('account code') || c === 'code');
-    const nameCol = h.findIndex((c: string) => c.includes('line item') || c.includes('account name') || c === 'particulars');
-    const amtCol = h.findIndex((c: string) => c.includes('amount') || c === 'net amount');
-    const dateCol = h.findIndex((c: string) => c.includes('period end') || c.includes('date'));
-    const fpCol = h.findIndex((c: string) => c.includes('fiscal period') || c === 'period');
-    if (codeCol < 0 || amtCol < 0) return;
-
-    const periods = tbTable.headings.map((h: any) => h.period_end ?? h.heading);
-    const plMap = new Map<string, { code: string; name: string; amounts: number[] }>();
-
-    for (const r of incomeSheet.rows.slice(1)) {
-      const code = (r[codeCol] ?? '').trim();
-      const name = nameCol >= 0 ? (r[nameCol] ?? '').trim() : code;
-      const amt = parseFloat(r[amtCol] || '0');
-      const pEnd = dateCol >= 0 ? (r[dateCol] ?? '').trim() : '';
-      const fp = fpCol >= 0 ? (r[fpCol] ?? '').trim() : '';
-      if (!code || isNaN(amt)) continue;
-
-      if (!plMap.has(code)) {
-        plMap.set(code, { code, name, amounts: periods.map(() => 0) });
-      }
-      const entry = plMap.get(code)!;
-
-      periods.forEach((targetEnd: string, idx: number) => {
-        const targetYear = targetEnd.slice(0, 4);
-        const match = (pEnd && pEnd <= targetEnd && (idx === 0 || pEnd > periods[idx - 1])) ||
-                      (fp && (fp.includes(targetYear) || fp.includes(targetYear.slice(2))));
-        if (match) {
-          entry.amounts[idx] += amt;
-        }
-      });
-    }
-
-    const reLine = tbTable.lines.find((l: any) => /^3100\b/i.test(l.label) || /\bretained\s*earnings\b/i.test(l.label));
-    periods.forEach((_: any, pIdx: number) => {
-      let periodProfit = 0;
-      for (const entry of plMap.values()) {
-        const isCredit = entry.code.startsWith('4') || entry.code.startsWith('8') || entry.code === '5800';
-        if (isCredit) periodProfit += entry.amounts[pIdx];
-        else periodProfit -= entry.amounts[pIdx];
-      }
-      if (reLine && periodProfit !== 0) {
-        const currentCr = parseFloat(reLine.amounts[pIdx] || '0');
-        const adjusted = (currentCr + periodProfit).toFixed(4);
-        reLine.amounts[pIdx] = adjusted;
-      }
-    });
-
-    for (const entry of plMap.values()) {
-      const isCredit = entry.code.startsWith('4') || entry.code.startsWith('8') || entry.code === '5800';
-      const label = `${entry.code} ${entry.name}`.trim();
-      const amounts = entry.amounts.map((a) => {
-        if (a === 0) return '0.0000';
-        const net = isCredit ? -a : a;
-        return net.toFixed(4);
-      });
-      tbTable.lines.push({ label, amounts });
-    }
   }
 
   /**

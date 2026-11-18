@@ -8,7 +8,7 @@ import { Reflector } from '@nestjs/core';
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import { config } from '../config.js';
-import { DB, type Db, getSetting } from '../db/db.js';
+import { DB, type Db, getSetting, type Queryable, timestamp } from '../db/db.js';
 import { parse } from '../http.js';
 import { operatorKey } from '../modules/platform/crypto.js';
 
@@ -215,11 +215,24 @@ export async function startSession(db: Db, res: any, userId: string) {
 
 const LoginBody = z.object({ email: z.string().email(), password: z.string().min(1) });
 
+/**
+ * Sign-in lockout, kept in the database (login_failures) so every API instance counts the same failures: an attacker gets
+ * login_max_failures attempts in total, not that many per instance. Used by every sign-in route.
+ */
+export async function loginLockedOut(db: Queryable, key: string) {
+  const [row] = await db.query('SELECT locked_until FROM login_failures WHERE login_key = ?', [key]);
+  return Boolean(row?.locked_until && row.locked_until > timestamp());
+}
+
+export async function recordLoginFailure(db: Queryable, key: string) {
+  const [max, minutes] = await Promise.all([getSetting(db, 'login_max_failures'), getSetting(db, 'login_lockout_minutes')]);
+  await db.run('INSERT INTO login_failures (login_key, failures) VALUES (?, 1) ON DUPLICATE KEY UPDATE failures = failures + 1', [key]);
+  const until = new Date(Date.now() + minutes * 60_000).toISOString().slice(0, 23).replace('T', ' ');
+  await db.run('UPDATE login_failures SET locked_until = ? WHERE login_key = ? AND failures >= ?', [until, key, max]);
+}
+
 @Controller('auth')
 export class AuthController {
-  // Per-process; a multi-instance deployment should move this to Redis.
-  private failures = new Map<string, { count: number; until: number }>();
-
   constructor(@Inject(DB) private db: Db) {}
 
   @Public()
@@ -228,20 +241,15 @@ export class AuthController {
   async login(@Body() body: unknown, @Res({ passthrough: true }) res: any) {
     const { email, password } = parse(LoginBody, body);
     const key = email.toLowerCase();
-    const maxFailures = await getSetting(this.db, 'login_max_failures');
-    const failure = this.failures.get(key);
-    if (failure && failure.count >= maxFailures && failure.until > Date.now()) {
-      throw new HttpException('Too many attempts. Try again later.', 429);
-    }
+    if (await loginLockedOut(this.db, key)) throw new HttpException('Too many attempts. Try again later.', 429);
     const [user] = await this.db.query(
       'SELECT id, password_hash FROM users WHERE email = ? AND is_active = 1', [key],
     );
     if (!user || !(await verifyPassword(password, user.password_hash))) {
-      const minutes = await getSetting(this.db, 'login_lockout_minutes');
-      this.failures.set(key, { count: (failure?.count ?? 0) + 1, until: Date.now() + minutes * 60_000 });
+      await recordLoginFailure(this.db, key);
       throw new UnauthorizedException('Email or password is incorrect.');
     }
-    this.failures.delete(key);
+    await this.db.run('DELETE FROM login_failures WHERE login_key = ?', [key]);
     await startSession(this.db, res, user.id);
     return { ok: true };
   }

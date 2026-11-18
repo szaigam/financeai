@@ -515,7 +515,7 @@ describe('payroll', () => {
 describe('sample data and navigation', () => {
   it('shows both modules in the sidebar', async () => {
     const modules = await w.db.query(`SELECT code, route, parent_code FROM modules WHERE code IN ('projects','payroll') ORDER BY code`);
-    assert.deepEqual(modules.map((m: any) => m.route), ['/accounts/payroll', '/accounts/projects']);
+    assert.deepEqual(modules.map((m: any) => m.route), ['/accounting/payroll', '/accounting/projects']);
   });
 
   it('gives a new organisation the accounts, closing the subledger ones to manual posting', async () => {

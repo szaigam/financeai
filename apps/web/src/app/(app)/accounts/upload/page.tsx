@@ -93,7 +93,8 @@ function Mapping({ id, options }: { id: string; options: any }) {
   const [lines, setLines] = useState<Record<string, { treatment: string | null; accountId: string | null }>>({});
   const [columns, setColumns] = useState<Record<string, string | null>>({});
   const [creating, setCreating] = useState<string | null>(null);
-  const [kind, setKind] = useState('AUTO');
+  // A statement type in the address (?kind=TRIAL_BALANCE, from the Trial Balance Import menu entry) is chosen for the upload.
+  const [kind, setKind] = useState(() => (typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('kind')) ?? 'AUTO');
 
   const formatDateInputValue = (val: any, heading?: string): string => {
     if (val) {
@@ -480,13 +481,18 @@ export default function UploadStatementsPage() {
   const list = useQuery<any[]>({ queryKey: ['statement-imports', entity.id], queryFn: () => api(`/statement-imports?entityId=${entity.id}`) });
   const [open, setOpen] = useState<string | null>(null);
   const [title, setTitle] = useState('');
-  // ?import=<id> opens that upload, so other pages can hand over to it.
-  useEffect(() => setOpen(new URLSearchParams(window.location.search).get('import')), [entity.id]);
+  // ?import=<id> opens that upload, so other pages can hand over to it; ?kind=TRIAL_BALANCE names the page for a trial balance.
+  const [trialBalance, setTrialBalance] = useState(false);
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    setOpen(q.get('import'));
+    setTrialBalance(q.get('kind') === 'TRIAL_BALANCE');
+  }, [entity.id]);
   const create = useMutation<any>({ mutationFn: () => api('/statement-imports', { method: 'POST', body: { entityId: entity.id, title } }), onSuccess: (r) => { setTitle(''); setOpen(r.id); client.invalidateQueries({ queryKey: ['statement-imports'] }); } });
   return (
     <>
       <PageHeader
-        title="Upload financial statements"
+        title={trialBalance ? 'Trial Balance Import' : 'Data Import Centre'}
         description="Upload a company's trial balance, or its income statement, balance sheet and cash flow. Lines are matched to accounts automatically; Analyse posts the figures, and every report, ratio, plan, valuation and risk measure uses them."
         actions={
           <div className="flex items-center gap-2">

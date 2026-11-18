@@ -88,7 +88,7 @@ export class CorporateService {
 
   /** Each model type belongs to a plan feature, so the plan is checked here as well as at the gate. */
   private async run(actor: Actor, kindCode: string, assumptions: unknown) {
-    const [kind] = await this.db.query('SELECT engine_code, module_code FROM model_kinds WHERE code = ?', [kindCode]);
+    const [kind] = await this.db.query('SELECT engine_code, module_code, result_status, result_note FROM model_kinds WHERE code = ?', [kindCode]);
     if (!kind) throw new UnprocessableEntityException('Unknown model type.');
     const problem = await featureProblem(this.db, actor.tenantId, kind.module_code);
     if (problem) throw new HttpException(problem, 403);
@@ -102,7 +102,11 @@ export class CorporateService {
     const result = await this.calc.call('/v1/corporate/model', { engine, assumptions: normalized });
     await recordUsage(this.db, actor.tenantId, 'MODEL_CALCULATIONS', 1, { userId: actor.id, subjectType: 'model_kind', subjectId: kindCode });
     if (!result.valid) throw new UnprocessableEntityException(result.message);
-    return result;
+    // The result carries the calculation status of its model kind (model_kinds), and any scenario rows are SCENARIO, so a
+    // model output is never mistaken for an actual.
+    const stamped: any = { ...result, calculation_status: kind.result_status, calculation_note: kind.result_note };
+    if (Array.isArray(result.scenarios)) stamped.scenarios = result.scenarios.map((x: any) => ({ ...x, calculation_status: 'SCENARIO' }));
+    return stamped;
   }
 
   calculate(actor: Actor, input: z.infer<typeof CalcBody>) {

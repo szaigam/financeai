@@ -2,14 +2,12 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { Download } from 'lucide-react';
-import Link from 'next/link';
-import { notFound } from 'next/navigation';
-import { Fragment, use, useState } from 'react';
+import { notFound, useSearchParams } from 'next/navigation';
+import { Fragment, Suspense, use, useState } from 'react';
 import { Segmented } from '@/components/finance';
-import { Card, CheckBadge, EmptyState, ErrorState, FinancialContext, Money, PageHeader, Skeleton } from '@/components/ui';
+import { Card, EmptyState, ErrorState, FinancialContext, Money, PageHeader, Skeleton } from '@/components/ui';
 import { api } from '@/lib/api';
 import { downloadCsv } from '@/lib/csv';
-import { canonical } from '@/lib/routes';
 import { type Comparison, type ReportRange, useWorkspace } from '@/lib/context';
 import { ReportControls } from '@/components/financial/report-controls';
 import { FinancialRatiosDashboard } from '@/components/ratios/financial-ratios-dashboard';
@@ -37,46 +35,37 @@ function Load({ query, children }: { query: any; children: (data: any) => React.
   return <>{children(query.data)}</>;
 }
 
-const shown = (value: string | null, suffix: string, reason?: string | null) => (value === null ? <span title={reason ?? undefined}>Not available</span> : `${value}${suffix}`);
+/**
+ * Statement analysis as the engine returns it: each line with current and comparative figures, the change, the change %
+ * and its common-size share. A mode only chooses which of those columns a reader needs:
+ * horizontal (change between periods), common-size (share of revenue or total assets), movement (lines ranked by the size
+ * of the engine's change), or all of them. Nothing is worked out here; a figure the engine leaves out shows as a dash.
+ */
+type Mode = 'all' | 'horizontal' | 'common-size' | 'movement';
+const MODES: Record<Mode, { title: string; description: string }> = {
+  all: { title: 'Financial Analysis', description: 'Every line of the income statement and balance sheet against the comparative period, with change and common size.' },
+  horizontal: { title: 'Horizontal Analysis', description: 'Each line against the comparative period: the change and the change %. No percentage is given from a zero base or across a change of sign.' },
+  'common-size': { title: 'Vertical & Common-size Analysis', description: 'Each income statement line as a share of revenue, and each balance sheet line as a share of total assets.' },
+  movement: { title: 'Movement & Variance', description: 'The lines that moved most between the two periods, ranked by the size of the change.' },
+};
 
-function RatioTable({ rows, categories }: { rows: any[]; categories?: any[] }) {
-  const groups = categories?.length ? categories.map((c) => ({ ...c, rows: rows.filter((r) => r.category_code === c.code) })).filter((g) => g.rows.length) : [{ code: 'ALL', label: '', rows }];
-  return (
-    <div className="overflow-auto">
-      <table className="fin-table">
-        <thead><tr><th>Ratio</th><th className="num">Current</th><th className="num">Comparative</th><th className="num">Change</th><th>Formula</th></tr></thead>
-        <tbody>
-          {groups.map((g) => (
-            <Fragment key={g.code}>
-              {g.label && <tr><td colSpan={5} className="bg-subtle font-medium">{g.label}</td></tr>}
-              {g.rows.map((r: any) => (
-                <tr key={r.ratio_key}>
-                  <td>{r.label}{r.review && <span className="ms-2 rounded bg-warning-soft px-1 text-[11px] text-warning">Review</span>}</td>
-                  <td className="num">{shown(r.value, r.suffix, r.reason)}</td><td className="num">{shown(r.comparative, r.suffix)}</td><td className="num">{r.change ?? '—'}</td>
-                  <td className="text-[12px] text-ink-2">{r.formula}</td>
-                </tr>
-              ))}
-            </Fragment>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-function StatementTable({ title, rows }: { title: string; rows: any[] }) {
+function StatementTable({ title, rows, mode }: { title: string; rows: any[]; mode: Mode }) {
   const pct = (v: string | null | undefined) => (v === null || v === undefined ? '—' : `${v}%`);
+  const show = { change: mode !== 'common-size', common: mode !== 'horizontal' };
   const line = (r: any, key: string, strong: boolean) => (
     <tr key={key} className={strong ? 'font-medium' : ''}>
-      <td className={strong ? '' : 'ps-6'}>{r.label ?? r.name}</td><td className="num"><Money value={r.current} /></td><td className="num"><Money value={r.comparative} /></td>
-      <td className="num"><Money value={r.change} /></td><td className="num">{pct(r.change_pct)}</td><td className="num">{pct(r.common_size)}</td>
+      <td className={strong ? '' : 'ps-6'}>{r.label ?? r.name}</td><td className="num"><Money value={r.current} /></td>
+      {mode !== 'common-size' && <td className="num"><Money value={r.comparative} /></td>}
+      {show.change && <><td className="num"><Money value={r.change} /></td><td className="num">{pct(r.change_pct)}</td></>}
+      {show.common && <td className="num">{pct(r.common_size)}</td>}
     </tr>
   );
   return (
     <Card title={title} className="mb-4">
       <div className="overflow-auto">
         <table className="fin-table">
-          <thead><tr><th>Line</th><th className="num">Current</th><th className="num">Comparative</th><th className="num">Change</th><th className="num">Change %</th><th className="num">Common size</th></tr></thead>
+          <thead><tr><th>Line</th><th className="num">Current</th>{mode !== 'common-size' && <th className="num">Comparative</th>}
+            {show.change && <><th className="num">Change</th><th className="num">Change %</th></>}{show.common && <th className="num">Common size</th>}</tr></thead>
           <tbody>{rows.map((r, i) => <Fragment key={i}>{line(r, 'head', true)}{r.lines?.map((l: any, j: number) => line(l, `l${j}`, false))}</Fragment>)}</tbody>
         </table>
       </div>
@@ -84,43 +73,44 @@ function StatementTable({ title, rows }: { title: string; rows: any[] }) {
   );
 }
 
-function Statements({ view, compare }: { view: string; compare: string }) {
-  const query = useReport('statements', view, compare);
-  return <Load query={query}>{(d) => <><StatementTable title="Income statement. Common size against revenue." rows={d.income} /><StatementTable title="Balance sheet. Common size against total assets." rows={d.balance} /></>}</Load>;
-}
-
-function Ratios({ view, compare }: { view: string; compare: string }) {
-  const query = useReport('ratios', view, compare);
+/** Lines ranked by the size of the engine's change; a line without a change figure is left out, not treated as zero. */
+function Movements({ income, balance }: { income: any[]; balance: any[] }) {
+  const lines = [...income.map((r) => ['Income statement', r] as const), ...balance.map((r) => ['Balance sheet', r] as const)]
+    .flatMap(([statement, r]) => (r.lines ?? []).map((l: any) => ({ statement, section: r.label, ...l })))
+    .filter((l) => l.change !== null && l.change !== undefined && l.change !== '0.0000');
+  const size = (v: string) => v.replace('-', '');
+  // Compared as decimal strings by length then text, so the ranking needs no arithmetic and keeps every digit.
+  const byMagnitude = (a: string, b: string) => {
+    const [ai, af = ''] = size(a).split('.'); const [bi, bf = ''] = size(b).split('.');
+    return bi.length - ai.length || bi.localeCompare(ai) || bf.localeCompare(af);
+  };
+  const ranked = [...lines].sort((a, b) => byMagnitude(a.change, b.change)).slice(0, 40);
+  if (!ranked.length) return <Card><EmptyState title="No movements">Neither statement changed between the two periods, or there is no comparative period with figures.</EmptyState></Card>;
   return (
-    <Load query={query}>{(d) => (
-      <>
-        <Card title={`Ratios for ${d.current_range.from} to ${d.current_range.to}`} className="mb-4"><RatioTable rows={d.ratios} categories={d.categories} /></Card>
-        {d.dupont.map((m: any) => (
-          <Card key={m.code} title={m.label} className="mb-4">
-            <table className="fin-table"><thead><tr><th>Step</th><th className="num">Value</th><th>Formula</th></tr></thead>
-              <tbody>
-                {m.steps.map((s: any) => <tr key={s.step_no}><td>{s.label}</td><td className="num">{s.value ?? 'Not available'}</td><td className="text-[12px] text-ink-2">{s.formula}</td></tr>)}
-                <tr className="font-medium"><td>Result</td><td className="num">{m.result_percent === null ? 'Not available' : `${m.result_percent}%`}</td><td className="text-[12px] text-ink-2">{m.reason}</td></tr>
-              </tbody></table>
-          </Card>
-        ))}
-      </>
-    )}</Load>
+    <Card title="Largest movements between the periods" className="mb-4">
+      <div className="overflow-auto">
+        <table className="fin-table">
+          <thead><tr><th>Line</th><th>Statement</th><th className="num">Current</th><th className="num">Comparative</th><th className="num">Change</th><th className="num">Change %</th></tr></thead>
+          <tbody>{ranked.map((l, i) => (
+            <tr key={i}><td>{l.name}<span className="block text-[11px] text-ink-3">{l.section}</span></td><td className="text-[12px] text-ink-2">{l.statement}</td>
+              <td className="num"><Money value={l.current} /></td><td className="num"><Money value={l.comparative} /></td><td className="num"><Money value={l.change} /></td>
+              <td className="num">{l.change_pct === null || l.change_pct === undefined ? '—' : `${l.change_pct}%`}</td></tr>
+          ))}</tbody>
+        </table>
+      </div>
+    </Card>
   );
 }
 
-function WorkingCapital({ view, compare }: { view: string; compare: string }) {
-  const query = useReport('working-capital', view, compare);
+function Statements({ view, compare, mode }: { view: string; compare: string; mode: Mode }) {
+  const query = useReport('statements', view, compare);
   return (
-    <Load query={query}>{(d) => (
-      <Card title={`Working capital at ${d.as_of}`}>
-        <RatioTable rows={d.ratios} />
-        <div className="flex flex-wrap gap-3 p-4 text-[13px]">
-          <CheckBadge ok={d.receivables_check.reconciled} good="Receivables tie to open invoices" bad={`Receivables differ by ${d.receivables_check.difference}`} />
-          <CheckBadge ok={d.payables_check.reconciled} good="Payables tie to open bills" bad={`Payables differ by ${d.payables_check.difference}`} />
-        </div>
-      </Card>
-    )}</Load>
+    <Load query={query}>{(d) => (mode === 'movement'
+      ? <Movements income={d.income} balance={d.balance} />
+      : <>
+        <StatementTable mode={mode} title={mode === 'horizontal' ? 'Income statement' : 'Income statement. Common size against revenue.'} rows={d.income} />
+        <StatementTable mode={mode} title={mode === 'horizontal' ? 'Balance sheet' : 'Balance sheet. Common size against total assets.'} rows={d.balance} />
+      </>)}</Load>
   );
 }
 
@@ -143,6 +133,14 @@ function OverviewExport({ range }: { range: Range }) {
 
 export default function AnalysisPage({ params }: { params: Promise<{ view: string }> }) {
   const { view } = use(params);
+  return <Suspense><Analysis view={view} /></Suspense>;
+}
+
+function Analysis({ view }: { view: string }) {
+  const search = useSearchParams();
+  const requested = search.get('mode') as Mode | null;
+  const mode: Mode = requested && requested in MODES ? requested : 'all';
+  const category = search.get('category');
   // Range and comparison are the workspace's, shared by every analysis screen and kept across pages.
   const { range: basis, setRange: setBasis, comparison: compare, setComparison: setCompare } = useWorkspace();
   const [range, setRange] = useState<Range>('YTD');
@@ -158,6 +156,8 @@ export default function AnalysisPage({ params }: { params: Promise<{ view: strin
             ? 'Financial Ratios & Intelligence'
             : view === 'working-capital'
             ? 'Working Capital & Treasury Intelligence'
+            : view === 'statements'
+            ? MODES[mode].title
             : tab[1]
         }
         description={
@@ -169,6 +169,8 @@ export default function AnalysisPage({ params }: { params: Promise<{ view: strin
             ? 'Working capital optimization, cash conversion cycle, receivables, inventory, payables, and subledger reconciliation.'
             : view === 'scores'
             ? 'Published distress, strength, manipulation and earnings-quality models, applied to the posted ledger.'
+            : view === 'statements'
+            ? MODES[mode].description
             : undefined
         }
         actions={view === 'scores' || view === 'ratios' || view === 'working-capital' ? undefined : view === 'overview' ? (
@@ -183,13 +185,11 @@ export default function AnalysisPage({ params }: { params: Promise<{ view: strin
         )}
       />
       <FinancialContext />
-      <nav aria-label="Analysis" className="mb-4 flex flex-wrap gap-1">
-        {TABS.map(([key, label]) => <Link key={key} href={canonical(`/analysis/${key}`)} aria-current={key === view ? 'page' : undefined} className={`btn ${key === view ? 'btn-primary' : ''}`}>{label}</Link>)}
-      </nav>
       {view === 'overview' && <FinanceOverview range={range} onRangeChange={setRange} />}
-      {view === 'statements' && <Statements view={basis} compare={compare} />}
+      {view === 'statements' && <Statements view={basis} compare={compare} mode={mode} />}
       {view === 'ratios' && (
         <FinancialRatiosDashboard
+          initialCategory={category}
           view={basis}
           compare={compare}
           onBasisChange={(v) => setBasis(v as ReportRange)}

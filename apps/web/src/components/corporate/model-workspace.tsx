@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { Card, EmptyState, ErrorState, Field, FormError, Skeleton } from '@/components/ui';
 import { api, formatDate, formatMoney } from '@/lib/api';
 import { useWorkspace } from '@/lib/context';
+import { CalculationStatus } from '@/components/metrics/metric-cards';
 
 interface FormField {
   key: string; label: string; type: 'percent' | 'amount' | 'number' | 'series' | 'text' | 'choice' | 'rows';
@@ -64,6 +65,10 @@ function Figure({ label, value, unit }: { label: string; value: string | null; u
 export function ModelResult({ result }: { result: any }) {
   return (
     <div>
+      {/* A model output is labelled with the status of its kind (Forecast, Estimated, Calculated), so it is never read as an actual. */}
+      {result.calculation_status && (
+        <p className="mb-3 flex flex-wrap items-center gap-2 text-[12px] text-ink-2"><CalculationStatus status={result.calculation_status} />{result.calculation_note}</p>
+      )}
       {result.warnings.map((w: string) => <p key={w} role="status" className="mb-3 rounded-card bg-warning-soft px-4 py-2 text-[13px] text-warning">{w}</p>)}
       <dl className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{result.summary.map((f: any) => <Figure key={f.label} {...f} />)}</dl>
       {result.tables.map((t: any) => (

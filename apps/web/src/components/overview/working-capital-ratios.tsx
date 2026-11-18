@@ -1,502 +1,123 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import {
-  AlertTriangle,
-  ArrowRight,
-  BookOpen,
-  CheckCircle2,
-  ChevronRight,
-  Clock,
-  ExternalLink,
-  Gauge,
-  Layers,
-  Radar,
-  Scale,
-  ShieldAlert,
-  TrendingDown,
-  TrendingUp,
-  UserCheck,
-  Users,
-} from 'lucide-react';
+import { AlertTriangle, ChevronRight, Clock, Scale, ShieldAlert } from 'lucide-react';
 import Link from 'next/link';
-import { useMemo, useState } from 'react';
-import { Chart, type ChartSeries, SERIES_COLORS } from '@/components/chart';
-import { GaugeChart, RadarChart } from '@/components/charts';
+import { useState } from 'react';
+import { Chart, type ChartSeries } from '@/components/chart';
 import { Panel, Segmented, useMoney } from '@/components/finance';
-import { Explain, Money, Skeleton } from '@/components/ui';
+import { Money, Skeleton } from '@/components/ui';
 import { api } from '@/lib/api';
 import { useWorkspace } from '@/lib/context';
 import { CHART_TOKENS } from '@/lib/chart-theme';
 
 interface Props {
-  ratios: any[];
-  currentMetrics: Record<string, any>;
   asOf: string;
   periodId?: string;
-  healthScore?: any;
 }
 
-export function WorkingCapitalAndRatios({
-  ratios,
-  currentMetrics,
-  asOf,
-  periodId,
-  healthScore,
-}: Props) {
+/**
+ * Working capital, the ratio register and the published scores, each read from the engine: receivable and payable
+ * ageing from the sub-ledgers, ratios with their formulas and review flags from the ratio report (limits held per ratio
+ * in ratio_definitions), and Altman, Piotroski and Beneish with their zones. A figure the engine could not produce is
+ * shown as not available with its reason, never as zero, and nothing is judged against a number written here.
+ */
+export function WorkingCapitalAndRatios({ asOf, periodId }: Props) {
   const { entity } = useWorkspace();
   const money = useMoney();
-  const [ratioCategory, setRatioCategory] = useState<'all' | 'liquidity' | 'profitability' | 'solvency' | 'efficiency'>('all');
-  const [analysisView, setAnalysisView] = useState<'radar' | 'scores'>('radar');
+  const [category, setCategory] = useState<string>('ALL');
 
-  // Fetch AR Aging
-  const arQuery = useQuery<any>({
-    queryKey: ['subledger-aging-ar', entity.id, asOf],
-    queryFn: () => api(`/subledger/AR/aging?entityId=${entity.id}&asOf=${asOf}`),
-    staleTime: 60_000,
+  const ar = useQuery<any>({ queryKey: ['subledger-aging-ar', entity.id, asOf], queryFn: () => api(`/subledger/AR/aging?entityId=${entity.id}&asOf=${asOf}`), staleTime: 60_000 });
+  const ap = useQuery<any>({ queryKey: ['subledger-aging-ap', entity.id, asOf], queryFn: () => api(`/subledger/AP/aging?entityId=${entity.id}&asOf=${asOf}`), staleTime: 60_000 });
+  const ratios = useQuery<any>({
+    queryKey: ['analysis-ratios', entity.id, periodId, 'ytd', 'year', 'entity'], enabled: Boolean(periodId),
+    queryFn: ({ signal }) => api(`/analysis/ratios?entityId=${entity.id}&periodId=${periodId}&view=ytd&compare=year`, { signal }),
+  });
+  const scores = useQuery<any>({
+    queryKey: ['analysis-scores', entity.id, periodId], enabled: Boolean(periodId), retry: false, staleTime: 120_000,
+    queryFn: () => api(`/analysis/scores?entityId=${entity.id}&periodId=${periodId}`),
   });
 
-  // Fetch AP Aging
-  const apQuery = useQuery<any>({
-    queryKey: ['subledger-aging-ap', entity.id, asOf],
-    queryFn: () => api(`/subledger/AP/aging?entityId=${entity.id}&asOf=${asOf}`),
-    staleTime: 60_000,
-  });
-
-  // Fetch Advanced Scores (Altman Z, Piotroski F, Beneish M) using real periodId
-  const scoresQuery = useQuery<any>({
-    queryKey: ['analysis-scores', entity.id, periodId ?? asOf],
-    queryFn: () => api(`/analysis/scores?entityId=${entity.id}&periodId=${periodId ?? asOf}`),
-    retry: false,
-    staleTime: 120_000,
-    enabled: Boolean(entity?.id && (periodId || asOf)),
-  });
-
-  const arData = arQuery.data;
-  const apData = apQuery.data;
-  const scoresData = scoresQuery.data;
-
-  const buckets: string[] = arData?.buckets ?? apData?.buckets ?? ['Current', '1-30d', '31-60d', '61-90d', '90d+'];
-
-  const agingSeries: ChartSeries[] = [
-    {
-      name: 'Receivables (A/R)',
-      type: 'bar',
-      values: buckets.map((b) => (arData?.totals?.[b] !== undefined ? Number(arData.totals[b]) : null)),
-      color: CHART_TOKENS.accent,
-    },
-    {
-      name: 'Payables (A/P)',
-      type: 'bar',
-      values: buckets.map((b) => (apData?.totals?.[b] !== undefined ? Number(apData.totals[b]) : null)),
-      color: CHART_TOKENS.negative,
-    },
+  const buckets: string[] = ar.data?.buckets ?? ap.data?.buckets ?? [];
+  const series: ChartSeries[] = [
+    { name: 'Receivables', type: 'bar', values: buckets.map((b) => (ar.data?.totals?.[b] === undefined ? null : Number(ar.data.totals[b]))), color: CHART_TOKENS.accent },
+    { name: 'Payables', type: 'bar', values: buckets.map((b) => (ap.data?.totals?.[b] === undefined ? null : Number(ap.data.totals[b]))), color: CHART_TOKENS.negative },
   ];
-
-  // 6-Dimension DuPont & Solvency Radar Data
-  const radarIndicators = [
-    { name: 'Liquidity (CR)', max: 5 },
-    { name: 'Acid Test (QR)', max: 4 },
-    { name: 'Profitability (NPM)', max: 50 },
-    { name: 'Solvency (IC)', max: 100 },
-    { name: 'Cash Margin', max: 20 },
-    { name: 'Asset Turnover', max: 2 },
-  ];
-
-  // Drawn only when every axis has a figure from the engine; a missing measure is never filled in, and no benchmark is invented.
-  const radarSeries = useMemo(() => {
-    const keys: [string, number][] = [['current_ratio', 5], ['quick_ratio', 4], ['net_margin', 50], ['interest_cover', 100], ['operating_cash_margin', 20], ['asset_turnover', 2]];
-    const values = keys.map(([k, max]) => (currentMetrics[k] === null || currentMetrics[k] === undefined ? null : Math.min(Number(currentMetrics[k]), max)));
-    if (values.some((v) => v === null)) return null;
-    return [{ name: 'Actual', value: values as number[], color: CHART_TOKENS.accent }];
-  }, [currentMetrics]);
-
-  // Comprehensive Ratio Registry definitions
-  const fullRatioList = [
-    // Liquidity
-    {
-      key: 'current_ratio',
-      name: 'Current Ratio',
-      category: 'liquidity',
-      formula: 'Current Assets / Current Liabilities',
-      value: currentMetrics.current_ratio,
-      suffix: 'x',
-      benchmark: '> 1.5x',
-      status: Number(currentMetrics.current_ratio ?? 0) >= 1.5 ? 'good' : 'warning',
-    },
-    {
-      key: 'quick_ratio',
-      name: 'Quick Ratio (Acid Test)',
-      category: 'liquidity',
-      formula: '(Current Assets - Inventory) / Current Liabilities',
-      value: currentMetrics.quick_ratio,
-      suffix: 'x',
-      benchmark: '> 1.0x',
-      status: Number(currentMetrics.quick_ratio ?? 0) >= 1.0 ? 'good' : 'warning',
-    },
-    {
-      key: 'cash_ratio',
-      name: 'Cash Ratio',
-      category: 'liquidity',
-      formula: 'Cash & Equivalents / Current Liabilities',
-      value: currentMetrics.cash_ratio,
-      suffix: 'x',
-      benchmark: '> 0.5x',
-      status: Number(currentMetrics.cash_ratio ?? 0) >= 0.5 ? 'good' : 'warning',
-    },
-
-    // Profitability
-    {
-      key: 'gross_margin',
-      name: 'Gross Profit Margin',
-      category: 'profitability',
-      formula: '(Gross Profit / Net Revenue) × 100',
-      value: currentMetrics.gross_margin,
-      suffix: '%',
-      benchmark: '> 40%',
-      status: Number(currentMetrics.gross_margin ?? 0) >= 40 ? 'good' : 'neutral',
-    },
-    {
-      key: 'ebitda_margin',
-      name: 'EBITDA Margin',
-      category: 'profitability',
-      formula: '(EBITDA / Net Revenue) × 100',
-      value: currentMetrics.ebitda_margin,
-      suffix: '%',
-      benchmark: '> 20%',
-      status: Number(currentMetrics.ebitda_margin ?? 0) >= 20 ? 'good' : 'warning',
-    },
-    {
-      key: 'ebit_margin',
-      name: 'Operating (EBIT) Margin',
-      category: 'profitability',
-      formula: '(Operating Profit / Net Revenue) × 100',
-      value: currentMetrics.ebit_margin,
-      suffix: '%',
-      benchmark: '> 15%',
-      status: Number(currentMetrics.ebit_margin ?? 0) >= 15 ? 'good' : 'warning',
-    },
-    {
-      key: 'net_margin',
-      name: 'Net Profit Margin',
-      category: 'profitability',
-      formula: '(Net Profit / Net Revenue) × 100',
-      value: currentMetrics.net_margin,
-      suffix: '%',
-      benchmark: '> 10%',
-      status: Number(currentMetrics.net_margin ?? 0) >= 10 ? 'good' : 'warning',
-    },
-
-    // Solvency & Leverage
-    {
-      key: 'debt_to_equity',
-      name: 'Debt to Equity',
-      category: 'solvency',
-      formula: 'Total Interest-bearing Debt / Total Equity',
-      value: currentMetrics.debt_to_equity,
-      suffix: 'x',
-      benchmark: '< 1.5x',
-      status: Number(currentMetrics.debt_to_equity ?? 0) <= 1.5 ? 'good' : 'warning',
-    },
-    {
-      key: 'debt_to_assets',
-      name: 'Debt to Assets',
-      category: 'solvency',
-      formula: 'Total Debt / Total Assets',
-      value: currentMetrics.debt_to_assets,
-      suffix: 'x',
-      benchmark: '< 0.5x',
-      status: Number(currentMetrics.debt_to_assets ?? 0) <= 0.5 ? 'good' : 'warning',
-    },
-    {
-      key: 'interest_cover',
-      name: 'Interest Coverage Ratio',
-      category: 'solvency',
-      formula: 'EBIT / Finance Costs',
-      value: currentMetrics.interest_cover,
-      suffix: 'x',
-      benchmark: '> 3.0x',
-      status: Number(currentMetrics.interest_cover ?? 0) >= 3.0 ? 'good' : 'warning',
-    },
-
-    // Efficiency & Working Capital Cycle
-    {
-      key: 'dso',
-      name: 'Days Sales Outstanding (DSO)',
-      category: 'efficiency',
-      formula: '(Accounts Receivable / Net Revenue) × Period Days',
-      value: currentMetrics.dso,
-      suffix: ' days',
-      benchmark: '< 60d',
-      status: Number(currentMetrics.dso ?? 0) <= 60 ? 'good' : 'warning',
-    },
-    {
-      key: 'dio',
-      name: 'Days Inventory Outstanding (DIO)',
-      category: 'efficiency',
-      formula: '(Inventory / COGS) × Period Days',
-      value: currentMetrics.dio,
-      suffix: ' days',
-      benchmark: '< 90d',
-      status: Number(currentMetrics.dio ?? 0) <= 90 ? 'good' : 'neutral',
-    },
-    {
-      key: 'dpo',
-      name: 'Days Payable Outstanding (DPO)',
-      category: 'efficiency',
-      formula: '(Accounts Payable / COGS) × Period Days',
-      value: currentMetrics.dpo,
-      suffix: ' days',
-      benchmark: '45-90d',
-      status: 'neutral',
-    },
-    {
-      key: 'cash_conversion_cycle',
-      name: 'Cash Conversion Cycle (CCC)',
-      category: 'efficiency',
-      formula: 'DSO + DIO - DPO',
-      value: currentMetrics.cash_conversion_cycle,
-      suffix: ' days',
-      benchmark: '< 90d',
-      status: Number(currentMetrics.cash_conversion_cycle ?? 0) <= 90 ? 'good' : 'warning',
-    },
-  ];
-
-  const filteredRatios = fullRatioList.filter((r) => {
-    if (ratioCategory === 'all') return true;
-    return r.category === ratioCategory;
-  });
+  const categories: { code: string; label: string }[] = ratios.data?.categories ?? [];
+  const rows: any[] = (ratios.data?.ratios ?? []).filter((r: any) => category === 'ALL' || r.category_code === category);
 
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-      {/* 1. Working Capital & Subledger Aging Intelligence */}
       <Panel
-        title="Working Capital & Subledger Aging Intelligence"
-        icon={Clock}
-        info="Granular overdue brackets for open customer invoices and vendor payables."
-        actions={
-          <div className="flex items-center gap-2">
-            <Link
-              href="/accounts/receivables"
-              className="text-[12px] font-semibold text-accent hover:underline"
-            >
-              Receivables Ledger
-            </Link>
-            <span className="text-ink-2">·</span>
-            <Link
-              href="/accounts/payables"
-              className="text-[12px] font-semibold text-negative hover:underline"
-            >
-              Payables Ledger
-            </Link>
-          </div>
-        }
+        title="Receivables and payables ageing" icon={Clock} info="Open customer invoices and vendor bills by how long they are overdue, from the sub-ledgers."
+        actions={<span className="flex items-center gap-2 text-[12px]"><Link href="/accounting/receivables" className="font-semibold text-accent hover:underline">Receivables</Link><span className="text-ink-3">·</span><Link href="/accounting/payables" className="font-semibold text-accent hover:underline">Payables</Link></span>}
       >
-        {/* Aging Summary Card Row */}
-        <div className="grid grid-cols-2 gap-3 mb-3">
-          <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-3">
-            <span className="text-[11px] font-semibold text-accent">Total Receivables (A/R)</span>
-            <p className="mt-1 text-[20px] font-bold text-ink tabular">
-              <Money value={arData?.total ?? currentMetrics.receivables ?? '0'} />
-            </p>
-            <span className="text-[11px] text-ink-2">
-              Overdue: <b><Money value={arData?.overdue ?? '0'} /></b>
-            </span>
-          </div>
-
-          <div className="rounded-xl border border-rose-200 bg-rose-50/50 p-3">
-            <span className="text-[11px] font-semibold text-negative">Total Payables (A/P)</span>
-            <p className="mt-1 text-[20px] font-bold text-ink tabular">
-              <Money value={apData?.total ?? currentMetrics.payables ?? '0'} />
-            </p>
-            <span className="text-[11px] text-ink-2">
-              Overdue: <b><Money value={apData?.overdue ?? '0'} /></b>
-            </span>
-          </div>
+        <div className="mb-3 grid grid-cols-2 gap-3">
+          {[['Receivables', ar.data], ['Payables', ap.data]].map(([label, d]: any) => (
+            <div key={label} className="rounded-control border border-line bg-canvas p-3">
+              <span className="text-[11px] font-semibold text-ink-2">{label}</span>
+              <p className="mt-1 text-[20px] font-bold tabular text-ink">{d ? <Money value={d.total} /> : <span className="text-[13px] font-normal text-ink-2">Not available</span>}</p>
+              <span className="text-[11px] text-ink-2">Overdue: {d ? <b><Money value={d.overdue} /></b> : 'not available'}</span>
+            </div>
+          ))}
         </div>
-
-        {/* Aging Brackets Chart */}
-        <Chart
-          labels={buckets}
-          series={agingSeries}
-          height={200}
-          summary="A/R and A/P aging buckets comparison."
-          format={money.compact}
-          tooltipValue={(sIdx, dIdx) => `${money.full(String(agingSeries[sIdx].values[dIdx] ?? 0))} ${entity.functional_currency}`}
-        />
+        {buckets.length ? (
+          <Chart labels={buckets} series={series} height={200} summary="Receivables and payables by ageing bucket." format={money.compact}
+            tooltipValue={(si, di) => (series[si].values[di] === null ? 'No figure' : `${money.full(String(series[si].values[di]))} ${entity.functional_currency}`)} />
+        ) : <p className="py-10 text-center text-[13px] text-ink-2">No open invoices or bills in the sub-ledgers at {asOf}.</p>}
       </Panel>
 
-      {/* 2. Centralised Financial Ratio Registry */}
       <Panel
-        title="Centralised Financial Ratio Registry"
-        icon={Scale}
-        info="Verified financial ratios across Liquidity, Profitability, Solvency, and Efficiency."
-        actions={
-          <Segmented
-            label="Category"
-            value={ratioCategory}
-            onChange={setRatioCategory}
-            options={[
-              { id: 'all', label: 'All' },
-              { id: 'liquidity', label: 'Liquidity' },
-              { id: 'profitability', label: 'Profit' },
-              { id: 'solvency', label: 'Solvency' },
-              { id: 'efficiency', label: 'Efficiency' },
-            ]}
-          />
-        }
+        title="Ratio register" icon={Scale} info="Every ratio the engine calculates, with its formula. Flagged ratios are outside the review limits set for them."
+        actions={categories.length ? <Segmented label="Category" value={category} onChange={setCategory} options={[{ id: 'ALL', label: 'All' }, ...categories.map((c) => ({ id: c.code, label: c.label }))]} /> : undefined}
       >
-        <div className="max-h-[300px] overflow-auto">
-          <table className="fin-table">
-            <thead>
-              <tr>
-                <th>Ratio Metric</th>
-                <th>Formula</th>
-                <th className="num">Calculated</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filteredRatios.map((r) => {
-                const hasVal = r.value !== null && r.value !== undefined;
-                return (
-                  <tr key={r.key}>
-                    <td>
-                      <span className="font-semibold text-ink">{r.name}</span>
-                    </td>
-                    <td className="text-[11px] text-ink-2 font-mono">{r.formula}</td>
-                    <td className="num font-bold text-ink">
-                      {hasVal ? `${Number(r.value).toFixed(2)}${r.suffix}` : <span className="text-ink-2">Base Period</span>}
-                    </td>
+        {!ratios.data ? <Skeleton rows={6} /> : (
+          <div className="max-h-[320px] overflow-auto">
+            <table className="fin-table">
+              <thead><tr><th>Ratio</th><th>Formula</th><th className="num">Value</th></tr></thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={r.ratio_key}>
+                    <td><span className="font-semibold text-ink">{r.label}</span>{r.review && <span className="ms-1.5 rounded-full bg-warning-soft px-1.5 text-[10.5px] font-semibold text-warning">Review</span>}</td>
+                    <td className="font-mono text-[11px] text-ink-2">{r.formula}</td>
+                    <td className="num font-semibold">{r.value === null || r.value === undefined ? <span className="text-[12px] font-normal text-ink-2" title={r.reason ?? undefined}>Not available</span> : `${r.value}${r.suffix ?? ''}`}</td>
                   </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </Panel>
 
-      {/* 3. Advanced Credit & Forensic Scorecards (Altman Z, Piotroski, Beneish, Radar) */}
       <div className="lg:col-span-2">
-        <Panel
-          title="Solvency Radar & Forensic Quality Intelligence"
-          icon={ShieldAlert}
-          info="Multi-factor econometric models and DuPont radar evaluating solvency, bankruptcy risk, and financial strength."
-          actions={
-            <div className="flex items-center gap-2">
-              <Segmented
-                label="Analysis"
-                value={analysisView}
-                onChange={setAnalysisView}
-                options={[
-                  { id: 'radar', label: 'DuPont Radar' },
-                  { id: 'scores', label: 'Scorecards' },
-                ]}
-              />
-              <Link
-                href="/finance/ratios"
-                className="text-[12px] font-semibold text-accent hover:underline"
-              >
-                All Ratios
-              </Link>
-            </div>
-          }
-        >
-          {analysisView === 'radar' ? (
+        <Panel title="Distress, strength and earnings-quality scores" icon={ShieldAlert} info="Published models applied to the posted ledger; zones as held for each model."
+          actions={<Link href="/intelligence/financial-health" className="text-[12px] font-semibold text-accent hover:underline">Financial Health Analysis</Link>}>
+          {scores.isLoading ? <Skeleton rows={4} /> : scores.data?.scores?.length ? (
             <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-              <div className="md:col-span-2">
-                {radarSeries ? (
-                  <RadarChart
-                    indicators={radarIndicators}
-                    series={radarSeries}
-                    height={290}
-                  />
-                ) : (
-                  <p className="flex h-[290px] items-center justify-center text-center text-[13px] text-ink-2">The radar needs all six measures for the period; at least one is not available.</p>
-                )}
-              </div>
-              <div className="flex flex-col justify-center space-y-3 rounded-xl border border-line bg-canvas p-4">
-                <div className="flex items-center gap-2">
-                  <span className="size-3 rounded-full bg-accent" />
-                  <span className="text-[13px] font-bold text-ink">{entity.name}</span>
-                </div>
-                <div className="space-y-1.5 text-[12px] text-ink-2">
-                  <p>• <b>Current ratio:</b> {currentMetrics.current_ratio === null || currentMetrics.current_ratio === undefined ? 'not available' : `${Number(currentMetrics.current_ratio).toFixed(2)}x`}</p>
-                  <p>• <b>Net margin:</b> {currentMetrics.net_margin === null || currentMetrics.net_margin === undefined ? 'not available' : `${Number(currentMetrics.net_margin).toFixed(2)}%`}</p>
-                  <p>• <b>Interest cover:</b> {currentMetrics.interest_cover === null || currentMetrics.interest_cover === undefined ? 'not available' : `${Number(currentMetrics.interest_cover).toFixed(2)}x`}</p>
-                  <p>• <b>Cash:</b> <Money value={currentMetrics.cash ?? null} /> {entity.functional_currency}</p>
-                </div>
-              </div>
-            </div>
-          ) : (
-            <div>
-              {scoresQuery.isLoading ? (
-                <Skeleton rows={4} />
-              ) : scoresData?.scores?.length ? (
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-                  {scoresData.scores.map((s: any) => {
-                    const isComplete = s.value !== null;
-                    const toneBg =
-                      s.zone?.tone === 'positive'
-                        ? 'border-emerald-200 bg-emerald-50/50 text-positive'
-                        : s.zone?.tone === 'warning'
-                        ? 'border-amber-200 bg-amber-50/50 text-warning'
-                        : 'border-rose-200 bg-rose-50/50 text-negative';
-
-                    return (
-                      <div
-                        key={s.code}
-                        className="flex flex-col justify-between rounded-xl border border-line p-4 bg-white shadow-2xs"
-                      >
-                        <div>
-                          <div className="flex items-start justify-between">
-                            <div>
-                              <p className="text-[14px] font-bold text-ink">{s.label}</p>
-                              <p className="text-[11px] text-ink-2">{s.applicability}</p>
-                            </div>
-                            {isComplete && s.zone && (
-                              <span className={`rounded-full border px-2 py-0.5 text-[11px] font-bold ${toneBg}`}>
-                                {s.zone.label}
-                              </span>
-                            )}
-                          </div>
-
-                          <div className="mt-3">
-                            {isComplete ? (
-                              <p className="text-[28px] font-extrabold text-ink tabular">
-                                {s.value}
-                              </p>
-                            ) : (
-                              <div className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-[12px] text-amber-900">
-                                <span className="font-bold flex items-center gap-1">
-                                  <AlertTriangle size={13} className="text-amber-700" /> Incomplete Inputs
-                                </span>
-                                <ul className="mt-1 list-disc ps-4 text-[11px] text-amber-800 space-y-0.5">
-                                  {s.missing?.slice(0, 2).map((m: string, i: number) => (
-                                    <li key={i}>{m}</li>
-                                  ))}
-                                </ul>
-                              </div>
-                            )}
-                          </div>
-                        </div>
-
-                        <div className="mt-3 pt-2 border-t border-line text-[11px] text-ink-2 flex justify-between">
-                          <span>Source: {s.source?.split('(')[0]?.trim()}</span>
-                          <Link href="/finance/ratios" className="text-accent hover:underline flex items-center gap-0.5">
-                            Details <ChevronRight size={12} />
-                          </Link>
-                        </div>
+              {scores.data.scores.map((s: any) => (
+                <div key={s.code} className="flex flex-col justify-between rounded-control border border-line bg-surface p-4">
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <div><p className="text-[14px] font-bold text-ink">{s.label}</p><p className="text-[11px] text-ink-2">{s.applicability}</p></div>
+                      {s.value !== null && s.zone && (
+                        <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${s.zone.tone === 'positive' ? 'bg-positive-soft text-positive' : s.zone.tone === 'warning' ? 'bg-warning-soft text-warning' : 'bg-negative-soft text-negative'}`}>{s.zone.label}</span>
+                      )}
+                    </div>
+                    {s.value !== null ? <p className="mt-3 text-[28px] font-extrabold tabular text-ink">{s.value}</p> : (
+                      <div className="mt-3 rounded-lg bg-warning-soft p-2.5 text-[12px] text-warning">
+                        <span className="flex items-center gap-1 font-bold"><AlertTriangle size={13} aria-hidden />Missing inputs</span>
+                        <ul className="mt-1 list-disc space-y-0.5 ps-4 text-[11px]">{s.missing?.slice(0, 3).map((m: string) => <li key={m}>{m}</li>)}</ul>
                       </div>
-                    );
-                  })}
+                    )}
+                  </div>
+                  <div className="mt-3 flex justify-between border-t border-line pt-2 text-[11px] text-ink-2">
+                    <span>{s.source}</span>
+                    <Link href="/intelligence/financial-health" className="flex items-center gap-0.5 text-accent hover:underline">Details <ChevronRight size={12} aria-hidden /></Link>
+                  </div>
                 </div>
-              ) : (
-                <div className="text-center py-6 text-[13px] text-ink-2">
-                  Score calculation requires two consecutive closed periods. Current period is base period.
-                </div>
-              )}
+              ))}
             </div>
-          )}
+          ) : <p className="py-6 text-center text-[13px] text-ink-2">{scores.error ? 'The scores could not be loaded.' : 'The engine returned no scores for this period.'}</p>}
         </Panel>
       </div>
     </div>

@@ -80,6 +80,8 @@ function Builder() {
                     <button className="text-accent hover:underline" disabled={!period} onClick={() => run.mutate(d.id)}>Run</button>
                     {period && <a className="text-accent hover:underline" href={`/api/report-builder/definitions/${d.id}/export?${query}&format=xlsx`}>Excel</a>}
                     {period && <a className="text-accent hover:underline" href={`/api/report-builder/definitions/${d.id}/export?${query}&format=csv`}>CSV</a>}
+                    {period && <a className="text-accent hover:underline" href={`/api/report-builder/definitions/${d.id}/export?${query}&format=pdf`}>PDF</a>}
+                    {period && <a className="text-accent hover:underline" href={`/api/report-builder/definitions/${d.id}/export?${query}&format=pptx`}>PowerPoint</a>}
                     {can('reports.build') && <button className="text-accent hover:underline" onClick={() => clone.mutate(d)}>Copy</button>}
                     {can('reports.build') && <button className="text-accent hover:underline" onClick={() => remove.mutate(d.id)}>Delete</button>}
                   </td>
@@ -142,6 +144,9 @@ function Packs() {
           actions={(
             <div className="flex gap-2">
               <a className="btn" href={`/api/report-builder/packs/${openId}/export?format=xlsx`}>Excel</a>
+              <a className="btn" href={`/api/report-builder/packs/${openId}/export?format=pdf`}>PDF</a>
+              <a className="btn" href={`/api/report-builder/packs/${openId}/export?format=pptx`}>PowerPoint</a>
+              <a className="btn" href={`/api/report-builder/packs/${openId}/export?format=csv`}>CSV</a>
               {pack.data.status === 'DRAFT' && can('reports.build') && <button className="btn btn-primary" onClick={() => finalise.mutate()}>Finalise</button>}
             </div>
           )}

@@ -133,7 +133,7 @@ describe('plan entitlements', () => {
   });
 
   it('locks a group outside the plan in the API as well as the sidebar', async () => {
-    ok(await setPlan(['accounting', 'automation', 'investment-banking', 'intelligence', 'corporate-finance', 'risk']));
+    ok(await setPlan(['accounting', 'reports', 'investment-banking', 'intelligence', 'corporate-finance', 'risk']));
     const res = await admin.get(`/planning/versions?entityId=${w.entityId}`);
     assert.equal(res.status, 403);
     assert.equal(res.body.code, 'PLAN_MODULE');
@@ -160,7 +160,7 @@ describe('plan entitlements', () => {
     assert.equal(lbo.body.code, 'PLAN_MODULE');
     const plan = ok(await operator.get('/platform/plans')).find((p: any) => p.code === 'GROWTH');
     assert.ok(plan.modules.some((m: any) => m.code === 'dcf') && !plan.modules.some((m: any) => m.code === 'lbo'));
-    ok(await setPlan(['accounting', 'automation', 'investment-banking', 'intelligence', 'corporate-finance', 'risk']));
+    ok(await setPlan(['accounting', 'reports', 'investment-banking', 'intelligence', 'corporate-finance', 'risk']));
   });
 
   it('leaves other tenants and always-included groups alone', async () => {
@@ -184,7 +184,7 @@ describe('plan entitlements', () => {
     assert.deepEqual([view.in_plan, view.override, view.enabled], [false, true, true]);
     ok(await operator.put(`/platform/tenants/${tenantId}/modules/treasury`, { enabled: null, reason: 'Pilot ended' }));
     assert.ok(ok(await admin.get('/org/status')).locked_modules.includes('treasury'));
-    ok(await setPlan(['data', 'accounting', 'financial-statements', 'analysis', 'fpa', 'treasury', 'corporate-finance', 'investment-banking', 'risk', 'intelligence', 'automation']));
+    ok(await setPlan(['data', 'accounting', 'financial-statements', 'analysis', 'fpa', 'treasury', 'corporate-finance', 'investment-banking', 'risk', 'intelligence', 'reports', 'dashboard']));
     assert.deepEqual(ok(await admin.get('/org/status')).locked_modules, []);
   });
 

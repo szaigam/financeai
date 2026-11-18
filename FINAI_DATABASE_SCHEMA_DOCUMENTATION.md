@@ -1,7 +1,7 @@
 # FinAI Suite: database schema
 
-Generated from the `financeai` database by `scripts/schema-doc.mjs`; regenerate it after each migration rather than editing it.
-Migrations applied: 89 (latest `092_api_contracts_sync_tracking_source_conflicts.sql`). Tables: 396.
+Generated from the `financeai_v2` database by `scripts/schema-doc.mjs`; regenerate it after each migration rather than editing it.
+Migrations applied: 92 (latest `095_model_result_status.sql`). Tables: 396.
 
 ## How to read it
 
@@ -15,18 +15,18 @@ Migrations applied: 89 (latest `092_api_contracts_sync_tracking_source_conflicts
 
 | Table | Tenant | Company | Audit columns | Foreign keys | Approx. rows |
 |---|---|---|---|---|---|
-| [accounting_periods](#accounting-periods) | yes | yes |  | 1 | 276 |
+| [accounting_periods](#accounting-periods) | yes | yes |  | 1 | 0 |
 | [accounting_standards](#accounting-standards) |  |  |  |  | 9 |
-| [accounts](#accounts) | yes |  | created_at | 3 | 221 |
+| [accounts](#accounts) | yes |  | created_at | 3 | 0 |
 | [account_substantiations](#account-substantiations) | yes | yes |  | 3 | 0 |
-| [account_subtypes](#account-subtypes) |  |  |  | 1 | 18 |
-| [account_templates](#account-templates) |  |  |  | 2 | 52 |
+| [account_subtypes](#account-subtypes) |  |  |  | 1 | 19 |
+| [account_templates](#account-templates) |  |  |  | 2 | 58 |
 | [add_ons](#add-ons) |  |  | created_at | 1 | 0 |
 | [add_on_grants](#add-on-grants) |  |  |  | 1 | 0 |
 | [aging_buckets](#aging-buckets) |  |  |  |  | 5 |
 | [ai_conversations](#ai-conversations) | yes | yes | created_at, updated_at | 4 | 0 |
 | [ai_inference_audit](#ai-inference-audit) | yes | yes | created_at |  | 0 |
-| [ai_knowledge_chunks](#ai-knowledge-chunks) |  |  | created_at |  | 2 |
+| [ai_knowledge_chunks](#ai-knowledge-chunks) |  |  | created_at | 1 | 0 |
 | [ai_knowledge_documents](#ai-knowledge-documents) | yes | yes | created_at, created_by | 1 | 0 |
 | [ai_messages](#ai-messages) |  |  | created_at | 1 | 0 |
 | [ai_models](#ai-models) |  |  | created_at, updated_at |  | 5 |
@@ -34,9 +34,9 @@ Migrations applied: 89 (latest `092_api_contracts_sync_tracking_source_conflicts
 | [ai_providers](#ai-providers) |  |  |  |  | 3 |
 | [ai_routing_policies](#ai-routing-policies) |  |  | created_at |  | 0 |
 | [ai_token_packages](#ai-token-packages) |  |  |  |  | 4 |
-| [ai_token_transactions](#ai-token-transactions) | yes |  | created_at |  | 2 |
-| [ai_tool_calls](#ai-tool-calls) |  |  | created_at | 1 | 20 |
-| [analysis_measures](#analysis-measures) |  |  |  |  | 38 |
+| [ai_token_transactions](#ai-token-transactions) | yes |  | created_at |  | 0 |
+| [ai_tool_calls](#ai-tool-calls) |  |  | created_at | 1 | 0 |
+| [analysis_measures](#analysis-measures) |  |  |  |  | 39 |
 | [announcement_severities](#announcement-severities) |  |  |  |  | 3 |
 | [anomaly_reviews](#anomaly-reviews) | yes | yes | created_at | 5 | 0 |
 | [anomaly_review_statuses](#anomaly-review-statuses) |  |  |  |  | 4 |
@@ -44,18 +44,18 @@ Migrations applied: 89 (latest `092_api_contracts_sync_tracking_source_conflicts
 | [anomaly_rule_params](#anomaly-rule-params) |  |  |  | 1 | 15 |
 | [anomaly_statement_lines](#anomaly-statement-lines) |  |  |  |  | 18 |
 | [approval_rules](#approval-rules) | yes |  | created_at, created_by | 3 | 0 |
-| [asset_classes](#asset-classes) | yes |  | created_at | 5 | 6 |
+| [asset_classes](#asset-classes) | yes |  | created_at | 5 | 0 |
 | [asset_class_templates](#asset-class-templates) |  |  |  | 1 | 3 |
 | [audit_engagements](#audit-engagements) | yes | yes | created_at, created_by | 3 | 0 |
 | [audit_engagement_types](#audit-engagement-types) |  |  |  |  | 3 |
 | [audit_findings](#audit-findings) |  |  | created_at, created_by | 2 | 0 |
-| [audit_log](#audit-log) | yes |  | created_at |  | 796 |
+| [audit_log](#audit-log) | yes |  | created_at |  | 0 |
 | [audit_samples](#audit-samples) |  |  | created_at, created_by | 1 | 0 |
 | [audit_workpapers](#audit-workpapers) |  |  | created_at, created_by | 1 | 0 |
 | [automation_exceptions](#automation-exceptions) | yes | yes |  | 2 | 0 |
 | [automation_rules](#automation-rules) | yes |  | created_at, created_by | 3 | 0 |
 | [bad_debt_writeoffs](#bad-debt-writeoffs) | yes | yes | created_at, created_by | 4 | 0 |
-| [bank_accounts](#bank-accounts) | yes | yes | created_at | 3 | 1 |
+| [bank_accounts](#bank-accounts) | yes | yes | created_at | 3 | 0 |
 | [bank_statement_lines](#bank-statement-lines) | yes |  | created_at | 3 | 0 |
 | [benford_bands](#benford-bands) |  |  |  | 1 | 8 |
 | [benford_tests](#benford-tests) |  |  |  |  | 2 |
@@ -67,7 +67,7 @@ Migrations applied: 89 (latest `092_api_contracts_sync_tracking_source_conflicts
 | [collection_reminders](#collection-reminders) | yes | yes | created_at, created_by | 4 | 0 |
 | [company_data_categories](#company-data-categories) |  |  |  |  | 24 |
 | [company_data_tables](#company-data-tables) |  |  |  | 1 | 126 |
-| [company_deletion_jobs](#company-deletion-jobs) | yes |  | created_at | 2 | 19 |
+| [company_deletion_jobs](#company-deletion-jobs) | yes |  | created_at | 2 | 0 |
 | [company_deletion_job_statuses](#company-deletion-job-statuses) |  |  |  |  | 5 |
 | [company_deletion_rules](#company-deletion-rules) |  |  |  |  | 13 |
 | [company_statuses](#company-statuses) |  |  |  |  | 2 |
@@ -77,7 +77,7 @@ Migrations applied: 89 (latest `092_api_contracts_sync_tracking_source_conflicts
 | [compliance_completions](#compliance-completions) |  |  | created_at | 1 | 0 |
 | [compliance_obligations](#compliance-obligations) | yes | yes | created_at, created_by | 4 | 0 |
 | [connections](#connections) | yes | yes | created_at, updated_at, created_by | 4 | 0 |
-| [connection_datasets](#connection-datasets) |  |  |  | 2 | 4 |
+| [connection_datasets](#connection-datasets) |  |  |  | 2 | 0 |
 | [connection_records](#connection-records) |  |  |  | 2 | 0 |
 | [connection_value_maps](#connection-value-maps) |  |  |  | 1 | 0 |
 | [connector_datasets](#connector-datasets) |  |  |  | 2 | 33 |
@@ -88,8 +88,8 @@ Migrations applied: 89 (latest `092_api_contracts_sync_tracking_source_conflicts
 | [consolidation_adjustments](#consolidation-adjustments) | yes |  | created_at, created_by | 1 | 0 |
 | [consolidation_adjustment_lines](#consolidation-adjustment-lines) |  | yes |  | 3 | 0 |
 | [consolidation_groups](#consolidation-groups) | yes |  | created_at, created_by | 2 | 0 |
-| [control_accounts](#control-accounts) | yes |  |  | 3 | 81 |
-| [control_account_roles](#control-account-roles) |  |  |  |  | 38 |
+| [control_accounts](#control-accounts) | yes |  |  | 3 | 0 |
+| [control_account_roles](#control-account-roles) |  |  |  |  | 39 |
 | [costing_methods](#costing-methods) |  |  |  |  | 3 |
 | [costing_method_standards](#costing-method-standards) |  |  |  | 2 | 0 |
 | [cost_layers](#cost-layers) | yes |  | created_at | 2 | 0 |
@@ -103,7 +103,7 @@ Migrations applied: 89 (latest `092_api_contracts_sync_tracking_source_conflicts
 | [dashboard_layouts](#dashboard-layouts) | yes |  | updated_at, updated_by | 1 | 0 |
 | [dashboard_widgets](#dashboard-widgets) |  |  |  | 1 | 10 |
 | [day_count_conventions](#day-count-conventions) |  |  |  |  | 3 |
-| [deals](#deals) | yes | yes | created_at, updated_at | 5 | 1 |
+| [deals](#deals) | yes | yes | created_at, updated_at | 5 | 0 |
 | [deal_actions](#deal-actions) |  |  | created_at, created_by | 4 | 0 |
 | [deal_documents](#deal-documents) |  |  |  | 5 | 0 |
 | [deal_document_statuses](#deal-document-statuses) |  |  |  |  | 3 |
@@ -115,8 +115,8 @@ Migrations applied: 89 (latest `092_api_contracts_sync_tracking_source_conflicts
 | [deal_tasks](#deal-tasks) |  |  | created_at | 2 | 0 |
 | [deal_task_areas](#deal-task-areas) |  |  |  |  | 8 |
 | [deal_types](#deal-types) |  |  |  |  | 5 |
-| [debt_facilities](#debt-facilities) | yes | yes | created_at, created_by | 10 | 1 |
-| [debt_transactions](#debt-transactions) | yes | yes | created_at, created_by | 5 | 1 |
+| [debt_facilities](#debt-facilities) | yes | yes | created_at, created_by | 10 | 0 |
+| [debt_transactions](#debt-transactions) | yes | yes | created_at, created_by | 5 | 0 |
 | [debt_transaction_kinds](#debt-transaction-kinds) |  |  |  |  | 3 |
 | [depreciation_lines](#depreciation-lines) |  |  |  | 2 | 0 |
 | [depreciation_methods](#depreciation-methods) |  |  |  |  | 3 |
@@ -141,7 +141,7 @@ Migrations applied: 89 (latest `092_api_contracts_sync_tracking_source_conflicts
 | [entity_financial_assumption_history](#entity-financial-assumption-history) | yes | yes |  | 1 | 0 |
 | [entity_kpi_targets](#entity-kpi-targets) | yes | yes | updated_at, updated_by | 2 | 0 |
 | [exchange_rates](#exchange-rates) | yes |  | created_at | 3 | 0 |
-| [expense_categories](#expense-categories) | yes |  | created_at | 2 | 8 |
+| [expense_categories](#expense-categories) | yes |  | created_at | 2 | 0 |
 | [expense_category_templates](#expense-category-templates) |  |  |  |  | 4 |
 | [expense_claims](#expense-claims) | yes | yes | created_at | 6 | 0 |
 | [expense_lines](#expense-lines) |  |  |  | 2 | 0 |
@@ -153,12 +153,12 @@ Migrations applied: 89 (latest `092_api_contracts_sync_tracking_source_conflicts
 | [finance_models](#finance-models) | yes | yes | created_at, updated_at, created_by | 4 | 0 |
 | [finance_model_versions](#finance-model-versions) |  |  | created_at, created_by | 1 | 0 |
 | [finance_summary_lines](#finance-summary-lines) |  |  |  |  | 14 |
-| [financial_calculation_results](#financial-calculation-results) | yes | yes |  | 1 | 152 |
-| [financial_calculation_runs](#financial-calculation-runs) | yes | yes |  | 3 | 2 |
+| [financial_calculation_results](#financial-calculation-results) | yes | yes |  | 1 | 0 |
+| [financial_calculation_runs](#financial-calculation-runs) | yes | yes |  | 3 | 0 |
 | [financial_formula_conflicts](#financial-formula-conflicts) |  |  |  |  | 8 |
-| [financial_formula_definitions](#financial-formula-definitions) |  |  | created_at, updated_at, updated_by |  | 9 |
-| [financial_formula_dependencies](#financial-formula-dependencies) |  |  |  | 1 | 309 |
-| [financial_formula_versions](#financial-formula-versions) |  |  | created_by | 1 | 102 |
+| [financial_formula_definitions](#financial-formula-definitions) |  |  | created_at, updated_at, updated_by |  | 97 |
+| [financial_formula_dependencies](#financial-formula-dependencies) |  |  |  | 1 | 305 |
+| [financial_formula_versions](#financial-formula-versions) |  |  | created_by | 1 | 98 |
 | [finding_severities](#finding-severities) |  |  |  |  | 3 |
 | [fixed_assets](#fixed-assets) | yes | yes | created_at, created_by | 5 | 0 |
 | [forecast_sources](#forecast-sources) |  |  |  | 1 | 5 |
@@ -174,8 +174,8 @@ Migrations applied: 89 (latest `092_api_contracts_sync_tracking_source_conflicts
 | [group_members](#group-members) | yes | yes | created_at, created_by | 3 | 0 |
 | [health_score_bands](#health-score-bands) |  |  |  |  | 3 |
 | [health_score_components](#health-score-components) |  |  |  |  | 6 |
-| [impersonation_audit_log](#impersonation-audit-log) | yes |  | created_at |  | 2 |
-| [impersonation_requests](#impersonation-requests) | yes |  | created_at |  | 2 |
+| [impersonation_audit_log](#impersonation-audit-log) | yes |  | created_at |  | 0 |
+| [impersonation_requests](#impersonation-requests) | yes |  | created_at |  | 0 |
 | [import_batches](#import-batches) | yes | yes | created_at, created_by | 2 | 0 |
 | [import_journals](#import-journals) |  |  |  | 1 | 0 |
 | [import_kinds](#import-kinds) |  |  |  |  | 5 |
@@ -191,30 +191,30 @@ Migrations applied: 89 (latest `092_api_contracts_sync_tracking_source_conflicts
 | [items](#items) | yes |  | created_at | 5 | 0 |
 | [item_entity_values](#item-entity-values) |  | yes |  | 2 | 0 |
 | [item_types](#item-types) |  |  |  |  | 4 |
-| [job_runs](#job-runs) | yes |  |  | 1 | 296 |
-| [journals](#journals) | yes | yes | created_at, updated_at, created_by | 2 | 18 |
-| [journal_lines](#journal-lines) | yes |  |  | 3 | 479 |
+| [job_runs](#job-runs) | yes |  |  | 1 | 0 |
+| [journals](#journals) | yes | yes | created_at, updated_at, created_by | 2 | 0 |
+| [journal_lines](#journal-lines) | yes |  |  | 3 | 0 |
 | [journal_line_dimensions](#journal-line-dimensions) |  |  |  | 2 | 0 |
 | [journal_templates](#journal-templates) | yes | yes | created_at, created_by | 3 | 0 |
 | [jurisdictions](#jurisdictions) |  |  |  |  | 280 |
 | [kpi_definitions](#kpi-definitions) |  |  |  |  | 9 |
-| [legal_entities](#legal-entities) | yes |  | created_at, updated_at | 7 | 4 |
-| [liquidity_scenarios](#liquidity-scenarios) | yes |  | created_at | 1 | 6 |
+| [legal_entities](#legal-entities) | yes |  | created_at, updated_at | 7 | 0 |
+| [liquidity_scenarios](#liquidity-scenarios) | yes |  | created_at | 1 | 0 |
 | [liquidity_scenario_templates](#liquidity-scenario-templates) |  |  |  |  | 3 |
 | [loan_schedule_lines](#loan-schedule-lines) |  |  |  | 1 | 0 |
-| [login_failures](#login-failures) |  |  |  |  | 2 |
+| [login_failures](#login-failures) |  |  |  |  | 0 |
 | [mapping_methods](#mapping-methods) |  |  |  |  | 6 |
 | [market_prices](#market-prices) | yes |  | created_at | 3 | 0 |
-| [master_definitions](#master-definitions) |  |  |  | 1 | 136 |
-| [master_groups](#master-groups) |  |  |  |  | 14 |
+| [master_definitions](#master-definitions) |  |  |  | 1 | 135 |
+| [master_groups](#master-groups) |  |  |  |  | 13 |
 | [maturity_buckets](#maturity-buckets) |  |  |  |  | 6 |
 | [mfa_challenges](#mfa-challenges) |  |  |  | 1 | 0 |
 | [model_kinds](#model-kinds) |  |  |  | 1 | 17 |
-| [modules](#modules) |  |  |  | 3 | 126 |
-| [module_api_prefixes](#module-api-prefixes) |  |  |  | 1 | 74 |
+| [modules](#modules) |  |  |  | 3 | 143 |
+| [module_api_prefixes](#module-api-prefixes) |  |  |  | 1 | 67 |
 | [module_capabilities](#module-capabilities) |  |  |  | 2 | 13 |
 | [module_dependencies](#module-dependencies) |  |  |  | 2 | 0 |
-| [module_metrics](#module-metrics) |  |  |  | 1 | 75 |
+| [module_metrics](#module-metrics) |  |  |  | 1 | 177 |
 | [module_release_states](#module-release-states) |  |  |  |  | 7 |
 | [notification_reads](#notification-reads) |  |  |  | 1 | 0 |
 | [notification_topics](#notification-topics) |  |  |  |  | 4 |
@@ -225,7 +225,7 @@ Migrations applied: 89 (latest `092_api_contracts_sync_tracking_source_conflicts
 | [operator_areas](#operator-areas) |  |  |  |  | 8 |
 | [operator_roles](#operator-roles) |  |  |  |  | 4 |
 | [operator_role_areas](#operator-role-areas) |  |  |  | 2 | 20 |
-| [operator_sessions](#operator-sessions) |  |  | created_at | 1 | 15 |
+| [operator_sessions](#operator-sessions) |  |  | created_at | 1 | 0 |
 | [organisation_settings](#organisation-settings) | yes |  | updated_at | 1 | 0 |
 | [parties](#parties) | yes |  | created_at | 3 | 0 |
 | [party_credit_limits](#party-credit-limits) |  | yes |  | 2 | 0 |
@@ -241,11 +241,11 @@ Migrations applied: 89 (latest `092_api_contracts_sync_tracking_source_conflicts
 | [payroll_run_types](#payroll-run-types) |  |  |  |  | 2 |
 | [peer_benchmarks](#peer-benchmarks) | yes | yes | created_at, created_by | 3 | 0 |
 | [permissions](#permissions) |  |  |  |  | 57 |
-| [pitchbooks](#pitchbooks) | yes | yes | created_at, updated_at, created_by | 4 | 1 |
+| [pitchbooks](#pitchbooks) | yes | yes | created_at, updated_at, created_by | 4 | 0 |
 | [pitchbook_sections](#pitchbook-sections) |  |  |  | 3 | 0 |
 | [pitchbook_section_types](#pitchbook-section-types) |  |  |  |  | 7 |
 | [plans](#plans) |  |  |  |  | 3 |
-| [plan_account_tags](#plan-account-tags) | yes |  |  | 3 | 23 |
+| [plan_account_tags](#plan-account-tags) | yes |  |  | 3 | 0 |
 | [plan_account_tag_templates](#plan-account-tag-templates) |  |  |  | 1 | 3 |
 | [plan_assumptions](#plan-assumptions) |  |  |  | 1 | 0 |
 | [plan_assumption_values](#plan-assumption-values) |  |  |  | 1 | 0 |
@@ -258,7 +258,7 @@ Migrations applied: 89 (latest `092_api_contracts_sync_tracking_source_conflicts
 | [plan_limit_kinds](#plan-limit-kinds) |  |  |  |  | 6 |
 | [plan_lines](#plan-lines) | yes |  |  | 6 | 0 |
 | [plan_line_sources](#plan-line-sources) |  |  |  |  | 4 |
-| [plan_modules](#plan-modules) |  |  |  | 2 | 300 |
+| [plan_modules](#plan-modules) |  |  |  | 2 | 408 |
 | [plan_scenarios](#plan-scenarios) | yes | yes | created_at, updated_at, created_by | 4 | 0 |
 | [plan_scenario_adjustments](#plan-scenario-adjustments) |  |  |  | 3 | 0 |
 | [plan_scenario_assumptions](#plan-scenario-assumptions) |  |  |  | 1 | 0 |
@@ -271,13 +271,13 @@ Migrations applied: 89 (latest `092_api_contracts_sync_tracking_source_conflicts
 | [plan_views](#plan-views) |  |  |  |  | 11 |
 | [plan_view_rules](#plan-view-rules) |  |  |  | 1 | 11 |
 | [platform_announcements](#platform-announcements) |  |  | created_at, created_by | 2 | 0 |
-| [platform_audit_log](#platform-audit-log) |  |  | created_at |  | 33 |
+| [platform_audit_log](#platform-audit-log) |  |  | created_at |  | 0 |
 | [platform_email_providers](#platform-email-providers) |  |  | created_at |  | 0 |
-| [platform_operators](#platform-operators) |  |  | created_at | 1 | 2 |
-| [platform_sequences](#platform-sequences) |  |  |  |  | 0 |
-| [platform_settings](#platform-settings) |  |  |  |  | 66 |
+| [platform_operators](#platform-operators) |  |  | created_at | 1 | 0 |
+| [platform_sequences](#platform-sequences) |  |  |  |  | 2 |
+| [platform_settings](#platform-settings) |  |  |  |  | 63 |
 | [projects](#projects) | yes | yes | created_at, created_by | 5 | 0 |
-| [project_account_classes](#project-account-classes) | yes |  |  | 3 | 10 |
+| [project_account_classes](#project-account-classes) | yes |  |  | 3 | 0 |
 | [project_account_class_templates](#project-account-class-templates) |  |  |  | 1 | 5 |
 | [project_allocations](#project-allocations) | yes | yes | created_at, created_by | 3 | 0 |
 | [project_allocation_lines](#project-allocation-lines) |  |  |  | 2 | 0 |
@@ -293,7 +293,7 @@ Migrations applied: 89 (latest `092_api_contracts_sync_tracking_source_conflicts
 | [rate_shocks](#rate-shocks) |  |  |  |  | 3 |
 | [ratio_categories](#ratio-categories) |  |  |  |  | 6 |
 | [ratio_compositions](#ratio-compositions) |  |  |  | 2 | 3 |
-| [ratio_definitions](#ratio-definitions) |  |  |  | 4 | 39 |
+| [ratio_definitions](#ratio-definitions) |  |  |  | 4 | 40 |
 | [ratio_units](#ratio-units) |  |  |  |  | 8 |
 | [reminder_levels](#reminder-levels) |  |  |  |  | 3 |
 | [repayment_methods](#repayment-methods) |  |  |  |  | 4 |
@@ -311,12 +311,12 @@ Migrations applied: 89 (latest `092_api_contracts_sync_tracking_source_conflicts
 | [roles](#roles) |  |  |  |  | 5 |
 | [role_fpa_views](#role-fpa-views) |  |  |  | 2 | 5 |
 | [role_kpis](#role-kpis) |  |  |  | 2 | 30 |
-| [role_permissions](#role-permissions) |  |  |  | 2 | 163 |
+| [role_permissions](#role-permissions) |  |  |  | 2 | 153 |
 | [salary_components](#salary-components) |  |  |  | 4 | 0 |
 | [salary_structures](#salary-structures) | yes | yes | created_at | 2 | 0 |
 | [scheduled_cash_items](#scheduled-cash-items) | yes | yes | created_at, created_by | 3 | 0 |
-| [scheduled_jobs](#scheduled-jobs) |  |  |  |  | 3 |
-| [schema_migrations](#schema-migrations) |  |  |  |  | 72 |
+| [scheduled_jobs](#scheduled-jobs) |  |  |  |  | 2 |
+| [schema_migrations](#schema-migrations) |  |  |  |  | 91 |
 | [score_components](#score-components) |  |  |  | 2 | 36 |
 | [score_models](#score-models) |  |  |  |  | 7 |
 | [score_profiles](#score-profiles) |  |  |  | 1 | 2 |
@@ -324,16 +324,16 @@ Migrations applied: 89 (latest `092_api_contracts_sync_tracking_source_conflicts
 | [source_conflict_decisions](#source-conflict-decisions) | yes | yes |  | 2 | 0 |
 | [statement_checks](#statement-checks) |  |  |  |  | 17 |
 | [statement_frequencies](#statement-frequencies) |  |  |  |  | 4 |
-| [statement_imports](#statement-imports) | yes | yes | created_at, updated_at, created_by | 4 | 4 |
-| [statement_import_columns](#statement-import-columns) |  |  |  | 2 | 40 |
-| [statement_import_journals](#statement-import-journals) |  |  |  | 2 | 18 |
-| [statement_import_lines](#statement-import-lines) |  |  |  | 1 | 237 |
+| [statement_imports](#statement-imports) | yes | yes | created_at, updated_at, created_by | 4 | 0 |
+| [statement_import_columns](#statement-import-columns) |  |  |  | 2 | 0 |
+| [statement_import_journals](#statement-import-journals) |  |  |  | 2 | 0 |
+| [statement_import_lines](#statement-import-lines) |  |  |  | 1 | 0 |
 | [statement_kinds](#statement-kinds) |  |  |  |  | 3 |
 | [statement_lines](#statement-lines) |  |  |  |  | 51 |
-| [statement_line_maps](#statement-line-maps) |  | yes | updated_at, updated_by | 3 | 237 |
+| [statement_line_maps](#statement-line-maps) |  | yes | updated_at, updated_by | 3 | 0 |
 | [statement_line_map_history](#statement-line-map-history) | yes | yes |  | 1 | 0 |
-| [statement_line_meanings](#statement-line-meanings) |  |  |  | 2 | 117 |
-| [statement_line_rules](#statement-line-rules) |  |  |  | 2 | 93 |
+| [statement_line_meanings](#statement-line-meanings) |  |  |  | 2 | 119 |
+| [statement_line_rules](#statement-line-rules) |  |  |  | 2 | 105 |
 | [statement_meanings](#statement-meanings) |  |  |  |  | 14 |
 | [statement_total_patterns](#statement-total-patterns) |  |  |  |  | 48 |
 | [status_labels](#status-labels) |  |  |  |  | 29 |
@@ -342,7 +342,7 @@ Migrations applied: 89 (latest `092_api_contracts_sync_tracking_source_conflicts
 | [stock_lines](#stock-lines) |  |  |  | 4 | 0 |
 | [subledgers](#subledgers) |  |  |  | 1 | 2 |
 | [subscription_credit_notes](#subscription-credit-notes) | yes |  |  | 3 | 0 |
-| [subscription_events](#subscription-events) | yes |  |  | 2 | 2 |
+| [subscription_events](#subscription-events) | yes |  |  | 2 | 0 |
 | [subscription_event_types](#subscription-event-types) |  |  |  |  | 10 |
 | [subscription_invoices](#subscription-invoices) | yes |  |  | 1 | 0 |
 | [subscription_payments](#subscription-payments) | yes |  | created_at | 2 | 0 |
@@ -355,7 +355,7 @@ Migrations applied: 89 (latest `092_api_contracts_sync_tracking_source_conflicts
 | [sync_runs](#sync-runs) | yes |  | created_by | 2 | 0 |
 | [sync_run_logs](#sync-run-logs) |  |  | created_at | 1 | 0 |
 | [sync_targets](#sync-targets) |  |  |  | 1 | 7 |
-| [tasks](#tasks) | yes | yes | created_at, updated_at, created_by | 6 | 1 |
+| [tasks](#tasks) | yes | yes | created_at, updated_at, created_by | 6 | 0 |
 | [task_attachments](#task-attachments) |  |  | created_at | 2 | 0 |
 | [task_comments](#task-comments) |  |  | created_at | 2 | 0 |
 | [task_priorities](#task-priorities) |  |  |  |  | 4 |
@@ -385,24 +385,24 @@ Migrations applied: 89 (latest `092_api_contracts_sync_tracking_source_conflicts
 | [tenant_role_permissions](#tenant-role-permissions) |  |  |  | 2 | 0 |
 | [tenant_standards](#tenant-standards) | yes |  |  | 2 | 0 |
 | [tenant_status](#tenant-status) | yes |  |  | 1 | 0 |
-| [tenant_subscriptions](#tenant-subscriptions) | yes |  | updated_at | 2 | 3 |
+| [tenant_subscriptions](#tenant-subscriptions) | yes |  | updated_at | 2 | 0 |
 | [treasury_policies](#treasury-policies) | yes | yes | updated_at, updated_by | 2 | 0 |
-| [usage_daily](#usage-daily) | yes |  |  | 2 | 13 |
-| [usage_events](#usage-events) | yes |  |  | 2 | 17 |
+| [usage_daily](#usage-daily) | yes |  |  | 2 | 0 |
+| [usage_events](#usage-events) | yes |  |  | 2 | 0 |
 | [usage_meters](#usage-meters) |  |  |  |  | 5 |
-| [users](#users) | yes |  | created_at | 1 | 4 |
+| [users](#users) | yes |  | created_at | 1 | 0 |
 | [user_announcement_dismissals](#user-announcement-dismissals) |  |  |  | 2 | 0 |
 | [user_entities](#user-entities) |  | yes |  | 2 | 0 |
 | [user_entity_roles](#user-entity-roles) |  | yes |  | 4 | 0 |
 | [user_fpa_views](#user-fpa-views) |  |  | updated_at | 2 | 0 |
 | [user_identities](#user-identities) |  |  | created_at | 2 | 0 |
 | [user_mfa](#user-mfa) |  |  | created_at | 1 | 0 |
-| [user_navigation_items](#user-navigation-items) | yes |  |  | 2 | 8 |
+| [user_navigation_items](#user-navigation-items) | yes |  |  | 2 | 0 |
 | [user_notification_prefs](#user-notification-prefs) |  |  |  | 2 | 0 |
 | [user_recovery_codes](#user-recovery-codes) |  |  |  | 1 | 0 |
-| [user_roles](#user-roles) |  |  |  | 2 | 5 |
+| [user_roles](#user-roles) |  |  |  | 2 | 0 |
 | [user_security](#user-security) |  |  |  | 1 | 0 |
-| [user_sessions](#user-sessions) | yes |  | created_at | 1 | 260 |
+| [user_sessions](#user-sessions) | yes |  | created_at | 1 | 0 |
 | [user_tenant_roles](#user-tenant-roles) |  |  |  | 2 | 0 |
 | [warehouses](#warehouses) | yes | yes | created_at | 1 | 0 |
 | [workflow_actions](#workflow-actions) |  |  |  | 1 | 0 |
@@ -616,6 +616,8 @@ Primary key: `id`. Indexes: `idx_ai_audit_conversation` (conversation_id); `idx_
 | content_text | longtext | no |  |  |
 | token_count | int(11) | no | 0 |  |
 | created_at | datetime(3) | no |  |  |
+
+Foreign keys: `document_id` → `ai_knowledge_documents.id`.
 
 Primary key: `id`. Indexes: `idx_chunk_doc` (document_id).
 
@@ -3740,12 +3742,14 @@ Primary key: `id`. Indexes: `fk_challenge_user` (user_id); unique `token_hash` (
 | fields_json | text | no |  |  |
 | sort_order | int(11) | no |  |  |
 | module_code | varchar(48) | yes | NULL | MUL |
+| result_status | varchar(24) | no | 'ESTIMATED' |  |
+| result_note | varchar(255) | yes | NULL |  |
 
 Foreign keys: `module_code` → `modules.code`.
 
 Primary key: `code`. Indexes: `fk_model_kind_module` (module_code).
 
-Checks: `chk_model_kind_fields`: json_valid(`fields_json`).
+Checks: `chk_model_kind_fields`: json_valid(`fields_json`); `chk_model_kind_result_status`: `result_status` in ('FORECAST','ESTIMATED','CALCULATED').
 
 ### modules
 
@@ -3758,6 +3762,7 @@ Checks: `chk_model_kind_fields`: json_valid(`fields_json`).
 | route | varchar(96) | yes | NULL |  |
 | permission_code | varchar(48) | yes | NULL | MUL |
 | sort_order | int(11) | no |  |  |
+| nav_section | varchar(48) | yes | NULL |  |
 | always_included | tinyint(1) | no | 0 |  |
 | description | varchar(400) | yes | NULL |  |
 | version | varchar(16) | no | '1.0' |  |
@@ -6691,6 +6696,7 @@ Primary key: `user_id,entity_id`. Indexes: `fk_ue_entity` (entity_id).
 
 | Column | Type | Null | Default | Key |
 |---|---|---|---|---|
+| id | bigint(20) | no |  | PRI |
 | user_id | char(36) | no |  | MUL |
 | entity_id | char(36) | no |  | MUL |
 | platform_role_code | varchar(32) | yes | NULL | MUL |
@@ -6699,7 +6705,7 @@ Primary key: `user_id,entity_id`. Indexes: `fk_ue_entity` (entity_id).
 
 Foreign keys: `entity_id` → `legal_entities.id`; `platform_role_code` → `roles.code`; `tenant_role_code` → `tenant_roles.code`; `user_id` → `users.id`.
 
-Primary key: none. Indexes: `fk_uer_entity` (entity_id); `fk_uer_platform_role` (platform_role_code); `fk_uer_tenant_role` (tenant_role_code); unique `uq_user_entity_role` (user_id,entity_id,role_code).
+Primary key: `id`. Indexes: `fk_uer_entity` (entity_id); `fk_uer_platform_role` (platform_role_code); `fk_uer_tenant_role` (tenant_role_code); unique `uq_user_entity_role` (user_id,entity_id,role_code).
 
 Checks: `chk_user_entity_role_one`: `platform_role_code` is null <> (`tenant_role_code` is null).
 

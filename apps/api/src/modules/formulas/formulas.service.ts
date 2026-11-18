@@ -69,7 +69,7 @@ function parseJson<T>(value: unknown, fallback: T): T {
 function classifyDepType(dep: string, formulaIds: Set<string>): 'FORMULA' | 'ASSUMPTION' | 'MEASURE' {
   if (formulaIds.has(dep) || /^(INP|STM|RAT|SCR|TRS|FPA|CORP|AUD|REG|ANO|KPI)-/.test(dep)) return 'FORMULA';
   const assumptionKeys = new Set([
-    'share_price', 'shares_outstanding', 'risk_free_rate', 'equity_beta', 'equity_risk_premium',
+    'share_price', 'shares_outstanding', 'diluted_shares_outstanding', 'risk_free_rate', 'equity_beta', 'equity_risk_premium',
     'terminal_growth_rate', 'forecast_da_rate', 'scheduled_ltd_repayment', 'dividend_payout_ratio',
     'revenue_growth_y1', 'growth_fade_pp', 'capex_pct_revenue', 'sti_market_yield',
     'min_operating_cash_days', 'audit_materiality_pct', 'days_in_year',
@@ -650,6 +650,7 @@ export class FinancialInputService {
     const assumptions: Record<string, string | null> = {
       share_price: numStr(aRow?.share_price),
       shares_outstanding: numStr(aRow?.shares_outstanding),
+      diluted_shares_outstanding: numStr(aRow?.diluted_shares_outstanding),
       risk_free_rate: numStr(aRow?.risk_free_rate),
       equity_beta: numStr(aRow?.equity_beta),
       equity_risk_premium: numStr(aRow?.equity_risk_premium),

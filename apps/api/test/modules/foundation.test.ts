@@ -23,7 +23,36 @@ describe('health checks', () => {
     assert.deepEqual((await raw('/api/health')).body, { status: 'ok' });
     const ready = await raw('/api/ready');
     assert.equal(ready.status, 200);
-    assert.deepEqual(ready.body, { status: 'ready', checks: { database: 'ok', engine: 'ok' } });
+    assert.deepEqual(ready.body, { status: 'ready', checks: { database: 'ok', engine: 'ok', schema: 'ok' } });
+  });
+
+  it('is not ready when the database is behind the code, and says so', async () => {
+    const [last] = await w.db.query('SELECT name, applied_at FROM schema_migrations ORDER BY name DESC LIMIT 1');
+    await w.db.run('DELETE FROM schema_migrations WHERE name = ?', [last.name]);
+    try {
+      const ready = await raw('/api/ready');
+      assert.equal(ready.status, 503);
+      assert.equal(ready.body.checks.schema, 'migrations_pending');
+      const { pendingMigrations } = await import('../../src/db/migrate.js');
+      assert.deepEqual(await pendingMigrations(w.db), [last.name]);
+    } finally {
+      await w.db.run('INSERT INTO schema_migrations (name, applied_at) VALUES (?, ?)', [last.name, last.applied_at]);
+    }
+    assert.equal((await raw('/api/ready')).status, 200);
+  });
+});
+
+describe('sign-in lockout', () => {
+  it('counts failures in the database, so every API instance shares them, and clears them on success', async () => {
+    const email = 'maker@test.example';
+    const failures = async () => Number((await w.db.query('SELECT failures FROM login_failures WHERE login_key = ?', [email]))[0]?.failures ?? 0);
+    const before = await failures();
+    assert.equal((await raw('/api/auth/login', { method: 'POST', body: { email, password: 'not the password at all' } })).status, 401);
+    assert.equal(await failures(), before + 1, 'the legacy route records the failure in login_failures');
+    assert.equal((await raw('/api/security/login', { method: 'POST', body: { email, password: 'still not the password' } })).status, 401);
+    assert.equal(await failures(), before + 2, 'both sign-in routes count against the same record');
+    assert.equal((await raw('/api/auth/login', { method: 'POST', body: { email, password: PASSWORD } })).status, 200);
+    assert.equal(await failures(), 0, 'a successful sign-in clears it');
   });
 });
 

@@ -367,7 +367,7 @@ export class ConnectorsService {
     await this.load(actor, id);
     return this.db.query(
       `SELECT r.id, r.dataset_code, r.trigger_code, r.mode, r.status, r.attempt, r.next_retry_at, r.started_at, r.finished_at, r.records_read, r.records_new,
-         r.records_skipped, r.records_failed, r.import_batch_id, b.status AS batch_status, r.error, u.name AS started_by
+         r.records_skipped, r.records_changed, r.records_failed, r.reconciliation_status, r.import_batch_id, b.status AS batch_status, r.error, u.name AS started_by
        FROM sync_runs r LEFT JOIN import_batches b ON b.id = r.import_batch_id LEFT JOIN users u ON u.id = r.created_by
        WHERE r.connection_id = ? ORDER BY r.started_at DESC LIMIT ?`, [id, limit],
     );
@@ -490,7 +490,7 @@ export class ConnectorsService {
     const cursor = incremental ? dataset.cursor_value : null;
     const realTrigger: Trigger = !dataset.initial_done && trigger === 'MANUAL' ? 'INITIAL' : trigger;
     const run = await this.startRun(c, code, realTrigger, mode, trigger === 'SCHEDULE' || trigger === 'RETRY' || trigger === 'WEBHOOK' ? null : actor.id, attempt, retryOf, cursor);
-    const counts = { read: 0, created: 0, skipped: 0, failed: 0 };
+    const counts = { read: 0, created: 0, skipped: 0, changed: 0, failed: 0 };
     let batchId: string | null = null;
     let status: 'SUCCEEDED' | 'FAILED' | 'PARTIAL' = 'SUCCEEDED';
     let error: string | null = null;
@@ -528,13 +528,18 @@ export class ConnectorsService {
         run.log('WARN', `Will retry in ${minutes} minutes (attempt ${attempt + 1} of ${max}).`);
       } else if (transient) run.log('WARN', `Stopped after ${attempt} attempts.`);
     }
-    run.log(status === 'FAILED' ? 'ERROR' : 'INFO', `Finished: ${counts.created} new, ${counts.skipped} unchanged or already present, ${counts.failed} not imported.`);
+    run.log(status === 'FAILED' ? 'ERROR' : 'INFO', `Finished: ${counts.created} new, ${counts.skipped} unchanged or already present, ${counts.changed} changed in the source, ${counts.failed} not imported.`);
+    // Reconciled: every record read is here once, identical to the source. Records changed in the source, or not imported,
+    // leave the run unreconciled until a person acts. Master data and prices have nothing to reconcile against the ledger.
+    const reconciliation = status === 'FAILED' ? 'UNRECONCILED'
+      : dataset.target_code === 'MARKET_PRICES' || !dataset.needs_entity ? 'NOT_APPLICABLE'
+        : counts.failed ? 'UNRECONCILED' : counts.changed ? 'CHANGES_PENDING' : 'RECONCILED';
     await run.flush();
     const succeeded = status !== 'FAILED';
     await this.db.tx(async (tx) => {
       await tx.run(
-        `UPDATE sync_runs SET status = ?, finished_at = ?, records_read = ?, records_new = ?, records_skipped = ?, records_failed = ?, import_batch_id = ?, cursor_after = ?, error = ?, next_retry_at = ? WHERE id = ?`,
-        [status, timestamp(), counts.read, counts.created, counts.skipped, counts.failed, batchId, succeeded ? newCursor : cursor, error?.slice(0, 1000) ?? null, nextRetry, run.id],
+        `UPDATE sync_runs SET status = ?, finished_at = ?, records_read = ?, records_new = ?, records_skipped = ?, records_changed = ?, records_failed = ?, reconciliation_status = ?, import_batch_id = ?, cursor_after = ?, error = ?, next_retry_at = ? WHERE id = ?`,
+        [status, timestamp(), counts.read, counts.created, counts.skipped, counts.changed, counts.failed, reconciliation, batchId, succeeded ? newCursor : cursor, error?.slice(0, 1000) ?? null, nextRetry, run.id],
       );
       if (retryOf) await tx.run('UPDATE sync_runs SET next_retry_at = NULL WHERE id = ?', [retryOf]);
       if (succeeded) {
@@ -563,7 +568,7 @@ export class ConnectorsService {
   }
 
   private async importRecords(actor: Actor, c: any, dataset: any, run: { id: string; log: AdapterContext['log'] }, records: SourceRecord[], entityOverride: string | null) {
-    const counts = { created: 0, skipped: 0, failed: 0 };
+    const counts = { created: 0, skipped: 0, changed: 0, failed: 0 };
     const columns = String(dataset.columns_spec).split(',');
     const fieldMap = parseJson(dataset.field_map, {});
     const maps = await this.db.query('SELECT column_name, source_value, target_value FROM connection_value_maps WHERE connection_id = ?', [c.id]);
@@ -586,7 +591,8 @@ export class ConnectorsService {
         continue;
       }
       if (before) {
-        counts.skipped++;
+        // Changed in the source after import: never overwritten, counted on its own so the run shows it needs action.
+        counts.changed++;
         if (changedWarnings++ < 20) {
           run.log('WARN', isMaster
             ? `${record.id} changed in the source after it was imported. Imported records are not overwritten; change it here if needed.`

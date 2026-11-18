@@ -35,6 +35,7 @@ export function PageHeader({
   }
   Icon = Icon ?? menu.icon ?? undefined;
   return (
+    <>
     <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
       <div className="flex items-start gap-3.5">
         {Icon && (
@@ -53,6 +54,8 @@ export function PageHeader({
       </div>
       {actions && <div className="no-print flex flex-wrap items-center gap-2">{actions}</div>}
     </div>
+    {fromMenu && menu.afterHeader && <div className="mb-5">{menu.afterHeader}</div>}
+    </>
   );
 }
 

@@ -11,6 +11,7 @@ import { Chart, type ChartSeries, SERIES_COLORS } from '@/components/chart';
 import { Segmented, Sparkline, amountSize, useMenuItems, useMoney } from '@/components/finance';
 import { EmptyState, ErrorState, Explain, Skeleton } from '@/components/ui';
 import { api, formatDate } from '@/lib/api';
+import { useCompare } from '@/lib/compare';
 import { useWorkspace } from '@/lib/context';
 import { CHART_TOKENS, SEQUENTIAL_BLUE } from '@/lib/chart-theme';
 
@@ -23,14 +24,6 @@ import { CHART_TOKENS, SEQUENTIAL_BLUE } from '@/lib/chart-theme';
 type Num = string | null | undefined;
 
 const n = (v: Num) => (v === null || v === undefined ? null : Number(v));
-
-/** Percentage change for display, only where the engine returns both figures but no change (expenses). */
-function change(cur: Num, prev: Num): string | null {
-  const c = n(cur);
-  const p = n(prev);
-  if (c === null || p === null || p === 0) return null;
-  return (((c - p) / Math.abs(p)) * 100).toFixed(1);
-}
 
 /** The route of a menu item the person can open, so drill-downs never lead to a page they cannot see. */
 function useRoute() {
@@ -507,6 +500,8 @@ function InsightsTile({ observations, previousLabel }: { observations: any[]; pr
 export function CommandCentre({ o, ops, observations, range }: { o: any; ops: any; observations: any[]; range: string }) {
   const { period } = useWorkspace();
   const route = useRoute();
+  // The API gives expenses for both periods but no change; the engine works it out (never from a zero base).
+  const expenseChange = useCompare([{ key: 'expenses', current: o.current?.expenses, previous: o.previous?.expenses }]).get('expenses');
   const months: any[] = o.trend?.monthly ?? [];
   // Figures from annual statements sit in one month a year; the sparklines then show financial years, not empty months.
   const annual = months.some((m) => m.data_basis === 'ANNUAL_LUMP_SUM');
@@ -517,7 +512,7 @@ export function CommandCentre({ o, ops, observations, range }: { o: any; ops: an
   const statements = route('statements');
   const kpis: Parameters<typeof Kpi>[0][] = [
     { label: 'Total Revenue', icon: Landmark, tint: 'bg-accent-soft text-accent', value: k.net_revenue?.value, pct: k.net_revenue?.change_pct ?? null, goodWhenUp: true, trend: series('revenue'), trendColor: CHART_TOKENS.positive, href: statements, previousLabel: prev },
-    { label: 'Total Expenses', icon: Receipt, tint: 'bg-negative-soft text-negative', value: o.current?.expenses, pct: change(o.current?.expenses, o.previous?.expenses), goodWhenUp: false, trend: series('expenses'), trendColor: CHART_TOKENS.negative, href: statements, previousLabel: prev },
+    { label: 'Total Expenses', icon: Receipt, tint: 'bg-negative-soft text-negative', value: o.current?.expenses, pct: expenseChange?.change_pct ?? null, goodWhenUp: false, trend: series('expenses'), trendColor: CHART_TOKENS.negative, href: statements, previousLabel: prev },
     { label: 'Operating Profit (EBIT)', icon: BarChart3, tint: 'bg-accent-soft text-accent', value: k.ebit?.value, pct: k.ebit?.change_pct ?? null, goodWhenUp: true, trend: series('ebit'), trendColor: CHART_TOKENS.positive, href: statements, previousLabel: prev },
     { label: 'Net Profit (PAT)', icon: Wallet, tint: 'bg-positive-soft text-positive', value: k.net_income?.value, pct: k.net_income?.change_pct ?? null, goodWhenUp: true, trend: series('net_income'), trendColor: CHART_TOKENS.positive, href: statements, previousLabel: prev },
     { label: 'EBITDA', icon: TrendingUp, tint: 'bg-accent-soft text-accent', value: k.ebitda?.value, pct: k.ebitda?.change_pct ?? null, goodWhenUp: true, trend: series('ebitda'), trendColor: CHART_TOKENS.positive, href: statements, previousLabel: prev },

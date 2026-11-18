@@ -2,12 +2,12 @@
 
 import React from 'react';
 import { Download, FileSpreadsheet, FileText, Printer, X } from 'lucide-react';
+import { compareValues, pctText } from '@/lib/compare';
 import { downloadCsv } from '@/lib/csv';
 import { useWorkspace } from '@/lib/context';
 import {
   formatCurrencyAmount,
   formatDays,
-  formatVariancePct,
   type WorkingCapitalReportData,
 } from './types';
 
@@ -23,7 +23,7 @@ export function WorkingCapitalExportModal({ isOpen, onClose, data }: ExportModal
 
   if (!isOpen) return null;
 
-  const exportRegisterCsv = () => {
+  const exportRegisterCsv = async () => {
     const m = data.measures || {};
     const cm = data.comparative_measures || {};
     const ratiosMap = new Map((data.ratios || []).map((r) => [r.ratio_key, r]));
@@ -33,19 +33,33 @@ export function WorkingCapitalExportModal({ isOpen, onClose, data }: ExportModal
     const dpo = ratiosMap.get('dpo');
     const ccc = ratiosMap.get('cash_conversion_cycle');
 
+    // Percentage changes from the calculation engine, which gives none from a zero base or across a change of sign.
+    const changes = await compareValues([
+      { key: "m.working_capital|cm.working_capital", current: m.working_capital, previous: cm.working_capital },
+      { key: "m.current_assets|cm.current_assets", current: m.current_assets, previous: cm.current_assets },
+      { key: "m.current_liabilities|cm.current_liabilities", current: m.current_liabilities, previous: cm.current_liabilities },
+      { key: "m.cash|cm.cash", current: m.cash, previous: cm.cash },
+      { key: "m.receivables|cm.receivables", current: m.receivables, previous: cm.receivables },
+      { key: "m.inventory|cm.inventory", current: m.inventory, previous: cm.inventory },
+      { key: "m.payables|cm.payables", current: m.payables, previous: cm.payables },
+      { key: "dso?.value|dso?.comparative", current: dso?.value, previous: dso?.comparative },
+      { key: "dio?.value|dio?.comparative", current: dio?.value, previous: dio?.comparative },
+      { key: "dpo?.value|dpo?.comparative", current: dpo?.value, previous: dpo?.comparative },
+      { key: "ccc?.value|ccc?.comparative", current: ccc?.value, previous: ccc?.comparative },
+    ]);
     const rows = [
       ['Metric', 'Current Period', 'Comparative Period', 'Variance %', 'Formula'],
-      ['Net Working Capital', formatCurrencyAmount(m.working_capital, currency), formatCurrencyAmount(cm.working_capital, currency), formatVariancePct(m.working_capital, cm.working_capital).text, 'Current Assets - Current Liabilities'],
-      ['Total Current Assets', formatCurrencyAmount(m.current_assets, currency), formatCurrencyAmount(cm.current_assets, currency), formatVariancePct(m.current_assets, cm.current_assets).text, 'Sum of all current assets'],
-      ['Total Current Liabilities', formatCurrencyAmount(m.current_liabilities, currency), formatCurrencyAmount(cm.current_liabilities, currency), formatVariancePct(m.current_liabilities, cm.current_liabilities).text, 'Sum of all current liabilities'],
-      ['Cash and Cash Equivalents', formatCurrencyAmount(m.cash, currency), formatCurrencyAmount(cm.cash, currency), formatVariancePct(m.cash, cm.cash).text, 'Bank and Cash balances'],
-      ['Trade Receivables', formatCurrencyAmount(m.receivables, currency), formatCurrencyAmount(cm.receivables, currency), formatVariancePct(m.receivables, cm.receivables).text, 'Open customer invoices balance'],
-      ['Inventory', formatCurrencyAmount(m.inventory, currency), formatCurrencyAmount(cm.inventory, currency), formatVariancePct(m.inventory, cm.inventory).text, 'On-hand merchandise inventory at cost'],
-      ['Trade Payables', formatCurrencyAmount(m.payables, currency), formatCurrencyAmount(cm.payables, currency), formatVariancePct(m.payables, cm.payables).text, 'Open vendor bills balance'],
-      ['Days Sales Outstanding (DSO)', formatDays(dso?.value), formatDays(dso?.comparative), formatVariancePct(dso?.value, dso?.comparative).text, '(Receivables / Revenue) * Days'],
-      ['Days Inventory Outstanding (DIO)', formatDays(dio?.value), formatDays(dio?.comparative), formatVariancePct(dio?.value, dio?.comparative).text, '(Inventory / COGS) * Days'],
-      ['Days Payables Outstanding (DPO)', formatDays(dpo?.value), formatDays(dpo?.comparative), formatVariancePct(dpo?.value, dpo?.comparative).text, '(Payables / COGS) * Days'],
-      ['Cash Conversion Cycle (CCC)', formatDays(ccc?.value), formatDays(ccc?.comparative), formatVariancePct(ccc?.value, ccc?.comparative).text, 'DSO + DIO - DPO'],
+      ['Net Working Capital', formatCurrencyAmount(m.working_capital, currency), formatCurrencyAmount(cm.working_capital, currency), pctText(changes.get("m.working_capital|cm.working_capital")), 'Current Assets - Current Liabilities'],
+      ['Total Current Assets', formatCurrencyAmount(m.current_assets, currency), formatCurrencyAmount(cm.current_assets, currency), pctText(changes.get("m.current_assets|cm.current_assets")), 'Sum of all current assets'],
+      ['Total Current Liabilities', formatCurrencyAmount(m.current_liabilities, currency), formatCurrencyAmount(cm.current_liabilities, currency), pctText(changes.get("m.current_liabilities|cm.current_liabilities")), 'Sum of all current liabilities'],
+      ['Cash and Cash Equivalents', formatCurrencyAmount(m.cash, currency), formatCurrencyAmount(cm.cash, currency), pctText(changes.get("m.cash|cm.cash")), 'Bank and Cash balances'],
+      ['Trade Receivables', formatCurrencyAmount(m.receivables, currency), formatCurrencyAmount(cm.receivables, currency), pctText(changes.get("m.receivables|cm.receivables")), 'Open customer invoices balance'],
+      ['Inventory', formatCurrencyAmount(m.inventory, currency), formatCurrencyAmount(cm.inventory, currency), pctText(changes.get("m.inventory|cm.inventory")), 'On-hand merchandise inventory at cost'],
+      ['Trade Payables', formatCurrencyAmount(m.payables, currency), formatCurrencyAmount(cm.payables, currency), pctText(changes.get("m.payables|cm.payables")), 'Open vendor bills balance'],
+      ['Days Sales Outstanding (DSO)', formatDays(dso?.value), formatDays(dso?.comparative), pctText(changes.get("dso?.value|dso?.comparative")), '(Receivables / Revenue) * Days'],
+      ['Days Inventory Outstanding (DIO)', formatDays(dio?.value), formatDays(dio?.comparative), pctText(changes.get("dio?.value|dio?.comparative")), '(Inventory / COGS) * Days'],
+      ['Days Payables Outstanding (DPO)', formatDays(dpo?.value), formatDays(dpo?.comparative), pctText(changes.get("dpo?.value|dpo?.comparative")), '(Payables / COGS) * Days'],
+      ['Cash Conversion Cycle (CCC)', formatDays(ccc?.value), formatDays(ccc?.comparative), pctText(changes.get("ccc?.value|ccc?.comparative")), 'DSO + DIO - DPO'],
     ];
 
     downloadCsv(`working-capital-report-${entity.name}-${data.period}.csv`, rows);

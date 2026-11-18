@@ -193,6 +193,8 @@ describe('connectors', () => {
     assert.equal(second.records_read, 2, 'only records changed since the last sync');
     assert.equal(second.records_new, 1);
     assert.ok(second.logs.some((l: any) => l.level === 'WARN' && /9001 changed in the source/.test(l.message)));
+    assert.equal(second.records_changed, 1, 'a record changed at the source is counted, never overwritten');
+    assert.equal(second.reconciliation_status, 'NOT_APPLICABLE', 'master data has nothing to reconcile against the ledger');
     assert.equal(second.cursor_after, '2026-02-02T10:00:00+0000');
   });
 
@@ -203,6 +205,7 @@ describe('connectors', () => {
     ok(await enable(zoho.id, 'JOURNALS'));
     const run = await sync(zoho.id, 'JOURNALS');
     assert.equal(run.status, 'SUCCEEDED', JSON.stringify(run.logs));
+    assert.equal(run.reconciliation_status, 'RECONCILED', 'every journal read is here once, as in the source');
     const [journal] = await w.db.query(`SELECT id, status, narration FROM journals WHERE reference = 'ZJ-1'`);
     assert.equal(journal.status, 'PENDING_APPROVAL', 'maker-checker still applies');
     assert.equal(journal.narration, 'Rent from Zoho');

@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { FinancialDataQualityIndicator, type FinancialDataQualityState } from './financial-data-quality-indicator';
 import { currencySymbol } from '@/lib/financial-format';
+import { useWorkspace } from '@/lib/context';
 import { CHART_TOKENS, SERIES_PALETTE } from '@/lib/chart-theme';
 
 export interface FinancialKpiCardProps {
@@ -23,6 +24,8 @@ export interface FinancialKpiCardProps {
   unit?: string;
   value: number | string | null;
   previousValue?: number | string | null;
+  /** The change from the previous value, as the engine worked it out; the card never subtracts. */
+  change?: number | string | null;
   changePct?: number | string | null;
   varianceDirection?: 'up' | 'down' | 'flat' | 'none';
   sparkline?: (number | null)[];
@@ -71,18 +74,14 @@ export function TrendAreaSparkline({
 }) {
   const gradId = useId().replace(/:/g, '');
 
-  // Default month labels if not passed
-  const defaultLabels = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'];
-  const monthLabels = labels && labels.length >= 2 ? labels : defaultLabels;
-  const count = monthLabels.length;
-
-  // Clean values matching count
-  const rawValues = values && values.length > 0 ? values : [];
-  const clean: number[] = [];
-  for (let i = 0; i < count; i++) {
-    const val = rawValues[i];
-    clean.push(val !== null && val !== undefined && !isNaN(Number(val)) ? Number(val) : 0);
-  }
+  // Only periods that have a value are drawn, under their own labels: no invented months, and a missing value is a gap,
+  // never a zero. Fewer than two points is no trend, so nothing is drawn.
+  const points = (values ?? []).map((v, i) => ({ v: v === null || v === undefined || isNaN(Number(v)) ? null : Number(v), label: labels?.[i] ?? '' }))
+    .filter((p): p is { v: number; label: string } => p.v !== null);
+  if (points.length < 2) return null;
+  const monthLabels = points.map((p) => p.label);
+  const count = points.length;
+  const clean: number[] = points.map((p) => p.v);
 
   const min = Math.min(...clean);
   const max = Math.max(...clean);
@@ -225,6 +224,7 @@ export function FinancialKpiCard({
   unit,
   value,
   previousValue,
+  change,
   changePct,
   varianceDirection,
   sparkline = [],
@@ -245,6 +245,8 @@ export function FinancialKpiCard({
   accentTheme,
   className = '',
 }: FinancialKpiCardProps) {
+  const { user } = useWorkspace();
+  const locale = user.locale;
   // Theme styling
   const theme = accentTheme && THEME_COLOR_MAP[accentTheme] ? THEME_COLOR_MAP[accentTheme] : null;
   const resolvedColor = accentColor || theme?.color || CHART_TOKENS.accent;
@@ -263,7 +265,7 @@ export function FinancialKpiCard({
 
   const formattedNum = isNull
     ? '—'
-    : Math.abs(numVal).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    : Math.abs(numVal).toLocaleString(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const isNegative = numVal !== null && numVal < 0;
 
   // Prior formatted
@@ -275,11 +277,11 @@ export function FinancialKpiCard({
       : null;
 
   // Absolute difference & delta formatting
-  const absDiff = numVal !== null && priorNum !== null ? numVal - priorNum : null;
+  const absDiff = change === null || change === undefined || change === '' ? null : Number(change);
   const currSymbol = currencySymbol(currency);
   const formattedAbsDiff =
     absDiff !== null
-      ? `${currSymbol ? currSymbol : ''}${Math.abs(absDiff).toLocaleString('en-US', {
+      ? `${currSymbol ? currSymbol : ''}${Math.abs(absDiff).toLocaleString(locale, {
           minimumFractionDigits: 2,
           maximumFractionDigits: 2,
         })}${unit && !currSymbol ? (unit === '%' ? ' pp' : ` ${unit}`) : ''}`
@@ -393,7 +395,7 @@ export function FinancialKpiCard({
       {/* Card Footer: Comparison baseline and absolute variance */}
       <div className="pt-2.5 mt-2 border-t border-slate-100 flex flex-col gap-0.5 text-[11px]">
         <div className="flex items-center gap-1 text-slate-400 min-w-0">
-          <span className="truncate">{comparativeLabel || 'vs. previous 6 months'}</span>
+          <span className="truncate">{comparativeLabel ?? ''}</span>
           <button
             type="button"
             onClick={(e) => {
@@ -432,9 +434,7 @@ export function FinancialKpiCard({
             <span className="text-slate-500 text-[11px] font-normal line-clamp-1" title={explanation}>
               {explanation}
             </span>
-          ) : (
-            <span className="text-slate-400 text-[11px] font-normal">Dynamic Ledger Trend</span>
-          )}
+          ) : null}
         </div>
       </div>
     </div>

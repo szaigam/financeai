@@ -1,5 +1,5 @@
 import {
-  Body, Controller, Delete, Get, Inject, Injectable, NotFoundException, Param, Post, Put, Query, UnprocessableEntityException,
+  Body, Controller, Delete, Get, HttpCode, Inject, Injectable, NotFoundException, Param, Post, Put, Query, UnprocessableEntityException,
 } from '@nestjs/common';
 import { z } from 'zod';
 import { type Actor, CurrentActor, RequirePermission } from '../../auth/auth.js';
@@ -265,6 +265,10 @@ export class AnalysisService {
   }
 
   /** The cycle reads ledger balances; these checks show those balances agree to the open items behind them. */
+  async compare(input: { pairs: { key: string; current: string | null; previous: string | null }[] }) {
+    return this.calc.call('/v1/analysis/compare', input);
+  }
+
   async workingCapital(actor: Actor, q: z.infer<typeof Analysis>) {
     const { entity, period } = await this.scope(actor, q.entityId, q.periodId);
     const report = await this.ratioReport(actor, entity, period, q.view, q.compare, {
@@ -546,6 +550,10 @@ export class AnalysisService {
   }
 }
 
+const CompareBody = z.object({
+  pairs: z.array(z.object({ key: z.string().min(1).max(64), current: z.string().regex(/^-?\d+(\.\d+)?$/).nullable(), previous: z.string().regex(/^-?\d+(\.\d+)?$/).nullable() })).min(1).max(200),
+});
+
 @Controller('analysis')
 export class AnalysisController {
   constructor(@Inject(AnalysisService) private analysis: AnalysisService) {}
@@ -566,6 +574,14 @@ export class AnalysisController {
   @RequirePermission('reports.read')
   ratios(@CurrentActor() actor: Actor, @Query() query: unknown) {
     return this.analysis.ratios(actor, parse(Analysis, query));
+  }
+
+  /** Change between two values for each pair, worked out by the engine: no percentage from a zero base or across a change of sign. */
+  @Post('compare')
+  @HttpCode(200)
+  @RequirePermission('reports.read')
+  compare(@Body() body: unknown) {
+    return this.analysis.compare(parse(CompareBody, body));
   }
 
   @Get('working-capital')

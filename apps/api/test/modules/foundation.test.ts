@@ -33,7 +33,9 @@ describe('versioned addresses', () => {
     const plain = await raw('/api/context', { cookie });
     const versioned = await raw('/api/v1/context', { cookie });
     assert.equal(versioned.status, 200);
-    assert.deepEqual(versioned.body, plain.body);
+    // v1 wraps the same answer in the envelope (src/v1.ts).
+    assert.equal(versioned.body.success, true);
+    assert.deepEqual(versioned.body.data, plain.body);
     assert.equal((await raw('/api/v1/context')).status, 401, 'and still needs a session');
   });
 
@@ -54,7 +56,7 @@ describe('versioned addresses', () => {
     assert.equal((await user.post('/security/mfa/confirm', { code: totp(base32Decode(enrol.body.secret), totpStep()) })).status, 200);
     const res = await raw('/api/v1/auth/login', { method: 'POST', body: { email: 'twostep@test.example', password: PASSWORD } });
     assert.equal(res.status, 403);
-    assert.equal(res.body.code, 'MFA_REQUIRED');
+    assert.equal(res.body.errors[0].code, 'MFA_REQUIRED');
   });
 });
 
@@ -64,7 +66,7 @@ describe('OpenAPI document', () => {
   });
 
   it('lists every route with its access rule and plan feature', async () => {
-    const doc = (await raw('/api/v1/openapi.json', { cookie: w.sessions.auditor.cookie })).body;
+    const doc = (await raw('/api/v1/openapi.json', { cookie: w.sessions.auditor.cookie })).body.data;
     assert.equal(doc.openapi, '3.1.0');
     const operations = Object.values(doc.paths).flatMap((p: any) => Object.values(p));
     assert.ok(operations.length > 450, `only ${operations.length} operations`);

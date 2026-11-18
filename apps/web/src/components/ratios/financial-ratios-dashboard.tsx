@@ -48,7 +48,6 @@ import { RatioGrowthTable } from './ratio-growth-table';
 import { RatioInsightsPanel } from './ratio-insights-panel';
 import { CalculationRunStatus } from '@/components/financial/calculation-run-status';
 import { ReportControls } from '@/components/financial/report-controls';
-import { RatioKpiGrid } from './ratio-kpi-grid';
 import { RatioRegisterTable } from './ratio-register-table';
 import { RatioTrendCharts } from './ratio-trend-charts';
 
@@ -315,20 +314,8 @@ export function FinancialRatiosDashboard({
         ))}
       </div>
 
-      {/* 3. Executive KPI Cards (Always visible on Overview, or clickable on other tabs) */}
-      <section aria-label="Executive Financial Ratio KPIs">
-        <RatioKpiGrid
-          ratios={ratios}
-          trendMonths={trendMonths}
-          previousLabel={prevLabel}
-          selectedRatioKey={selectedRatioKey || undefined}
-          onSelectRatio={(key) => setSelectedRatioKey(key)}
-          targets={rData.kpi_targets ?? []}
-          annual={trendMonths.some((m: any) => m.data_basis === 'ANNUAL_LUMP_SUM') && rData.comparative_range && rData.current_range
-            ? { previousLabel: rData.comparative_range.to.slice(0, 4), currentLabel: rData.current_range.to.slice(0, 4) }
-            : null}
-        />
-      </section>
+      {/* Key ratio cards are shown under the page header, from the calculation engine with their status, formula and
+          change (module_metrics); the tables below give every ratio. */}
 
       {/* 4. Tab Views Content */}
       <div className="space-y-6">

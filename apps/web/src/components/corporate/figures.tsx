@@ -1,5 +1,6 @@
 'use client';
 
+import { pctText, useCompare } from '@/lib/compare';
 import { Check, CheckCircle2, Sparkles } from 'lucide-react';
 import { Panel } from '@/components/finance';
 
@@ -43,7 +44,9 @@ export function Takeaways({ items, title = 'Key Takeaways' }: { items: string[];
 export function RangeBar({ low, mid, high, format, midLabel }: { low: string; mid: string; high: string; format: (v: string) => string; midLabel: string }) {
   const [l, m, h] = [Number(low), Number(mid), Number(high)];
   const at = h > l ? Math.max(10, Math.min(90, ((m - l) / (h - l)) * 100)) : 50;
-  const spread = (v: number) => (m ? `${v >= m ? '+' : ''}${(((v - m) / Math.abs(m)) * 100).toFixed(1)}%` : '');
+  // The spread of the low and high values around the central one, as the engine works it out.
+  const spreads = useCompare([{ key: 'low', current: low, previous: mid }, { key: 'high', current: high, previous: mid }]);
+  const spread = (key: 'low' | 'high') => pctText(spreads.get(key));
   return (
     <div className="px-3 pb-3 pt-12">
       <div className="relative h-2 rounded-full bg-blue-100">
@@ -63,11 +66,11 @@ export function RangeBar({ low, mid, high, format, midLabel }: { low: string; mi
       <div className="mt-3.5 flex justify-between text-[12px]">
         <div>
           <span className="block font-bold tabular text-slate-800">{format(low)}</span>
-          <span className="text-slate-500 font-medium">({spread(l)})</span>
+          <span className="text-slate-500 font-medium">({spread('low')})</span>
         </div>
         <div className="text-end">
           <span className="block font-bold tabular text-slate-800">{format(high)}</span>
-          <span className="text-slate-500 font-medium">({spread(h)})</span>
+          <span className="text-slate-500 font-medium">({spread('high')})</span>
         </div>
       </div>
     </div>

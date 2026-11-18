@@ -739,19 +739,21 @@ def merger(i: Inputs) -> dict:
     income, shares, target_income = i.number("acquirer_net_income"), i.number("acquirer_shares"), i.number("target_net_income")
     offer, stock, price = i.number("offer_value"), i.rate("stock_share"), i.number("acquirer_share_price")
     debt_rate, tax, synergy = i.rate("cost_of_debt"), i.rate("tax_rate"), i.number("pre_tax_synergies", ZERO)
+    # One-off costs of combining the businesses in the first year, before tax; optional, and none if not entered.
+    integration = i.number("integration_costs", ZERO)
     if shares <= ZERO or price <= ZERO:
         raise ModelError("Shares and share price must be above zero.")
     issued = offer * stock / price
     borrowed = offer * (1 - stock)
     finance = borrowed * debt_rate * (1 - tax)
-    combined = income + target_income + synergy * (1 - tax) - finance
+    combined = income + target_income + synergy * (1 - tax) - finance - integration * (1 - tax)
     before, after = income / shares, combined / (shares + issued)
     change = (after - before) / before if before else None
-    needed = None if 1 - tax == ZERO else ((before * (shares + issued)) - (income + target_income - finance)) / (1 - tax)
+    needed = None if 1 - tax == ZERO else ((before * (shares + issued)) - (income + target_income - finance - integration * (1 - tax))) / (1 - tax)
     return result(
         [figure("Earnings per share before", plain(before, 4), "number"), figure("Earnings per share after", plain(after, 4), "number"), figure("Accretion or dilution", percent(change), "percent"),
          figure("New shares issued", plain(issued), "number"), figure("New debt", money(borrowed)), figure("Synergies needed to break even", money(max(needed, ZERO)))],
-        [table("Combined earnings", ["Item", "Amount"], [["Acquirer net income", money(income)], ["Target net income", money(target_income)], ["After-tax synergies", money(synergy * (1 - tax))], ["After-tax financing cost", money(-finance)], ["Combined net income", money(combined)]])],
+        [table("Combined earnings", ["Item", "Amount"], [["Acquirer net income", money(income)], ["Target net income", money(target_income)], ["After-tax synergies", money(synergy * (1 - tax))], ["After-tax financing cost", money(-finance)], ["After-tax integration costs", money(-integration * (1 - tax))], ["Combined net income", money(combined)]])],
     )
 
 

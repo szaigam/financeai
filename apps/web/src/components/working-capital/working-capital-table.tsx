@@ -13,12 +13,12 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import { downloadCsv } from '@/lib/csv';
+import { pctText, useCompare } from '@/lib/compare';
 import { useWorkspace } from '@/lib/context';
 import {
   formatCurrencyAmount,
   formatDays,
   formatTwoDecimal,
-  formatVariancePct,
   type WorkingCapitalReportData,
 } from './types';
 
@@ -32,15 +32,19 @@ export interface MetricRegisterRow {
   key: string;
   name: string;
   category: 'Position' | 'Receivables' | 'Inventory' | 'Payables' | 'Cycle';
-  currentVal: number;
-  comparativeVal: number;
+  /** null when the engine has no value: shown as missing, never as zero. */
+  currentVal: number | null;
+  comparativeVal: number | null;
   isDays: boolean;
   formula: string;
   normalSide: 'DEBIT' | 'CREDIT' | 'NET';
-  status: 'Optimal' | 'Normal' | 'Monitor' | 'Deficit';
+  status: 'Optimal' | 'Normal' | 'Monitor' | 'Deficit' | 'Not available';
   statusColor: string;
   sourceAccounts: string;
 }
+
+/** A figure as the API gives it, or null when there is none. */
+const num = (v: unknown): number | null => (v === null || v === undefined || v === '' || isNaN(Number(v)) ? null : Number(v));
 
 export function WorkingCapitalTable({ data, onSelectMetric, onOpenExport }: TableProps) {
   const { entity } = useWorkspace();
@@ -68,24 +72,24 @@ export function WorkingCapitalTable({ data, onSelectMetric, onOpenExport }: Tabl
         key: 'working_capital',
         name: 'Net Working Capital (NWC)',
         category: 'Position',
-        currentVal: Number(m.working_capital || 0),
-        comparativeVal: Number(cm.working_capital || 0),
+        currentVal: num(m.working_capital),
+        comparativeVal: num(cm.working_capital),
         isDays: false,
         formula: 'Current Assets − Current Liabilities',
         normalSide: 'NET',
-        status: Number(m.working_capital || 0) >= 0 ? 'Optimal' : 'Deficit',
+        // The sign of the figure, stated as such: current liabilities exceed current assets, or they do not.
+        status: num(m.working_capital) === null ? 'Not available' : num(m.working_capital)! >= 0 ? 'Normal' : 'Deficit',
         statusColor:
-          Number(m.working_capital || 0) >= 0
-            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-            : 'bg-rose-50 text-rose-700 border-rose-200',
-        sourceAccounts: 'Subtypes: CASH, RECEIVABLES, INVENTORY vs PAYABLES, CURRENT_LIABILITY',
+          num(m.working_capital) === null ? 'bg-slate-50 text-slate-500 border-slate-200'
+            : num(m.working_capital)! >= 0 ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-rose-50 text-rose-700 border-rose-200',
+        sourceAccounts: 'Current asset accounts against current liability accounts',
       },
       {
         key: 'current_assets',
         name: 'Total Current Assets',
         category: 'Position',
-        currentVal: Number(m.current_assets || 0),
-        comparativeVal: Number(cm.current_assets || 0),
+        currentVal: num(m.current_assets),
+        comparativeVal: num(cm.current_assets),
         isDays: false,
         formula: 'Cash + Receivables + Inventory + Prepaids + Other Current Assets',
         normalSide: 'DEBIT',
@@ -97,8 +101,8 @@ export function WorkingCapitalTable({ data, onSelectMetric, onOpenExport }: Tabl
         key: 'current_liabilities',
         name: 'Total Current Liabilities',
         category: 'Position',
-        currentVal: Number(m.current_liabilities || 0),
-        comparativeVal: Number(cm.current_liabilities || 0),
+        currentVal: num(m.current_liabilities),
+        comparativeVal: num(cm.current_liabilities),
         isDays: false,
         formula: 'Trade Payables + Short-term Provisions + Accrued Expenses',
         normalSide: 'CREDIT',
@@ -110,123 +114,127 @@ export function WorkingCapitalTable({ data, onSelectMetric, onOpenExport }: Tabl
         key: 'cash',
         name: 'Cash and Cash Equivalents',
         category: 'Position',
-        currentVal: Number(m.cash || 0),
-        comparativeVal: Number(cm.cash || 0),
+        currentVal: num(m.cash),
+        comparativeVal: num(cm.cash),
         isDays: false,
         formula: 'Bank Accounts + Cash in Hand + Marketable Securities',
         normalSide: 'DEBIT',
-        status: Number(m.cash || 0) > 0 ? 'Optimal' : 'Monitor',
+        // Cash at or below zero (an overdrawn account) is worth a look; that is a fact of the sign, not a benchmark.
+        status: num(m.cash) === null ? 'Not available' : num(m.cash)! > 0 ? 'Normal' : 'Monitor',
         statusColor:
-          Number(m.cash || 0) > 0
-            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-            : 'bg-amber-50 text-amber-700 border-amber-200',
-        sourceAccounts: '1000 Operating bank, 1001 Cash and equivalents',
+          num(m.cash) === null ? 'bg-slate-50 text-slate-500 border-slate-200'
+            : num(m.cash)! > 0 ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-amber-50 text-amber-700 border-amber-200',
+        sourceAccounts: 'Accounts of the Cash subtype',
       },
       {
         key: 'receivables',
         name: 'Trade Receivables (Gross)',
         category: 'Receivables',
-        currentVal: Number(m.receivables || 0),
-        comparativeVal: Number(cm.receivables || 0),
+        currentVal: num(m.receivables),
+        comparativeVal: num(cm.receivables),
         isDays: false,
         formula: 'Outstanding unpaid customer accounts receivable',
         normalSide: 'DEBIT',
         status: 'Normal',
         statusColor: 'bg-slate-50 text-slate-700 border-slate-200',
-        sourceAccounts: '1100 Trade receivables (Control Account)',
+        sourceAccounts: 'Accounts of the Receivables subtype',
       },
       {
         key: 'inventory',
         name: 'Merchandise & Finished Goods Inventory',
         category: 'Inventory',
-        currentVal: Number(m.inventory || 0),
-        comparativeVal: Number(cm.inventory || 0),
+        currentVal: num(m.inventory),
+        comparativeVal: num(cm.inventory),
         isDays: false,
         formula: 'Valued on-hand inventory at cost',
         normalSide: 'DEBIT',
         status: 'Normal',
         statusColor: 'bg-slate-50 text-slate-700 border-slate-200',
-        sourceAccounts: '1200 Inventory (Subtype: INVENTORY)',
+        sourceAccounts: 'Accounts of the Inventory subtype',
       },
       {
         key: 'payables',
         name: 'Trade Payables',
         category: 'Payables',
-        currentVal: Number(m.payables || 0),
-        comparativeVal: Number(cm.payables || 0),
+        currentVal: num(m.payables),
+        comparativeVal: num(cm.payables),
         isDays: false,
         formula: 'Outstanding unpaid vendor and supplier bills',
         normalSide: 'CREDIT',
         status: 'Normal',
         statusColor: 'bg-slate-50 text-slate-700 border-slate-200',
-        sourceAccounts: '2000 Trade payables (Control Account)',
+        sourceAccounts: 'Accounts of the Payables subtype',
       },
       {
         key: 'dso',
         name: 'Days Sales Outstanding (DSO)',
         category: 'Cycle',
-        currentVal: Number(dso?.value || 0),
-        comparativeVal: Number(dso?.comparative || 0),
+        currentVal: num(dso?.value),
+        comparativeVal: num(dso?.comparative),
         isDays: true,
         formula: '(Trade Receivables ÷ Revenue) × Period Days',
         normalSide: 'NET',
-        status: Number(dso?.value || 0) <= 45 ? 'Optimal' : 'Monitor',
+        // Flagged by the engine against the ratio's review thresholds (ratio_definitions), not a number written here.
+        status: dso?.value === null || dso?.value === undefined ? 'Not available' : dso.review ? 'Monitor' : 'Normal',
         statusColor:
-          Number(dso?.value || 0) <= 45
-            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-            : 'bg-amber-50 text-amber-700 border-amber-200',
-        sourceAccounts: 'Account 1100 vs 4000-4999 Revenue accounts',
+          dso?.value === null || dso?.value === undefined ? 'bg-slate-50 text-slate-500 border-slate-200'
+            : dso.review ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200',
+        sourceAccounts: 'Receivable accounts against revenue accounts',
       },
       {
         key: 'dio',
         name: 'Days Inventory Outstanding (DIO)',
         category: 'Cycle',
-        currentVal: Number(dio?.value || 0),
-        comparativeVal: Number(dio?.comparative || 0),
+        currentVal: num(dio?.value),
+        comparativeVal: num(dio?.comparative),
         isDays: true,
         formula: '(Inventory ÷ Cost of Goods Sold) × Period Days',
         normalSide: 'NET',
-        status: Number(dio?.value || 0) <= 60 ? 'Optimal' : 'Monitor',
+        // Flagged by the engine against the ratio's review thresholds (ratio_definitions), not a number written here.
+        status: dio?.value === null || dio?.value === undefined ? 'Not available' : dio.review ? 'Monitor' : 'Normal',
         statusColor:
-          Number(dio?.value || 0) <= 60
-            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-            : 'bg-amber-50 text-amber-700 border-amber-200',
-        sourceAccounts: 'Account 1200 vs 5000-5999 COGS accounts',
+          dio?.value === null || dio?.value === undefined ? 'bg-slate-50 text-slate-500 border-slate-200'
+            : dio.review ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200',
+        sourceAccounts: 'Inventory accounts against cost of sales accounts',
       },
       {
         key: 'dpo',
         name: 'Days Payables Outstanding (DPO)',
         category: 'Cycle',
-        currentVal: Number(dpo?.value || 0),
-        comparativeVal: Number(dpo?.comparative || 0),
+        currentVal: num(dpo?.value),
+        comparativeVal: num(dpo?.comparative),
         isDays: true,
         formula: '(Trade Payables ÷ Cost of Goods Sold) × Period Days',
         normalSide: 'NET',
-        status: Number(dpo?.value || 0) >= 30 ? 'Optimal' : 'Monitor',
+        // Flagged by the engine against the ratio's review thresholds (ratio_definitions), not a number written here.
+        status: dpo?.value === null || dpo?.value === undefined ? 'Not available' : dpo.review ? 'Monitor' : 'Normal',
         statusColor:
-          Number(dpo?.value || 0) >= 30
-            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-            : 'bg-slate-100 text-slate-700 border-slate-200',
-        sourceAccounts: 'Account 2000 vs 5000-5999 COGS accounts',
+          dpo?.value === null || dpo?.value === undefined ? 'bg-slate-50 text-slate-500 border-slate-200'
+            : dpo.review ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200',
+        sourceAccounts: 'Payable accounts against cost of sales accounts',
       },
       {
         key: 'cash_conversion_cycle',
         name: 'Cash Conversion Cycle (CCC)',
         category: 'Cycle',
-        currentVal: Number(ccc?.value || 0),
-        comparativeVal: Number(ccc?.comparative || 0),
+        currentVal: num(ccc?.value),
+        comparativeVal: num(ccc?.comparative),
         isDays: true,
         formula: 'DSO + DIO − DPO',
         normalSide: 'NET',
-        status: Number(ccc?.value || 0) <= 40 ? 'Optimal' : 'Monitor',
+        // Flagged by the engine against the ratio's review thresholds (ratio_definitions), not a number written here.
+        status: ccc?.value === null || ccc?.value === undefined ? 'Not available' : ccc.review ? 'Monitor' : 'Normal',
         statusColor:
-          Number(ccc?.value || 0) <= 40
-            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-            : 'bg-amber-50 text-amber-700 border-amber-200',
-        sourceAccounts: 'Composite turnaround calculation',
+          ccc?.value === null || ccc?.value === undefined ? 'bg-slate-50 text-slate-500 border-slate-200'
+            : ccc.review ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200',
+        sourceAccounts: 'DSO + DIO − DPO, from the ratios above',
       },
     ];
   }, [m, cm, dso, dio, dpo, ccc]);
+
+  // Variances from the calculation engine: no percentage from a zero base or across a change of sign.
+  const changes = useCompare(allRows.map((r) => ({ key: r.key, current: r.currentVal, previous: r.comparativeVal })));
+  const varianceOf = (r: MetricRegisterRow) => num(changes.get(r.key)?.change);
 
   // Filtering
   const filteredRows = useMemo(() => {
@@ -245,16 +253,15 @@ export function WorkingCapitalTable({ data, onSelectMetric, onOpenExport }: Tabl
     return [...filteredRows].sort((a, b) => {
       let diff = 0;
       if (sortField === 'name') diff = a.name.localeCompare(b.name);
-      else if (sortField === 'current') diff = a.currentVal - b.currentVal;
-      else if (sortField === 'comparative') diff = a.comparativeVal - b.comparativeVal;
-      else if (sortField === 'variance') {
-        const vA = a.currentVal - a.comparativeVal;
-        const vB = b.currentVal - b.comparativeVal;
-        diff = vA - vB;
-      }
+      // Sorting orders rows; a missing value sorts last.
+      const order = (x: number | null, y: number | null) => (x === null ? (y === null ? 0 : -1) : y === null ? 1 : x - y);
+      if (sortField === 'current') diff = order(a.currentVal, b.currentVal);
+      else if (sortField === 'comparative') diff = order(a.comparativeVal, b.comparativeVal);
+      else if (sortField === 'variance') diff = order(varianceOf(a), varianceOf(b));
       return sortDir === 'asc' ? diff : -diff;
     });
-  }, [filteredRows, sortField, sortDir]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filteredRows, sortField, sortDir, changes]);
 
   const handleSort = (field: typeof sortField) => {
     if (sortField === field) {
@@ -268,11 +275,12 @@ export function WorkingCapitalTable({ data, onSelectMetric, onOpenExport }: Tabl
   const handleDownloadCsv = () => {
     const headers = ['Metric', 'Category', 'Current', 'Comparative', 'Variance', 'Variance %', 'Formula', 'Source Accounts'];
     const rows = sortedRows.map((r) => {
-      const variance = r.currentVal - r.comparativeVal;
-      const vPct = formatVariancePct(r.currentVal, r.comparativeVal).text;
-      const curStr = r.isDays ? `${r.currentVal.toFixed(2)} days` : r.currentVal.toFixed(2);
-      const prevStr = r.isDays ? `${r.comparativeVal.toFixed(2)} days` : r.comparativeVal.toFixed(2);
-      const varStr = r.isDays ? `${variance.toFixed(2)} days` : variance.toFixed(2);
+      const variance = varianceOf(r);
+      const vPct = pctText(changes.get(r.key));
+      const text = (v: number | null) => (v === null ? '' : r.isDays ? `${v.toFixed(2)} days` : v.toFixed(2));
+      const curStr = text(r.currentVal);
+      const prevStr = text(r.comparativeVal);
+      const varStr = text(variance);
       return [r.name, r.category, curStr, prevStr, varStr, vPct, r.formula, r.sourceAccounts];
     });
     downloadCsv(`working-capital-register-${entity.name}-${data.period}.csv`, [headers, ...rows]);
@@ -419,8 +427,9 @@ export function WorkingCapitalTable({ data, onSelectMetric, onOpenExport }: Tabl
               </tr>
             ) : (
               sortedRows.map((row) => {
-                const variance = row.currentVal - row.comparativeVal;
-                const vPct = formatVariancePct(row.currentVal, row.comparativeVal);
+                const variance = varianceOf(row);
+                const change = changes.get(row.key);
+                const vPct = { text: pctText(change), num: num(change?.change_pct) };
 
                 const currentFormatted = row.isDays
                   ? formatDays(row.currentVal)
@@ -464,14 +473,14 @@ export function WorkingCapitalTable({ data, onSelectMetric, onOpenExport }: Tabl
                       <div className="flex items-center justify-end gap-1.5">
                         <span
                           className={
-                            variance > 0
+                            variance !== null && variance > 0
                               ? 'text-emerald-700'
-                              : variance < 0
+                              : variance !== null && variance < 0
                               ? 'text-rose-700'
                               : 'text-slate-500'
                           }
                         >
-                          {variance > 0 ? '+' : ''}
+                          {variance !== null && variance > 0 ? '+' : ''}
                           {varianceFormatted}
                         </span>
                         <span className="text-[10px] text-slate-400">({vPct.text})</span>

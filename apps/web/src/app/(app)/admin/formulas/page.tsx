@@ -27,7 +27,16 @@ function Pill({ tone = 'neutral', children }: { tone?: 'ok' | 'warn' | 'bad' | '
   );
 }
 
+/** The calculation status standard: what a result is, or why there is none. */
+const CALC_STATUS: Record<string, { tone: 'ok' | 'warn' | 'bad' | undefined; label: string }> = {
+  ACTUAL: { tone: 'ok', label: 'Actual' }, CALCULATED: { tone: 'ok', label: 'Calculated' }, ESTIMATED: { tone: 'warn', label: 'Estimated' },
+  FORECAST: { tone: undefined, label: 'Forecast' }, SCENARIO: { tone: undefined, label: 'Scenario' }, PARTIAL: { tone: 'warn', label: 'Partial' },
+  MISSING_INPUT: { tone: 'bad', label: 'Missing input' }, UNMAPPED: { tone: 'bad', label: 'Unmapped' }, UNVERIFIED: { tone: 'warn', label: 'Unverified' },
+  NOT_APPLICABLE: { tone: undefined, label: 'Not applicable' }, BLOCKED: { tone: 'bad', label: 'Blocked' },
+};
+
 function statusBadge(status?: string | null) {
+  if (status && CALC_STATUS[status]) return <Pill tone={CALC_STATUS[status].tone}>{CALC_STATUS[status].label}</Pill>;
   if (status === 'COMPLETE' || status === 'COMPLETED' || status === 'RESOLVED') {
     return <Pill tone="ok">{status}</Pill>;
   }
@@ -237,7 +246,18 @@ function FormulaTraceDrawer({
                   </div>
                 </div>
 
-                {latest.missing_dependencies?.length > 0 && (
+                <div className="flex items-center gap-2 text-[12px]"><span className="text-ink-2">Status</span>{statusBadge(latest.calculation_status ?? latest.status)}</div>
+                {latest.explanation && (
+                  <div className="space-y-1 rounded-lg border border-line bg-warning-soft px-3 py-2 text-[12px] text-ink">
+                    {latest.explanation.reason && <p>{latest.explanation.reason}</p>}
+                    {latest.explanation.assumption && <p>Assumes: {latest.explanation.assumption}</p>}
+                    {latest.explanation.missing_inputs?.length > 0 && <p>Missing: <span className="font-mono">{latest.explanation.missing_inputs.join(', ')}</span></p>}
+                    {latest.explanation.required_sources?.length > 0 && <p>Where it comes from: {latest.explanation.required_sources.join('; ')}</p>}
+                    {latest.explanation.affected_calculations?.length > 0 && <p>Holds up: <span className="font-mono">{latest.explanation.affected_calculations.join(', ')}</span></p>}
+                    {latest.explanation.recommended_action && <p className="font-medium">{latest.explanation.recommended_action}</p>}
+                  </div>
+                )}
+                {!latest.explanation && latest.missing_dependencies?.length > 0 && (
                   <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[12px] text-amber-900">
                     Missing Dependencies: <span className="font-mono">{latest.missing_dependencies.join(', ')}</span>
                   </div>
@@ -444,7 +464,7 @@ export default function FormulasPage() {
           <span className="flex items-center gap-2">
             <CheckCircle2 size={16} aria-hidden />
             Executed <strong>{executeAll.data.scope_count}</strong> formulas for <strong>{executeAll.data.entity.name}</strong> ({executeAll.data.period.name}):
-            <strong> {executeAll.data.complete_count}</strong> COMPLETE, <strong>{executeAll.data.incomplete_count}</strong> INCOMPLETE.
+            {' '}{Object.entries(executeAll.data.status_counts ?? {}).map(([k, n]) => `${n} ${CALC_STATUS[k]?.label.toLowerCase() ?? k}`).join(', ') || `${executeAll.data.complete_count} complete, ${executeAll.data.incomplete_count} incomplete`}.
           </span>
           <span className="font-mono text-[11px]">Run ID: {executeAll.data.run_id}</span>
         </div>

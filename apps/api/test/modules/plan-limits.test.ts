@@ -41,8 +41,10 @@ describe('plan limits', () => {
     assert.equal(first.status, 201, JSON.stringify(first.body));
     const second = await w.sessions.admin.post('/v1/connections', { connectorCode: 'FILES', name: 'Two', settings: {} });
     assert.equal(second.status, 403);
-    assert.equal(second.body.code, 'PLAN_LIMIT');
-    assert.match(second.body.message, /allows 1 accounting connections/);
+    // A v1 answer: the error is in the envelope.
+    assert.equal(second.body.success, false);
+    assert.equal(second.body.errors[0].code, 'PLAN_LIMIT');
+    assert.match(second.body.errors[0].message, /allows 1 accounting connections/);
     await w.db.run(`UPDATE connections SET status = 'DISCONNECTED' WHERE id = ?`, [first.body.id]);
     assert.equal((await w.sessions.admin.post('/connections', { connectorCode: 'FILES', name: 'Three', settings: {} })).status, 201);
   });

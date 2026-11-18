@@ -43,6 +43,13 @@ export class FormulasController {
     });
   }
 
+  /** Value, unit, period, status, formula and source for each metric: the contract KPI cards and charts read. */
+  @Get('metrics')
+  @RequirePermission('reports.read')
+  metrics(@CurrentActor() actor: Actor, @Query() query: unknown) {
+    return this.history.metrics(actor, parse(z.object({ entityId: z.string().min(1), periodId: z.string().min(1), metrics: z.string().max(2000).optional(), module: z.string().min(1).max(48).optional(), comparePeriodId: z.string().min(1).optional(), history: z.coerce.number().int().min(0).max(24).optional() }), query));
+  }
+
   @Get('dag')
   @RequirePermission('formulas.read')
   getDag() {

@@ -22,7 +22,6 @@ import { WorkingCapitalCharts } from './working-capital-charts';
 import { WorkingCapitalDrawer } from './working-capital-drawer';
 import { WorkingCapitalExportModal } from './working-capital-export-modal';
 import { WorkingCapitalIntelligence } from './working-capital-intelligence';
-import { WorkingCapitalKpiGrid } from './working-capital-kpi-grid';
 import { WorkingCapitalCycle } from '@/components/financial-ui/working-capital-cycle';
 import { WorkingCapitalReconciliation } from './working-capital-reconciliation';
 import { WorkingCapitalTable } from './working-capital-table';
@@ -194,13 +193,7 @@ export function WorkingCapitalDashboard({
         </div>
       </div>
 
-      {/* 1. Executive KPI Cards (5 Cards with Sparklines & Change %) */}
-      <WorkingCapitalKpiGrid
-        data={data}
-        trendMonths={trendMonths}
-        selectedMetric={selectedMetric || undefined}
-        onSelectMetric={(key) => setSelectedMetric(key)}
-      />
+      {/* Key working capital cards are shown under the page header, from the calculation engine (module_metrics). */}
 
       {/* 2. Dedicated Cash Conversion Cycle Infographic Flow */}
       <WorkingCapitalCycle

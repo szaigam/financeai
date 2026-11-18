@@ -95,7 +95,7 @@ export function formatDays(val: string | number | null | undefined): string {
   if (val === null || val === undefined || val === '') return '—';
   const n = typeof val === 'number' ? val : Number(String(val).replace(/,/g, ''));
   if (isNaN(n)) return '—';
-  return `${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} days`;
+  return `${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} days`;
 }
 
 /** Formats currency amounts strictly to 2 decimals with currency symbol or code. */
@@ -109,7 +109,7 @@ export function formatCurrencyAmount(
   if (isNaN(n)) return '—';
   const prefix = currency ? `${currency} ` : '';
   const isNeg = n < 0;
-  const formatted = Math.abs(n).toLocaleString('en-US', {
+  const formatted = Math.abs(n).toLocaleString(undefined, {
     minimumFractionDigits: minorUnits,
     maximumFractionDigits: minorUnits,
   });
@@ -131,7 +131,7 @@ export function splitCurrencyAmount(
     return { currency: '', numberStr: '—', isNegative: false };
   }
   const isNegative = n < 0;
-  const numberStr = Math.abs(n).toLocaleString('en-US', {
+  const numberStr = Math.abs(n).toLocaleString(undefined, {
     minimumFractionDigits: minorUnits,
     maximumFractionDigits: minorUnits,
   });
@@ -156,7 +156,7 @@ export function formatShortCurrency(
   } else if (abs >= 1_000) {
     formatted = `${(abs / 1_000).toFixed(1)}k`;
   } else {
-    formatted = abs.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    formatted = abs.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
   return n < 0 ? `(${prefix}${formatted})` : `${prefix}${formatted}`;
 }
@@ -166,30 +166,6 @@ export function formatTwoDecimal(val: string | number | null | undefined, suffix
   if (val === null || val === undefined || val === '') return '—';
   const n = typeof val === 'number' ? val : Number(String(val).replace(/,/g, ''));
   if (isNaN(n)) return '—';
-  return `${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${suffix}`;
+  return `${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${suffix}`;
 }
 
-/** Formats percentage change with sign, or "-" when comparative is missing. */
-export function formatVariancePct(
-  curr: string | number | null | undefined,
-  prev: string | number | null | undefined
-): { text: string; num: number | null; direction: 'up' | 'down' | 'flat' | 'none' } {
-  if (curr === null || curr === undefined || prev === null || prev === undefined) {
-    return { text: '—', num: null, direction: 'none' };
-  }
-  const c = typeof curr === 'number' ? curr : Number(String(curr).replace(/,/g, ''));
-  const p = typeof prev === 'number' ? prev : Number(String(prev).replace(/,/g, ''));
-  if (isNaN(c) || isNaN(p) || p === 0) {
-    return { text: '—', num: null, direction: 'none' };
-  }
-  const pct = ((c - p) / Math.abs(p)) * 100;
-  if (Math.abs(pct) < 0.01) {
-    return { text: '0.00%', num: 0, direction: 'flat' };
-  }
-  const sign = pct > 0 ? '+' : '';
-  return {
-    text: `${sign}${pct.toFixed(2)}%`,
-    num: pct,
-    direction: pct > 0 ? 'up' : 'down',
-  };
-}

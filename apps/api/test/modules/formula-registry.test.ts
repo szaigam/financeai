@@ -120,6 +120,11 @@ before(async () => {
   ok(await admin.post(`/statement-imports/${inrUploadId}/submit`));
   ok(await w.sessions.checker.post(`/statement-imports/${inrUploadId}/approve`));
 
+  // The company tags its share capital account (Chart of Accounts), as it would to have new shares issued detected;
+  // an untagged account would leave share capital missing, never zero.
+  await w.db.run(`INSERT IGNORE INTO plan_account_tags (tenant_id, account_id, view_code)
+    SELECT tenant_id, id, 'SHARE_CAPITAL' FROM accounts WHERE name = 'Common Shares'`);
+
   const [p15] = await w.db.query(`SELECT id FROM accounting_periods WHERE entity_id = ? AND end_date = '2015-12-31'`, [entityId]);
   const [p25] = await w.db.query(`SELECT id FROM accounting_periods WHERE entity_id = ? AND end_date = '2025-03-31'`, [inrEntityId]);
   fy15PeriodId = p15.id;

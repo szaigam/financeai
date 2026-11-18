@@ -55,7 +55,7 @@ export function FormulaTransparencyModal({
   onClose,
   data,
 }: FormulaTransparencyModalProps) {
-  const { entity, period } = useWorkspace();
+  const { entity, period, user } = useWorkspace();
   const [copied, setCopied] = React.useState(false);
 
   if (!isOpen || !data) return null;
@@ -65,14 +65,14 @@ export function FormulaTransparencyModal({
   const formattedVal =
     data.value !== null && data.value !== undefined
       ? typeof data.value === 'number'
-        ? data.value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+        ? data.value.toLocaleString(user.locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
         : data.value
       : '—';
 
   const formattedPrev =
     data.previousValue !== null && data.previousValue !== undefined
       ? typeof data.previousValue === 'number'
-        ? data.previousValue.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+        ? data.previousValue.toLocaleString(user.locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
         : data.previousValue
       : null;
 

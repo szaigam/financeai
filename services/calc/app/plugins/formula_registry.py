@@ -10,6 +10,8 @@ from pydantic import BaseModel, Field
 
 from . import anomalies, assurance, corporate, planning, scores, treasury
 
+ZERO = Decimal(0)
+
 router = APIRouter(prefix="/v1/formulas", tags=["formula-registry"])
 
 _FORMULA_PREFIXES = ("INP-", "STM-", "RAT-", "SCR-", "TRS-", "FPA-", "CORP-", "AUD-", "REG-", "ANO-", "KPI-")
@@ -42,6 +44,15 @@ class FormulaDefinitionIn(BaseModel):
     missing_input_policy: str = "INCOMPLETE"
     zero_denominator_policy: str = "NOT_AVAILABLE"
     is_active: bool = True
+    # What a result is (financial_formula_definitions.result_kind): INPUT is a source value read as it stands, DERIVED is
+    # worked out from others, FORECAST and SCENARIO come from forecast or scenario assumptions.
+    result_kind: str = "DERIVED"
+    # Set when the formula uses a stated proxy (closing balance for an average, revenue for credit sales); the result is
+    # then ESTIMATED and the note says what was assumed.
+    proxy_note: str | None = None
+    # Values that must be above zero for the formula to mean anything (profit before tax for an effective tax rate).
+    requires_positive: list[str] = Field(default_factory=list)
+    not_applicable_reason: str | None = None
 
 
 class DagValidateRequest(BaseModel):
@@ -63,6 +74,11 @@ class ExecuteDagRequest(BaseModel):
     changed_keys: list[str] | None = None
     target_formula_ids: list[str] | None = None
     basis: str = "closing"
+    # Problems with the company's data (an unbalanced trial balance, lines awaiting a mapping): every result read from it
+    # is UNVERIFIED until they are resolved.
+    data_issues: list[str] = Field(default_factory=list)
+    # Uploaded lines with no confirmed account: a missing ledger figure is then UNMAPPED rather than MISSING_INPUT.
+    unmapped_lines: int = 0
 
 
 
@@ -242,10 +258,6 @@ def _eval_ast(node: Any, env: dict[str, Decimal | None], zero_policy: str) -> De
         num = _eval_ast(args[0], env, zero_policy)
         den = _eval_ast(args[1], env, zero_policy)
         if den == 0:
-            if zero_policy == "NEUTRAL_ONE":
-                return Decimal("1")
-            if zero_policy == "ZERO":
-                return Decimal("0")
             raise _ZeroDenominator()
         return num / den
     if op == "abs":
@@ -597,6 +609,67 @@ def _exec_plugin(plugin_ref: str, extract: str | None, env: dict[str, Decimal | 
     return None, None, "NOT_AVAILABLE", [plugin_ref], {}
 
 
+CALCULATION_STATUSES = (
+    "ACTUAL", "CALCULATED", "ESTIMATED", "FORECAST", "SCENARIO", "PARTIAL", "MISSING_INPUT", "UNMAPPED", "UNVERIFIED",
+    "NOT_APPLICABLE", "BLOCKED",
+)
+
+
+def _source_of(var: str, req: "ExecuteDagRequest") -> str:
+    """Where a raw input comes from, in words, so a missing one says where to look."""
+    if var.endswith("_open"):
+        return "Opening balance: posted journals before the period (or the prior year's upload)"
+    if var in req.assumptions:
+        return "Company assumptions (company settings)"
+    return "Posted journals (ledger measure)"
+
+
+def _classify(d: FormulaDefinitionIn, status: str, value: Decimal | None, missing: list[str], by_id: dict, dag: dict,
+              req: "ExecuteDagRequest", env: dict[str, Decimal | None]) -> tuple[str, dict[str, Any] | None]:
+    """The brief's calculation status for one result, with what is missing, where it should come from, which other
+    calculations it holds up, and what to do. Nothing unavailable is left unexplained."""
+    metrics = {f.metric_key: fid for fid, f in by_id.items()}
+    affected = [x for x in _compute_impact(dag, [d.formula_id]) if x != d.formula_id]
+
+    def explain(inputs: list[str], sources: list[str], action: str, reason: str | None = None) -> dict[str, Any]:
+        return {"missing_inputs": inputs, "required_sources": sources, "affected_calculations": affected, "recommended_action": action,
+                **({"reason": reason} if reason else {})}
+
+    for key in d.requires_positive:
+        dv = env.get(key)
+        if dv is not None and dv <= ZERO:
+            return "NOT_APPLICABLE", explain([], [], "None: the measure does not apply in this period.",
+                                             d.not_applicable_reason or f"{key} is not above zero.")
+    if value is None:
+        if "zero_denominator" in missing:
+            return "NOT_APPLICABLE", explain([], [], "None: the measure does not apply while its denominator is zero.",
+                                             d.not_applicable_reason or "Its denominator is zero, so the ratio has no meaning.")
+        upstream = [m for m in missing if m in by_id or m in metrics]
+        raw = [m for m in missing if m not in upstream]
+        if upstream and not raw:
+            names = sorted({metrics.get(m, m) for m in upstream})
+            return "BLOCKED", explain(names, [f"Formula {n}" for n in names], "Resolve the formulas it depends on first.")
+        if raw:
+            ledger = [m for m in raw if _source_of(m, req).startswith("Posted journals")]
+            if ledger and req.unmapped_lines:
+                return "UNMAPPED", explain(raw, [_source_of(m, req) for m in raw],
+                                           f"Map the {req.unmapped_lines} uploaded line(s) still without a confirmed account (Account Mapping).")
+            return "MISSING_INPUT", explain(raw, [_source_of(m, req) for m in raw],
+                                            "Record the missing figures (upload or post them, or set the company assumption).")
+        return "MISSING_INPUT", explain(missing, [], "Provide the missing inputs.")
+    if status == "INCOMPLETE":
+        return "PARTIAL", explain(missing, [_source_of(m, req) for m in missing], "Some parts could not be worked out; provide the inputs named.")
+    if req.data_issues and d.result_kind in ("INPUT", "DERIVED"):
+        return "UNVERIFIED", explain([], [], "Resolve the data problems on Data Validation, then recalculate.", "; ".join(req.data_issues))
+    if d.result_kind == "INPUT":
+        return "ACTUAL", None
+    if d.result_kind in ("FORECAST", "SCENARIO"):
+        return d.result_kind, None
+    if d.proxy_note:
+        return "ESTIMATED", {"assumption": d.proxy_note}
+    return "CALCULATED", None
+
+
 @router.post("/validate-dag")
 def validate_dag(req: DagValidateRequest) -> dict:
     dag = _build_dag(req.definitions)
@@ -648,6 +721,25 @@ def execute_dag(req: ExecuteDagRequest) -> dict:
     for k, v in req.comparative_inputs.items():
         if (dv := _to_dec(v)) is not None:
             cmp_env[k] = dv
+
+    # Opening figures: the registry's own formulas run on the comparative period's inputs, so opening equity or opening
+    # payables have the same definition as their closing counterparts. A value the caller supplied is kept.
+    if cmp_env:
+        opening: dict[str, Decimal | None] = dict(cmp_env)
+        for ofid in dag["execution_order"]:
+            od = dag["by_id"][ofid]
+            ospec = od.expression_spec or {}
+            if not ospec or "plugin" in ospec:
+                continue
+            try:
+                ov = _quant(_eval_ast(ospec, opening, od.zero_denominator_policy), od.precision_digits, od.rounding_mode)
+            except (_MissingInput, _ZeroDenominator):
+                continue
+            opening[ofid] = ov
+            opening[od.metric_key] = ov
+        for k, v in opening.items():
+            if v is not None and not k[:1].isupper():
+                env.setdefault(f"{k}_open", v)
 
     if req.target_formula_ids:
         target_set = set(req.target_formula_ids)
@@ -722,6 +814,10 @@ def execute_dag(req: ExecuteDagRequest) -> dict:
                 status = "NOT_AVAILABLE"
                 missing_deps = ["zero_denominator"]
 
+        calc_status, explanation = _classify(d, status, result_val, missing_deps, by_id, dag, req, env)
+        if calc_status == "NOT_APPLICABLE" and result_val is not None:
+            # A number that does not apply (a tax rate on a loss) is withheld rather than shown.
+            result_val, status = None, "NOT_AVAILABLE"
         if result_val is not None:
             env[fid] = result_val
             env[d.metric_key] = result_val
@@ -743,6 +839,8 @@ def execute_dag(req: ExecuteDagRequest) -> dict:
             "result": str(result_val) if result_val is not None else None,
             "result_text": result_text,
             "status": status,
+            "calculation_status": calc_status,
+            "explanation": explanation,
             "missing_dependencies": missing_deps,
             "source_references": src_refs,
             "calculation_timestamp": now_iso,
@@ -754,5 +852,122 @@ def execute_dag(req: ExecuteDagRequest) -> dict:
         "scope_count": len(scope),
         "complete_count": sum(1 for r in results if r["status"] == "COMPLETE"),
         "incomplete_count": sum(1 for r in results if r["status"] == "INCOMPLETE"),
+        "status_counts": {k: sum(1 for r in results if r["calculation_status"] == k) for k in sorted({r["calculation_status"] for r in results})},
         "results": results,
     }
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Registry inputs. The formula registry's raw inputs are built here from ledger rows, by account subtype and tag, so the
+# API holds no second copy of the arithmetic. A row's tags come from plan_account_tags (LAND, SHARE_CAPITAL,
+# RESEARCH_DEVELOPMENT) and from the company's control accounts (RETAINED_EARNINGS); nothing is decided by account name.
+
+class InputRow(BaseModel):
+    account_id: str
+    code: str = ""
+    name: str = ""
+    statement: str
+    section: str = ""
+    subtype: str = ""
+    normal_side: str
+    debit: Decimal = Decimal(0)
+    credit: Decimal = Decimal(0)
+    is_debt: bool = False
+    tags: list[str] = Field(default_factory=list)
+
+
+class PeriodRows(BaseModel):
+    closing: list[InputRow]
+    movements: list[InputRow]
+
+
+class InputsRequest(BaseModel):
+    current: PeriodRows
+    comparative: PeriodRows | None = None
+
+
+# Buckets that are zero when the company has no such account (a true ledger zero); every other bucket is missing then.
+# Total equity (equity_total) is every equity account plus profit not yet closed, whatever is tagged. Share capital and
+# retained earnings exist only where an account carries their tag; otherwise they are missing, never zero, so a measure
+# that needs them (new shares issued, implied dividends) says so instead of reading a false zero.
+OPTIONAL_BUCKETS = {"short_term_investments", "other_current_assets", "land", "short_term_debt", "other_current_liabilities",
+                    "other_non_current_liabilities", "other_equity", "other_income", "rd"}
+BUCKETS = ["cash", "short_term_investments", "receivables", "inventory", "other_current_assets", "non_current_assets", "land",
+           "payables", "short_term_debt", "other_current_liabilities", "long_term_debt", "other_non_current_liabilities",
+           "retained_earnings", "share_capital", "other_equity", "equity_total", "revenue", "other_income", "cogs", "opex", "rd", "sga",
+           "depreciation", "finance_cost", "tax"]
+BS_BUCKET = {"CASH": "cash", "SHORT_TERM_INVESTMENT": "short_term_investments", "RECEIVABLES": "receivables",
+             "INVENTORY": "inventory", "OTHER_CURRENT_ASSET": "other_current_assets", "NON_CURRENT_ASSET": "non_current_assets",
+             "PAYABLES": "payables", "SHORT_TERM_DEBT": "short_term_debt", "LONG_TERM_DEBT": "long_term_debt"}
+PL_BUCKET = {"REVENUE": "revenue", "OTHER_INCOME": "other_income", "COGS": "cogs", "OPEX": "opex", "DEPRECIATION": "depreciation",
+             "FINANCE_COST": "finance_cost", "TAX": "tax"}
+
+
+def _signed(r: InputRow) -> Decimal:
+    net = r.debit - r.credit
+    return -net if r.normal_side == "CREDIT" else net
+
+
+def _period_inputs(p: PeriodRows) -> tuple[dict[str, str | None], dict[str, list[dict]], bool]:
+    if not p.closing and not p.movements:
+        return {}, {}, False
+    buckets: dict[str, Decimal] = {}
+    refs: dict[str, list[dict]] = {}
+
+    def add(key: str, amount: Decimal, row: InputRow | None = None) -> None:
+        buckets[key] = buckets.get(key, ZERO) + amount
+        if row is not None and amount != ZERO:
+            refs.setdefault(key, []).append({"account_id": row.account_id, "code": row.code, "name": row.name, "subtype": row.subtype,
+                                             "amount": format(amount, "f")})
+
+    results = ZERO
+    for r in p.closing:
+        amt = _signed(r)
+        if r.statement == "PL":
+            # Profit and loss not yet closed to retained earnings belongs to them at the period end.
+            results += amt if r.section in ("REVENUE", "OTHER_INCOME") else -amt
+            continue
+        if r.subtype in BS_BUCKET:
+            add(BS_BUCKET[r.subtype], amt, r)
+            if r.subtype == "NON_CURRENT_ASSET" and "LAND" in r.tags:
+                add("land", amt, r)
+        elif r.subtype == "OTHER_CURRENT_LIABILITY":
+            add("short_term_debt" if r.is_debt else "other_current_liabilities", amt, r)
+        elif r.subtype == "OTHER_NON_CURRENT_LIABILITY":
+            add("long_term_debt" if r.is_debt else "other_non_current_liabilities", amt, r)
+        elif r.subtype == "EQUITY":
+            add("retained_earnings" if "RETAINED_EARNINGS" in r.tags else "share_capital" if "SHARE_CAPITAL" in r.tags else "other_equity", amt, r)
+            add("equity_total", amt)
+    has_equity = any(r.statement == "BS" and r.subtype == "EQUITY" for r in p.closing)
+    if has_equity or results != ZERO:
+        add("equity_total", results)
+    # Profit not yet closed belongs to retained earnings, when the company has a retained earnings account.
+    if "retained_earnings" in buckets:
+        add("retained_earnings", results)
+    for r in p.movements:
+        if r.statement != "PL" or r.section not in PL_BUCKET:
+            continue
+        amt = _signed(r)
+        add(PL_BUCKET[r.section], amt, r)
+        if r.section == "OPEX":
+            add("rd" if "RESEARCH_DEVELOPMENT" in r.tags else "sga", amt, r)
+    values = {k: (format(buckets[k], "f") if k in buckets else ("0" if k in OPTIONAL_BUCKETS else None)) for k in BUCKETS}
+    return values, refs, True
+
+
+@router.post("/inputs")
+def registry_inputs(req: InputsRequest) -> dict:
+    """The registry's raw inputs for a period and, when given, its comparative period. Derived comparative figures
+    (opening equity, opening payables) are not added up here: execute runs the registry's own formulas on the comparative
+    inputs, so each figure has one definition."""
+    values, refs, has_data = _period_inputs(req.current)
+    out: dict[str, Any] = {"has_data": has_data, "values": values, "refs": refs, "comparative_values": {}}
+    if req.comparative is not None:
+        cmp_values, _, cmp_has = _period_inputs(req.comparative)
+        if cmp_has:
+            out["comparative_values"] = cmp_values
+            debt_now = sum((Decimal(values[k] or "0") for k in ("short_term_debt", "long_term_debt")), ZERO)
+            debt_before = sum((Decimal(cmp_values[k] or "0") for k in ("short_term_debt", "long_term_debt")), ZERO)
+            # Debt repaid on the balance sheet's evidence: the fall in total debt, or nothing if debt rose.
+            out["principal_reduction_actual"] = format(max(debt_before - debt_now, ZERO), "f")
+    return out

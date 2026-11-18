@@ -29,8 +29,8 @@ export const RegisterFormulaBody = z.object({
   period_applicability: z.enum(['ALL', 'COMPARATIVE_REQUIRED']).default('ALL'),
   precision_digits: z.number().int().min(0).max(8).default(4),
   rounding_mode: z.enum(['HALF_UP', 'HALF_EVEN']).default('HALF_UP'),
-  missing_input_policy: z.enum(['INCOMPLETE', 'ZERO', 'NEUTRAL_ONE']).default('INCOMPLETE'),
-  zero_denominator_policy: z.enum(['NOT_AVAILABLE', 'ZERO', 'NEUTRAL_ONE']).default('NOT_AVAILABLE'),
+  missing_input_policy: z.enum(['INCOMPLETE']).default('INCOMPLETE'),
+  zero_denominator_policy: z.enum(['NOT_AVAILABLE']).default('NOT_AVAILABLE'),
   conflict_note: z.string().trim().max(500).nullable().optional(),
   change_reason: z.string().trim().max(255).optional(),
 });
@@ -44,8 +44,8 @@ export const UpdateFormulaBody = z.object({
   basis_mode: z.enum(['CLOSING', 'AVERAGE', 'FLOW', 'DYNAMIC']).optional(),
   precision_digits: z.number().int().min(0).max(8).optional(),
   rounding_mode: z.enum(['HALF_UP', 'HALF_EVEN']).optional(),
-  missing_input_policy: z.enum(['INCOMPLETE', 'ZERO', 'NEUTRAL_ONE']).optional(),
-  zero_denominator_policy: z.enum(['NOT_AVAILABLE', 'ZERO', 'NEUTRAL_ONE']).optional(),
+  missing_input_policy: z.enum(['INCOMPLETE']).optional(),
+  zero_denominator_policy: z.enum(['NOT_AVAILABLE']).optional(),
   conflict_note: z.string().trim().max(500).nullable().optional(),
   change_reason: z.string().trim().min(1).max(255).optional(),
 });
@@ -64,28 +64,6 @@ function parseJson<T>(value: unknown, fallback: T): T {
     try { return JSON.parse(value) as T; } catch { return fallback; }
   }
   return value as T;
-}
-
-function toScaled(value: unknown): bigint {
-  const s = String(value ?? '0').trim();
-  if (!s) return 0n;
-  const neg = s.startsWith('-');
-  const [i = '0', f = ''] = (neg ? s.slice(1) : s).split('.');
-  const scaled = BigInt(i.replace(/[^0-9]/g, '') || '0') * 10000n + BigInt((f.replace(/[^0-9]/g, '') + '0000').slice(0, 4));
-  return neg ? -scaled : scaled;
-}
-
-function fromScaled(n: bigint): string {
-  const neg = n < 0n;
-  const abs = neg ? -n : n;
-  const whole = abs / 10000n;
-  const frac = String(abs % 10000n).padStart(4, '0');
-  return `${neg ? '-' : ''}${whole}.${frac}`;
-}
-
-function signedScaled(row: any): bigint {
-  const net = toScaled(row.debit) - toScaled(row.credit);
-  return row.normal_side === 'CREDIT' ? -net : net;
 }
 
 function classifyDepType(dep: string, formulaIds: Set<string>): 'FORMULA' | 'ASSUMPTION' | 'MEASURE' {
@@ -119,6 +97,10 @@ function mapDefinitionRow(row: any) {
     rounding_mode: row.rounding_mode,
     missing_input_policy: row.missing_input_policy,
     zero_denominator_policy: row.zero_denominator_policy,
+    result_kind: row.result_kind ?? 'DERIVED',
+    proxy_note: row.proxy_note ?? null,
+    requires_positive: parseJson<string[]>(row.requires_positive_json, []),
+    not_applicable_reason: row.not_applicable_reason ?? null,
     conflict_note: row.conflict_note ?? null,
     active_version: Number(row.active_version),
     is_active: Boolean(row.is_active),
@@ -281,6 +263,10 @@ export class FormulaRegistryService {
       rounding_mode: input.rounding_mode,
       missing_input_policy: input.missing_input_policy,
       zero_denominator_policy: input.zero_denominator_policy,
+      result_kind: 'DERIVED',
+      proxy_note: null,
+      requires_positive: [] as string[],
+      not_applicable_reason: null,
       conflict_note: input.conflict_note ?? null,
       active_version: 1,
       is_active: true,
@@ -616,7 +602,7 @@ export interface NormalizedPeriodSnapshot {
 
 @Injectable()
 export class FinancialInputService {
-  constructor(@Inject(DB) private db: Db) {}
+  constructor(@Inject(DB) private db: Db, @Inject(CalcClient) private calc: CalcClient) {}
 
   async resolvePeriodSnapshot(actor: Actor, opts: { entityId?: string; periodId?: string; basis?: string }): Promise<NormalizedPeriodSnapshot> {
     let entityId = opts.entityId;
@@ -684,64 +670,31 @@ export class FinancialInputService {
       days_in_year: String(aRow?.days_in_year ?? 365),
     };
 
-    const curExtract = await this.extractSinglePeriod(actor.tenantId, entity.id, period.start_date, period.end_date, reControlIds);
-    const inputs: Record<string, string | null> = { ...curExtract.values };
-    const sourceReferences = curExtract.refs;
-
+    // The registry's raw inputs come from the engine, from ledger rows classified by subtype and tag; the comparative
+    // period's derived figures (opening equity, opening payables) are worked out by the registry's own formulas when it runs.
+    const rowsFor = async (start: string, end: string) => {
+      const [closing, movements] = await Promise.all([
+        ledgerBalances(this.db, actor.tenantId, entity.id, { to: end }),
+        ledgerBalances(this.db, actor.tenantId, entity.id, { from: start, to: end }),
+      ]);
+      const tag = (r: any) => ({ ...r, tags: reControlIds.has(String(r.account_id)) ? [...(r.tags ?? []), 'RETAINED_EARNINGS'] : r.tags ?? [] });
+      return { closing: closing.map(tag), movements: movements.map(tag) };
+    };
+    const withComparative = Boolean(comparativePeriod && Number(comparativePeriod.posted_count) > 0);
+    const extracted = await this.calc.call<{
+      has_data: boolean; values: Record<string, string | null>; refs: NormalizedPeriodSnapshot['sourceReferences'];
+      comparative_values: Record<string, string | null>; principal_reduction_actual?: string;
+    }>('/v1/formulas/inputs', {
+      current: await rowsFor(period.start_date, period.end_date),
+      comparative: withComparative ? await rowsFor(comparativePeriod.start_date, comparativePeriod.end_date) : null,
+    });
+    const inputs: Record<string, string | null> = { ...extracted.values };
+    const sourceReferences = extracted.refs;
     if (Number(repaidRows[0]?.records ?? 0) > 0) {
       inputs.principal_repaid = String(repaidRows[0].total);
     }
-
-    let comparativeInputs: Record<string, string | null> = {};
-    if (comparativePeriod && Number(comparativePeriod.posted_count) > 0) {
-      const cmpExtract = await this.extractSinglePeriod(
-        actor.tenantId,
-        entity.id,
-        comparativePeriod.start_date,
-        comparativePeriod.end_date,
-        reControlIds,
-      );
-      const cmpVals: Record<string, string | null> = { ...cmpExtract.values };
-      const sumStrict = (...ks: string[]): string | null => {
-        let total = 0n;
-        for (const k of ks) {
-          if (cmpVals[k] === null || cmpVals[k] === undefined) return null;
-          total += toScaled(cmpVals[k]!);
-        }
-        return fromScaled(total);
-      };
-      const diffStrict = (a: string | null, b: string | null): string | null =>
-        a !== null && b !== null ? fromScaled(toScaled(a) - toScaled(b)) : null;
-
-      cmpVals.current_assets = sumStrict('cash', 'short_term_investments', 'receivables', 'inventory', 'other_current_assets');
-      cmpVals.current_liabilities = sumStrict('payables', 'short_term_debt', 'other_current_liabilities');
-      cmpVals.total_assets = cmpVals.current_assets !== null && cmpVals.non_current_assets !== null
-        ? fromScaled(toScaled(cmpVals.current_assets) + toScaled(cmpVals.non_current_assets))
-        : null;
-      cmpVals.total_debt = sumStrict('short_term_debt', 'long_term_debt');
-      cmpVals.total_liabilities = cmpVals.current_liabilities !== null && cmpVals.long_term_debt !== null && cmpVals.other_non_current_liabilities !== null
-        ? fromScaled(toScaled(cmpVals.current_liabilities) + toScaled(cmpVals.long_term_debt) + toScaled(cmpVals.other_non_current_liabilities))
-        : null;
-      cmpVals.total_equity = sumStrict('retained_earnings', 'share_capital', 'other_equity');
-      cmpVals.cash_and_sti = sumStrict('cash', 'short_term_investments');
-      cmpVals.working_capital = diffStrict(cmpVals.current_assets, cmpVals.current_liabilities);
-      cmpVals.gross_profit = diffStrict(cmpVals.revenue, cmpVals.cogs);
-      cmpVals.ebitda = cmpVals.gross_profit !== null && cmpVals.other_income !== null && cmpVals.opex !== null
-        ? fromScaled(toScaled(cmpVals.gross_profit) + toScaled(cmpVals.other_income) - toScaled(cmpVals.opex))
-        : null;
-      cmpVals.ebit = diffStrict(cmpVals.ebitda, cmpVals.depreciation);
-      cmpVals.profit_before_tax = diffStrict(cmpVals.ebit, cmpVals.finance_cost);
-      cmpVals.net_income = diffStrict(cmpVals.profit_before_tax, cmpVals.tax);
-
-      comparativeInputs = cmpVals;
-      for (const [k, v] of Object.entries(cmpVals)) {
-        inputs[`${k}_open`] = v;
-      }
-      const openDebt = toScaled(cmpExtract.values.short_term_debt ?? '0') + toScaled(cmpExtract.values.long_term_debt ?? '0');
-      const closeDebt = toScaled(curExtract.values.short_term_debt ?? '0') + toScaled(curExtract.values.long_term_debt ?? '0');
-      const actualReduction = openDebt > closeDebt ? openDebt - closeDebt : 0n;
-      inputs.principal_reduction_actual = fromScaled(actualReduction);
-    }
+    const comparativeInputs: Record<string, string | null> = extracted.comparative_values ?? {};
+    if (extracted.principal_reduction_actual !== undefined) inputs.principal_reduction_actual = extracted.principal_reduction_actual;
 
     return {
       entity,
@@ -754,156 +707,8 @@ export class FinancialInputService {
       inputs,
       comparativeInputs,
       sourceReferences,
-      hasPostedData: curExtract.hasData,
+      hasPostedData: extracted.has_data,
     };
-  }
-
-  private async extractSinglePeriod(
-    tenantId: string,
-    entityId: string,
-    fromDate: string,
-    toDate: string,
-    reControlIds: Set<string>,
-  ): Promise<{
-    hasData: boolean;
-    values: Record<string, string | null>;
-    refs: Record<string, { account_id: string; code: string; name: string; subtype: string; amount: string }[]>;
-  }> {
-    const [closingRows, movementRows] = await Promise.all([
-      ledgerBalances(this.db, tenantId, entityId, { to: toDate }),
-      ledgerBalances(this.db, tenantId, entityId, { from: fromDate, to: toDate }),
-    ]);
-    const hasData = closingRows.length > 0 || movementRows.length > 0;
-    if (!hasData) return { hasData: false, values: {}, refs: {} };
-
-    const buckets = new Map<string, bigint>();
-    const refs: Record<string, { account_id: string; code: string; name: string; subtype: string; amount: string }[]> = {};
-    const addTo = (key: string, amt: bigint, row?: any) => {
-      buckets.set(key, (buckets.get(key) ?? 0n) + amt);
-      if (row && amt !== 0n) {
-        refs[key] = [
-          ...(refs[key] ?? []),
-          { account_id: row.account_id, code: row.code, name: row.name, subtype: row.subtype, amount: fromScaled(amt) },
-        ];
-      }
-    };
-
-    const landRe = /(^|\b)land(\b|$)/i;
-    const shareRe = /(share|capital|common\s+stock|paid[- ]?in)/i;
-    const reRe = /retained\s*earnings/i;
-    const rdRe = /(r&d|research\s*&?\s*dev|research\s+and\s+development)/i;
-
-    let cumPlNetIncome = 0n;
-
-    for (const r of closingRows) {
-      const amt = signedScaled(r);
-      if (r.statement === 'PL') {
-        if (r.section === 'REVENUE' || r.section === 'OTHER_INCOME') cumPlNetIncome += amt;
-        else cumPlNetIncome -= amt;
-        continue;
-      }
-      switch (r.subtype) {
-        case 'CASH':
-          addTo('cash', amt, r);
-          break;
-        case 'SHORT_TERM_INVESTMENT':
-          addTo('short_term_investments', amt, r);
-          break;
-        case 'RECEIVABLES':
-          addTo('receivables', amt, r);
-          break;
-        case 'INVENTORY':
-          addTo('inventory', amt, r);
-          break;
-        case 'OTHER_CURRENT_ASSET':
-          addTo('other_current_assets', amt, r);
-          break;
-        case 'NON_CURRENT_ASSET':
-          addTo('non_current_assets', amt, r);
-          if (landRe.test(String(r.name))) addTo('land', amt, r);
-          break;
-        case 'PAYABLES':
-          addTo('payables', amt, r);
-          break;
-        case 'SHORT_TERM_DEBT':
-          addTo('short_term_debt', amt, r);
-          break;
-        case 'OTHER_CURRENT_LIABILITY':
-          addTo(r.is_debt ? 'short_term_debt' : 'other_current_liabilities', amt, r);
-          break;
-        case 'LONG_TERM_DEBT':
-          addTo('long_term_debt', amt, r);
-          break;
-        case 'OTHER_NON_CURRENT_LIABILITY':
-          addTo(r.is_debt ? 'long_term_debt' : 'other_non_current_liabilities', amt, r);
-          break;
-        case 'EQUITY':
-          if (reControlIds.has(r.account_id) || reRe.test(String(r.name))) {
-            addTo('retained_earnings', amt, r);
-          } else if (shareRe.test(String(r.name))) {
-            addTo('share_capital', amt, r);
-          } else {
-            addTo('other_equity', amt, r);
-          }
-          break;
-        default:
-          break;
-      }
-    }
-
-    // In a double-entry trial balance, closing Retained Earnings = BS Retained Earnings account balance + unclosed P&L net income.
-    if (cumPlNetIncome !== 0n) {
-      addTo('retained_earnings', cumPlNetIncome);
-    }
-
-    for (const r of movementRows) {
-      if (r.statement !== 'PL') continue;
-      const amt = signedScaled(r);
-      switch (r.section) {
-        case 'REVENUE':
-          addTo('revenue', amt, r);
-          break;
-        case 'OTHER_INCOME':
-          addTo('other_income', amt, r);
-          break;
-        case 'COGS':
-          addTo('cogs', amt, r);
-          break;
-        case 'OPEX':
-          addTo('opex', amt, r);
-          if (rdRe.test(String(r.name))) addTo('rd', amt, r);
-          else addTo('sga', amt, r);
-          break;
-        case 'DEPRECIATION':
-          addTo('depreciation', amt, r);
-          break;
-        case 'FINANCE_COST':
-          addTo('finance_cost', amt, r);
-          break;
-        case 'TAX':
-          addTo('tax', amt, r);
-          break;
-        default:
-          break;
-      }
-    }
-
-    const keys = [
-      'cash', 'short_term_investments', 'receivables', 'inventory', 'other_current_assets',
-      'non_current_assets', 'land', 'payables', 'short_term_debt', 'other_current_liabilities',
-      'long_term_debt', 'other_non_current_liabilities', 'retained_earnings', 'share_capital', 'other_equity',
-      'revenue', 'other_income', 'cogs', 'opex', 'rd', 'sga', 'depreciation', 'finance_cost', 'tax',
-    ];
-    const zeroOptional = new Set([
-      'short_term_investments', 'other_current_assets', 'land', 'short_term_debt',
-      'other_current_liabilities', 'other_non_current_liabilities', 'other_equity', 'other_income', 'rd',
-    ]);
-    const values: Record<string, string | null> = {};
-    for (const k of keys) {
-      if (buckets.has(k)) values[k] = fromScaled(buckets.get(k)!);
-      else values[k] = zeroOptional.has(k) ? '0.0000' : null;
-    }
-    return { hasData: true, values, refs };
   }
 }
 
@@ -957,7 +762,25 @@ export class CalculationOrchestratorService {
       }
     }
 
+    // Problems with the company's records: results read from them are UNVERIFIED (an unbalanced ledger) and missing
+    // ledger figures are UNMAPPED (uploaded lines without a confirmed account) until they are resolved.
+    const [[ledger], [maps]] = await Promise.all([
+      this.db.query(
+        `SELECT COALESCE(SUM(l.base_debit), 0) = COALESCE(SUM(l.base_credit), 0) AS balanced FROM journal_lines l JOIN journals j ON j.id = l.journal_id
+         WHERE j.entity_id = ? AND j.status IN ('POSTED','REVERSED') AND j.journal_date <= ?`, [snapshot.entity.id, snapshot.period.end_date],
+      ),
+      this.db.query(
+        `SELECT (SELECT COUNT(*) FROM statement_line_maps WHERE entity_id = ? AND review_status = 'PENDING_REVIEW') +
+           (SELECT COUNT(DISTINCT l.kind_code, l.line_key) FROM statement_import_lines l JOIN statement_imports i ON i.id = l.import_id
+            LEFT JOIN statement_line_maps m ON m.entity_id = i.entity_id AND m.kind_code = l.kind_code AND m.line_key = l.line_key
+            WHERE i.entity_id = ? AND i.status <> 'POSTED' AND m.line_key IS NULL) AS n`, [snapshot.entity.id, snapshot.entity.id],
+      ),
+    ]);
+    const dataIssues = Number(ledger?.balanced ?? 1) ? [] : ['Posted debits and credits do not agree for this company.'];
+
     const execRes = await this.calc.call<any>('/v1/formulas/execute', {
+      data_issues: dataIssues,
+      unmapped_lines: Number(maps?.n ?? 0),
       definitions,
       inputs: snapshot.inputs,
       comparative_inputs: snapshot.comparativeInputs,
@@ -992,12 +815,12 @@ export class CalculationOrchestratorService {
       for (const r of execRes.results ?? []) {
         await tx.run(
           `INSERT INTO financial_calculation_results
-           (id, run_id, tenant_id, entity_id, period_id, formula_id, formula_version, metric_key, basis, currency, result_value, result_text, status, inputs_json, source_references_json, missing_dependencies_json, intermediate_json, calculated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           (id, run_id, tenant_id, entity_id, period_id, formula_id, formula_version, metric_key, basis, currency, result_value, result_text, status, calculation_status, explanation_json, inputs_json, source_references_json, missing_dependencies_json, intermediate_json, calculated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             crypto.randomUUID(), runId, actor.tenantId, snapshot.entity.id, snapshot.period.id,
             r.formula_id, r.formula_version ?? 1, r.metric, r.basis ?? snapshot.basis, snapshot.currency,
-            r.result ?? null, r.result_text ?? null, r.status,
+            r.result ?? null, r.result_text ?? null, r.status, r.calculation_status ?? null, r.explanation ? JSON.stringify(r.explanation) : null,
             JSON.stringify(r.inputs ?? {}), JSON.stringify(r.source_references ?? []),
             JSON.stringify(r.missing_dependencies ?? []), JSON.stringify(r.intermediate ?? {}), now,
           ],
@@ -1027,6 +850,7 @@ export class CalculationOrchestratorService {
       scope_count: execRes.scope_count,
       complete_count: execRes.complete_count,
       incomplete_count: execRes.incomplete_count,
+      status_counts: execRes.status_counts ?? {},
       dag_levels: execRes.dag_levels,
       results: execRes.results,
     };
@@ -1082,7 +906,95 @@ export class CalculationHistoryService {
     @Inject(DB) private db: Db,
     @Inject(DependencyGraphService) private dag: DependencyGraphService,
     @Inject(FinancialInputService) private inputSvc: FinancialInputService,
+    @Inject(CalcClient) private calc: CalcClient,
   ) {}
+
+  /**
+   * The standard metric contract for KPI cards and charts: each formula's latest stored result for the company and period,
+   * with its value, unit, status, formula, version and the run that produced it, and why a missing one is missing.
+   * Nothing is calculated here: results come from the registry's runs (POST /formulas/execute).
+   */
+  async metrics(actor: Actor, q: { entityId: string; periodId: string; metrics?: string; module?: string; comparePeriodId?: string; history?: number }) {
+    const entity = await loadEntity(this.db, actor, q.entityId);
+    const [period] = await this.db.query('SELECT id, name, start_date FROM accounting_periods WHERE id = ? AND entity_id = ?', [q.periodId, entity.id]);
+    if (!period) throw new NotFoundException('Period not found.');
+    // A page's own metrics (module_metrics), in its order, or the metrics named, or all.
+    const configured = q.module ? await this.db.query('SELECT metric_key, lower_is_better FROM module_metrics WHERE module_code = ? ORDER BY sort_order', [q.module]) : [];
+    if (q.module && !configured.length) return { entityId: entity.id, currency: entity.functional_currency, period: { id: period.id, name: period.name }, comparePeriod: null, metrics: [], warnings: [] };
+    const wanted: string[] | null = q.module ? configured.map((c: any) => String(c.metric_key)) : q.metrics ? q.metrics.split(',').map((m) => m.trim()).filter(Boolean) : null;
+    const lowerBetter = new Set(configured.filter((c: any) => Number(c.lower_is_better)).map((c: any) => String(c.metric_key)));
+    const filter = wanted ? `AND d.metric_key IN (${wanted.map(() => '?').join(',')})` : '';
+    const rows = await this.db.query(
+      `SELECT d.formula_id, d.metric_key, d.name, d.module_code, d.formula_expression, d.unit_code, d.active_version,
+         res.result_value, res.result_text, res.status, res.calculation_status, res.explanation_json, res.formula_version, res.currency,
+         res.run_id, res.calculated_at
+       FROM financial_formula_definitions d
+       LEFT JOIN (
+         SELECT r.* FROM financial_calculation_results r
+         JOIN (SELECT formula_id, MAX(calculated_at) AS latest FROM financial_calculation_results WHERE tenant_id = ? AND entity_id = ? AND period_id = ? GROUP BY formula_id) m
+           ON m.formula_id = r.formula_id AND m.latest = r.calculated_at
+         WHERE r.tenant_id = ? AND r.entity_id = ? AND r.period_id = ?
+       ) res ON res.formula_id = d.formula_id
+       WHERE d.is_active = 1 ${filter}
+       ORDER BY d.module_code, d.dag_level, d.formula_id`,
+      [actor.tenantId, entity.id, period.id, actor.tenantId, entity.id, period.id, ...(wanted ?? [])],
+    );
+    // The comparison period: the one asked for, else the period just before. Its stored values, and those of earlier
+    // periods for a trend, come from the same runs; the change is worked out by the engine, which gives no percentage
+    // from a zero base or across a change of sign.
+    const [cmp] = q.comparePeriodId
+      ? await this.db.query('SELECT id, name FROM accounting_periods WHERE id = ? AND entity_id = ?', [q.comparePeriodId, entity.id])
+      // The latest earlier period with calculated figures, so an annual company compares year with year, not with an
+      // empty month.
+      : await this.db.query(
+        `SELECT p.id, p.name FROM accounting_periods p WHERE p.entity_id = ? AND p.end_date < ?
+           AND EXISTS (SELECT 1 FROM financial_calculation_results r WHERE r.period_id = p.id AND r.tenant_id = ? AND r.result_value IS NOT NULL)
+         ORDER BY p.end_date DESC LIMIT 1`, [entity.id, period.start_date, actor.tenantId]);
+    const historyCount = Math.min(Math.max(Number(q.history ?? 0), 0), 24);
+    const ids = rows.map((r: any) => r.formula_id);
+    const stored = ids.length ? await this.db.query(
+      `SELECT r.formula_id, r.period_id, p.name AS period_name, p.end_date, r.result_value FROM financial_calculation_results r
+       JOIN accounting_periods p ON p.id = r.period_id
+       JOIN (SELECT formula_id, period_id, MAX(calculated_at) AS latest FROM financial_calculation_results WHERE tenant_id = ? AND entity_id = ? GROUP BY formula_id, period_id) m
+         ON m.formula_id = r.formula_id AND m.period_id = r.period_id AND m.latest = r.calculated_at
+       WHERE r.tenant_id = ? AND r.entity_id = ? AND r.formula_id IN (${ids.map(() => '?').join(',')}) AND p.end_date <= (SELECT end_date FROM accounting_periods WHERE id = ?)
+       ORDER BY p.end_date`,
+      [actor.tenantId, entity.id, actor.tenantId, entity.id, ...ids, period.id],
+    ) : [];
+    // A page's cards keep the order the page set.
+    if (wanted) rows.sort((x: any, y: any) => wanted.indexOf(x.metric_key) - wanted.indexOf(y.metric_key));
+    const previousOf = (fid: string) => (cmp ? stored.find((x: any) => x.formula_id === fid && x.period_id === cmp.id)?.result_value ?? null : null);
+    const changes = rows.length ? (await this.calc.call<{ changes: { key: string; change: string | null; change_pct: string | null; note: string | null }[] }>('/v1/analysis/compare', {
+      pairs: rows.map((r: any) => ({ key: r.formula_id, current: r.result_value ?? null, previous: previousOf(r.formula_id) })),
+    })).changes : [];
+    const changeOf = new Map(changes.map((c) => [c.key, c]));
+    const warnings: string[] = [];
+    if (wanted) for (const m of wanted) if (!rows.some((r: any) => r.metric_key === m)) warnings.push(`No formula has the metric "${m}".`);
+    if (rows.length && rows.every((r: any) => r.run_id === null)) warnings.push('No calculation has run for this period yet: run POST /formulas/execute.');
+    return {
+      entityId: entity.id, currency: entity.functional_currency, period: { id: period.id, name: period.name },
+      comparePeriod: cmp ? { id: cmp.id, name: cmp.name } : null,
+      metrics: rows.map((r: any) => ({
+        metric: r.metric_key, formulaId: r.formula_id, name: r.name, module: r.module_code,
+        value: r.result_value === null || r.result_value === undefined ? null : String(r.result_value), text: r.result_text ?? null,
+        unit: r.unit_code,
+        currency: r.unit_code === 'CURRENCY' || r.unit_code === 'PER_SHARE' ? r.currency ?? entity.functional_currency : null,
+        // A formula never run for this period says so, rather than looking like a missing input.
+        status: r.run_id === null ? 'NOT_CALCULATED' : r.calculation_status ?? (r.status === 'COMPLETE' ? 'CALCULATED' : 'MISSING_INPUT'),
+        formula: r.formula_expression,
+        source: { formulaId: r.formula_id, version: Number(r.formula_version ?? r.active_version), runId: r.run_id, calculatedAt: r.calculated_at },
+        explanation: parseJson(r.explanation_json, null),
+        lowerIsBetter: lowerBetter.has(r.metric_key),
+        previous: previousOf(r.formula_id) === null ? null : String(previousOf(r.formula_id)),
+        change: changeOf.get(r.formula_id)?.change ?? null,
+        changePct: changeOf.get(r.formula_id)?.change_pct ?? null,
+        changeNote: changeOf.get(r.formula_id)?.note ?? null,
+        history: historyCount ? stored.filter((x: any) => x.formula_id === r.formula_id).slice(-historyCount)
+          .map((x: any) => ({ periodId: x.period_id, period: x.period_name, value: x.result_value === null ? null : String(x.result_value) })) : [],
+      })),
+      warnings,
+    };
+  }
 
   async listRuns(actor: Actor, entityId?: string, periodId?: string) {
     const params: unknown[] = [actor.tenantId];
@@ -1165,6 +1077,8 @@ export class CalculationHistoryService {
       result_value: h.result_value === null || h.result_value === undefined ? null : String(h.result_value),
       result_text: h.result_text ?? null,
       status: h.status,
+      calculation_status: h.calculation_status ?? null,
+      explanation: parseJson(h.explanation_json, null),
       inputs: parseJson(h.inputs_json, {}),
       source_references: parseJson(h.source_references_json, []),
       missing_dependencies: parseJson(h.missing_dependencies_json, []),
@@ -1186,7 +1100,7 @@ export class CalculationHistoryService {
     const entity = await loadEntity(this.db, actor, entityId);
     const rows = await this.db.query(
       `SELECT res.formula_id, res.metric_key, res.period_id, p.name AS period_name, p.end_date,
-              res.result_value, res.result_text, res.status, res.currency, res.calculated_at
+              res.result_value, res.result_text, res.status, res.calculation_status, res.explanation_json, res.currency, res.calculated_at
        FROM financial_calculation_results res
        JOIN accounting_periods p ON p.id = res.period_id
        JOIN (
@@ -1201,7 +1115,7 @@ export class CalculationHistoryService {
     );
 
     const periodsMap = new Map<string, { id: string; name: string; end_date: string }>();
-    const matrix = new Map<string, { formula_id: string; metric_key: string; values: Record<string, { value: string | null; text: string | null; status: string }> }>();
+    const matrix = new Map<string, { formula_id: string; metric_key: string; values: Record<string, { value: string | null; text: string | null; status: string; calculation_status: string | null; explanation: unknown }> }>();
     for (const r of rows) {
       const pid = String(r.period_id);
       const fid = String(r.formula_id);
@@ -1211,6 +1125,8 @@ export class CalculationHistoryService {
         value: r.result_value === null || r.result_value === undefined ? null : String(r.result_value),
         text: r.result_text ?? null,
         status: String(r.status),
+        calculation_status: r.calculation_status ?? null,
+        explanation: parseJson(r.explanation_json, null),
       };
       matrix.set(fid, entry);
     }

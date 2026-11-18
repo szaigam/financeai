@@ -230,7 +230,7 @@ function Dataset({ connection, connector, dataset, frequencies, onSaved }: { con
 function RunSummary({ run }: { run: any }) {
   return (
     <div className="mt-3 rounded-card bg-subtle p-3 text-[13px]">
-      <p><StatusBadge status={run.status} /> {run.records_read} read, {run.records_new} new, {run.records_skipped} unchanged or already present, {run.records_failed} not imported.</p>
+      <p><StatusBadge status={run.status} /> {run.records_read} read, {run.records_new} new, {run.records_skipped} unchanged or already present, {run.records_changed ?? 0} changed at the source (never overwritten; reverse and re-import to correct), {run.records_failed} not imported.</p>
       <ul className="mt-2 space-y-0.5">{run.logs?.map((l: any) => <li key={l.seq} className={l.level === 'ERROR' ? 'text-negative' : l.level === 'WARN' ? 'text-warning' : 'text-ink-2'}>{l.message}</li>)}</ul>
     </div>
   );
@@ -279,14 +279,14 @@ function Runs({ connection }: { connection: any }) {
       {connection.runs.length ? (
         <div className="overflow-x-auto">
           <table className="fin-table">
-            <thead><tr><th>Started</th><th>Dataset</th><th>How</th><th>Status</th><th className="num">Read</th><th className="num">New</th><th className="num">Skipped</th><th className="num">Failed</th><th>Problem</th></tr></thead>
+            <thead><tr><th>Started</th><th>Dataset</th><th>How</th><th>Status</th><th className="num">Read</th><th className="num">New</th><th className="num">Unchanged</th><th className="num">Changed at source</th><th className="num">Failed</th><th>Reconciliation</th><th>Problem</th></tr></thead>
             <tbody>{connection.runs.map((r: any) => (
               <Fragment key={r.id}>
                 <tr className="cursor-pointer hover:bg-subtle" onClick={() => setOpen(open === r.id ? null : r.id)}>
                   <td>{formatDate(r.started_at, user.locale, user.timeZone)}</td><td>{r.dataset_code ?? '—'}</td>
                   <td>{humanize(r.trigger_code)}{r.attempt > 1 ? `, attempt ${r.attempt}` : ''}{r.mode === 'INCREMENTAL' ? ', changes only' : ''}</td>
                   <td><StatusBadge status={r.status} />{r.next_retry_at && <span className="block text-[12px] text-ink-2">Retry {formatDate(r.next_retry_at, user.locale, user.timeZone)}</span>}</td>
-                  <td className="num">{r.records_read}</td><td className="num">{r.records_new}</td><td className="num">{r.records_skipped}</td><td className="num">{r.records_failed}</td>
+                  <td className="num">{r.records_read}</td><td className="num">{r.records_new}</td><td className="num">{r.records_skipped}</td><td className={`num ${r.records_changed ? 'font-semibold text-warning' : ''}`}>{r.records_changed ?? 0}</td><td className="num">{r.records_failed}</td><td>{r.reconciliation_status ? <StatusBadge status={r.reconciliation_status} /> : '—'}</td>
                   <td className="max-w-72 truncate text-ink-2">{r.error ?? ''}</td>
                 </tr>
                 {open === r.id && (

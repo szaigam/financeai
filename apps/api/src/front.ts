@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { envelope, resolveV1 } from './v1.js';
 
 const INCOMING_ID = /^[A-Za-z0-9._-]{8,64}$/;
 const VERSIONED = /^\/api\/v1(?=\/|\?|$)/;
@@ -21,7 +22,14 @@ export function front(options: { log: boolean }) {
     req.requestId = id;
     res.setHeader('X-Request-Id', id);
     // originalUrl too: PlatformGate reads it to pick the sign-in and webhook bodies it must inspect.
-    if (VERSIONED.test(req.url)) req.url = req.originalUrl = req.url.replace(VERSIONED, '/api');
+    // A v1 address is resolved to the route that serves it (canonical names in v1.ts), and its JSON answer is wrapped in
+    // the v1 envelope (success, data, metadata, errors, warnings).
+    if (VERSIONED.test(req.url)) {
+      req.url = req.originalUrl = resolveV1(req.method, req.url);
+      res.setHeader('X-API-Version', 'v1');
+      const json = res.json?.bind(res);
+      if (json) res.json = (body: any) => json(envelope(res.statusCode, body, { query: req.query ?? Object.fromEntries(new URLSearchParams(String(req.url).split('?')[1] ?? '')), body: req.body, requestId: id }));
+    }
 
     if (options.log) {
       res.on('finish', () => {

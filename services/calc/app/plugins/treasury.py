@@ -1247,3 +1247,35 @@ def surplus_analysis(req: SurplusAnalysisRequest) -> dict:
         "net_advantage_prepay_vs_invest": to_storage(net_advantage),
         "recommendation": recommendation,
     }
+
+
+class ComparePair(BaseModel):
+    key: str
+    current: Decimal | None = None
+    previous: Decimal | None = None
+
+
+class CompareRequest(BaseModel):
+    pairs: list[ComparePair]
+
+
+@router.post("/v1/analysis/compare")
+def compare(req: CompareRequest) -> dict:
+    """Change between two periods for any figures (KPI cards, variance columns). The absolute change is always given
+    when both values exist; the percentage only when the base allows it: none from a zero base, and none across a change
+    of sign (a loss to a profit), where a percentage would mislead. The reason is given instead."""
+    out = []
+    for p in req.pairs:
+        if p.current is None or p.previous is None:
+            out.append({"key": p.key, "change": None, "change_pct": None, "note": "No value for one of the two periods."})
+            continue
+        change = p.current - p.previous
+        note = None
+        if p.previous == ZERO:
+            pct, note = None, "The earlier value is zero, so there is no percentage change."
+        elif (p.previous < ZERO) != (p.current < ZERO) and p.current != ZERO:
+            pct, note = None, "The value changed sign, so a percentage change would mislead."
+        else:
+            pct = pct_change(p.current, p.previous)
+        out.append({"key": p.key, "change": to_storage(change), "change_pct": None if pct is None else format(pct, "f"), "note": note})
+    return {"changes": out}

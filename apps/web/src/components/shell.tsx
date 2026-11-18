@@ -11,6 +11,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { type Module, useWorkspace } from '@/lib/context';
 import { MenuPageContext } from '@/lib/menu-page';
+import { MetricCards } from '@/components/metrics/metric-cards';
 
 // Modules name their icon in the database; this only maps those names to the imported components.
 const ICONS: Record<string, LucideIcon> = {
@@ -369,7 +370,8 @@ export function Shell({ children }: { children: ReactNode }) {
   const menuPage = useMemo(() => {
     const page = modules.find((m) => m.code === activeCode) ?? null;
     const group = page ? modules.find((m) => m.code === page.parent_code) ?? null : null;
-    return { page, group, icon: (group?.icon && ICONS[group.icon]) || null, deeper: Boolean(page?.route && pathname !== page.route.split('?')[0]) };
+    const deeper = Boolean(page?.route && pathname !== page.route.split('?')[0]);
+    return { page, group, icon: (group?.icon && ICONS[group.icon]) || null, deeper, afterHeader: page && !deeper ? <MetricCards module={page.code} /> : null };
   }, [modules, activeCode, pathname]);
   const routeOwner = modules.filter((m) => m.route && within(pathname, m.route)).sort((a, b) => b.route!.length - a.route!.length)[0];
   const blockedBy = routeOwner && locked.has(routeOwner.code) ? routeOwner

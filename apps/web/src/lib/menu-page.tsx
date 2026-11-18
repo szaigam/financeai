@@ -1,7 +1,7 @@
 'use client';
 
 import type { LucideIcon } from 'lucide-react';
-import { createContext, useContext } from 'react';
+import { createContext, type ReactNode, useContext } from 'react';
 import type { Module } from './context';
 
 /**
@@ -15,6 +15,8 @@ export interface MenuPage {
   icon: LucideIcon | null;
   /** True below a menu address (/investment-banking/deals/123): the page names the record itself. */
   deeper: boolean;
+  /** Shown under the page header of a menu page: its configured KPI cards (module_metrics). */
+  afterHeader?: ReactNode;
 }
 
 export const MenuPageContext = createContext<MenuPage>({ page: null, group: null, icon: null, deeper: false });

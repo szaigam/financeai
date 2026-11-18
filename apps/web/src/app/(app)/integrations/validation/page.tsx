@@ -2,6 +2,7 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { type QualityResult, QualityResults } from '@/components/data-quality-results';
+import { SourceConflicts } from '@/components/source-conflicts';
 import { Card, EmptyState, ErrorState, FinancialContext, PageHeader, Skeleton } from '@/components/ui';
 import { api } from '@/lib/api';
 import { useWorkspace } from '@/lib/context';
@@ -21,6 +22,7 @@ export default function DataValidationPage() {
       {data.error && <Card><ErrorState error={data.error} onRetry={() => data.refetch()} /></Card>}
       {period && !data.data && !data.error && <Card><Skeleton rows={8} /></Card>}
       {data.data && <QualityResults results={data.data.results} exportName={`validation-${entity.name}-${data.data.to}.csv`} />}
+      {period && <div className="mt-4"><SourceConflicts periodId={period.id} /></div>}
     </>
   );
 }

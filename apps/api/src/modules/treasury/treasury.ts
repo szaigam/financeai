@@ -10,6 +10,7 @@ import { audit, canAccessEntity, controlAccount, loadEntity } from '../../ledger
 import { IMPORTED_SOURCES } from '../../ledger/balances.js';
 import { amount, isoDate, JournalBody, type JournalHooks, JournalsService } from '../../ledger/journals.service.js';
 import { AnalysisService, nextDay, View } from './analysis.js';
+import { fixed, money } from '../statements/trial-balance.js';
 
 const SOURCE = 'TREASURY';
 const percent = z.string().regex(/^\d{1,3}(\.\d{1,4})?$/, 'Use a percentage with up to 4 decimals');
@@ -36,6 +37,8 @@ const FacilityBody = z.object({
   maturityDate: isoDate.optional().nullable(),
   liabilityAccountId: z.string().optional().nullable(),
   expenseAccountId: z.string().optional().nullable(),
+  // The lender's own instalments, for LENDER_SCHEDULE: each line's principal and interest exactly as the lender states them.
+  scheduleLines: z.array(z.object({ dueDate: isoDate, principal: amount, interest: amount.default('0') })).max(1200).optional().nullable(),
 });
 const RateBody = z.object({ interestRate, note: z.string().min(1).max(255) });
 const DrawdownBody = z.object({ date: isoDate, amount, bankAccountId: z.string().min(1) });
@@ -266,6 +269,7 @@ export class TreasuryService implements JournalHooks {
       if (!input.maturityDate) throw new UnprocessableEntityException('A revolving facility needs a maturity date.');
       return { method, lines: [], maturity: input.maturityDate, computed: null };
     }
+    if (method.code === 'LENDER_SCHEDULE') return { method, ...lenderSchedule(input, entity.minor_units), computed: null };
     const [frequency] = await this.db.query('SELECT * FROM payment_frequencies WHERE code = ?', [input.frequencyCode ?? '']);
     if (!frequency || !input.termPeriods) throw new UnprocessableEntityException('Choose a repayment frequency and the number of repayments.');
     const computed = await this.calc.call('/v1/treasury/amortisation', {
@@ -278,8 +282,8 @@ export class TreasuryService implements JournalHooks {
 
   async previewSchedule(actor: Actor, input: z.infer<typeof FacilityBody>) {
     const entity = await loadEntity(this.db, actor, input.entityId);
-    const { computed, maturity } = await this.schedule(input, entity);
-    return { maturity_date: maturity, schedule: computed };
+    const { computed, maturity, lines } = await this.schedule(input, entity);
+    return { maturity_date: maturity, schedule: computed ?? { valid: true, lines, maturity_date: maturity } };
   }
 
   async createFacility(actor: Actor, input: z.infer<typeof FacilityBody>) {
@@ -1110,4 +1114,30 @@ export class TreasuryController {
   accrue(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() body: unknown) {
     return this.treasury.accrue(actor, id, parse(AccrualBody, body));
   }
+}
+
+/**
+ * The lender's schedule as stated: dates strictly ascending after the start date, and principal that repays exactly the
+ * facility amount (in the company's minor units), so the schedule and the ledger cannot drift apart. Opening and closing
+ * balances and payments are worked out from the lines; nothing is assumed about rates or timing.
+ */
+export function lenderSchedule(input: { limitAmount: string; startDate: string; scheduleLines?: { dueDate: string; principal: string; interest: string }[] | null }, minorUnits: number) {
+  const rows = input.scheduleLines ?? [];
+  if (!rows.length) throw new UnprocessableEntityException("Enter the lender's instalments: a due date, principal and interest for each.");
+  const step = 10n ** BigInt(4 - Math.min(4, Math.max(0, Number(minorUnits ?? 2))));
+  const lines: { line_no: number; due_date: string; opening_balance: string; principal: string; interest: string; payment: string; closing_balance: string }[] = [];
+  let balance = fixed(input.limitAmount);
+  let previous = input.startDate;
+  for (const [i, r] of rows.entries()) {
+    if (r.dueDate <= previous) throw new UnprocessableEntityException(`Instalment ${i + 1} is due on ${r.dueDate}; each due date must be after the previous one and after the start date.`);
+    const principal = fixed(r.principal);
+    const interest = fixed(r.interest);
+    if (principal % step || interest % step) throw new UnprocessableEntityException(`Instalment ${i + 1} has more decimals than the currency allows.`);
+    if (principal > balance) throw new UnprocessableEntityException(`Instalment ${i + 1} repays ${r.principal}, more than the ${money(balance)} still outstanding.`);
+    lines.push({ line_no: i + 1, due_date: r.dueDate, opening_balance: money(balance), principal: money(principal), interest: money(interest), payment: money(principal + interest), closing_balance: money(balance - principal) });
+    balance -= principal;
+    previous = r.dueDate;
+  }
+  if (balance !== 0n) throw new UnprocessableEntityException(`The instalments repay ${money(fixed(input.limitAmount) - balance)} of ${money(fixed(input.limitAmount))}; the schedule must repay the facility in full.`);
+  return { lines, maturity: previous };
 }

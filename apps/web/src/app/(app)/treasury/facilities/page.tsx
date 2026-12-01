@@ -56,15 +56,26 @@ function NewFacilityDrawer({ onClose }: { onClose: () => void }) {
   const options = useQuery<any>({ queryKey: ['treasury', 'options'], queryFn: () => api('/treasury/options') });
   const [form, setForm] = useState({
     code: '', name: '', lender: '', typeCode: '', limitAmount: '', isCommitted: true, rateBasis: '', interestRate: '', dayCount: '', methodCode: '', frequencyCode: '', termPeriods: '', startDate: '', maturityDate: '',
+    scheduleText: '',
   });
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm({ ...form, [k]: e.target.value });
   const method = options.data?.methods.find((m: any) => m.code === form.methodCode);
+  const lender = form.methodCode === 'LENDER_SCHEDULE';
+  // One instalment per line, as the lender's schedule states it: due date, principal, interest. The server checks the dates
+  // run forward and the principal repays the facility exactly.
+  const scheduleLines = form.scheduleText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l) => {
+    // Semicolons or tabs separate the columns when amounts carry thousands commas (pasted from a spreadsheet); otherwise commas.
+    const parts = /[;\t]/.test(l) ? l.split(/[;\t]/) : l.split(',');
+    const [dueDate = '', principal = '', interest = '0'] = parts.map((x) => x.trim().replace(/,/g, ''));
+    return { dueDate, principal, interest: interest || '0' };
+  });
   const save = useMutation({
     mutationFn: () => api('/treasury/facilities', {
       method: 'POST',
       body: {
-        ...form, entityId: entity.id, frequencyCode: method?.has_schedule ? form.frequencyCode : null, termPeriods: method?.has_schedule ? form.termPeriods : null,
-        maturityDate: method?.has_schedule ? null : form.maturityDate,
+        ...form, scheduleText: undefined, entityId: entity.id,
+        frequencyCode: method?.has_schedule && !lender ? form.frequencyCode : null, termPeriods: method?.has_schedule && !lender ? form.termPeriods : null,
+        maturityDate: method?.has_schedule ? null : form.maturityDate, scheduleLines: lender ? scheduleLines : null,
       },
     }),
     onSuccess: () => { client.invalidateQueries({ queryKey: ['treasury'] }); onClose(); },
@@ -86,13 +97,19 @@ function NewFacilityDrawer({ onClose }: { onClose: () => void }) {
           <Field label="Day count"><select required className="field w-full" value={form.dayCount} onChange={set('dayCount')}><option value="">Choose…</option>{choices(options.data?.dayCounts)}</select></Field>
           <Field label="Repayment"><select required className="field w-full" value={form.methodCode} onChange={set('methodCode')}><option value="">Choose…</option>{choices(options.data?.methods)}</select></Field>
           <Field label="Start date"><input required type="date" className="field w-full" value={form.startDate} onChange={set('startDate')} /></Field>
-          {method?.has_schedule ? (
+          {lender ? null : method?.has_schedule ? (
             <>
               <Field label="Frequency"><select required className="field w-full" value={form.frequencyCode} onChange={set('frequencyCode')}><option value="">Choose…</option>{choices(options.data?.frequencies)}</select></Field>
               <Field label="Repayments"><input required inputMode="numeric" className="field w-full" value={form.termPeriods} onChange={set('termPeriods')} /></Field>
             </>
           ) : method && <Field label="Maturity date"><input required type="date" className="field w-full" value={form.maturityDate} onChange={set('maturityDate')} /></Field>}
         </div>
+        {lender && (
+          <Field label={`Lender's instalments (${scheduleLines.length}): due date, principal, interest, one per line`}>
+            <textarea required rows={6} className="field w-full font-mono text-[12px]" value={form.scheduleText} onChange={set('scheduleText')}
+              placeholder={'2026-05-15, 10000, 500\n2026-06-15, 0, 450\n2026-07-15, 90000, 450'} />
+          </Field>
+        )}
         <label className="flex items-center gap-2 text-[13px]"><input type="checkbox" checked={form.isCommitted} onChange={(e) => setForm({ ...form, isCommitted: e.target.checked })} /> Committed facility</label>
         <p className="text-[12px] text-ink-2">Principal and interest post to the debt and interest control accounts.</p>
         <FormError error={save.error} />

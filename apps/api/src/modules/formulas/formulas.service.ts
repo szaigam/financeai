@@ -7,6 +7,7 @@ import { type Actor } from '../../auth/auth.js';
 import { CalcClient } from '../../calc.js';
 import { DB, type Db, timestamp } from '../../db/db.js';
 import { flowMonths, ledgerBalances } from '../../ledger/balances.js';
+import { fixed, money } from '../statements/trial-balance.js';
 import { audit, loadEntity } from '../../ledger/entities.js';
 
 const EXPRESSION_SPEC_SCHEMA = z.record(z.string(), z.unknown());
@@ -632,11 +633,16 @@ export class FinancialInputService {
     const [assumpRows, controlRe, repaidRows] = await Promise.all([
       this.db.query('SELECT * FROM entity_financial_assumptions WHERE entity_id = ?', [entity.id]),
       this.db.query(`SELECT account_id FROM control_accounts WHERE tenant_id = ? AND role_code = 'RETAINED_EARNINGS'`, [actor.tenantId]),
+      // The debt sub-ledger, per facility: principal repaid and drawn in the period from posted transactions (principal and
+      // interest are recorded separately), and whether the facility had any posted movement by the period end.
       this.db.query(
-        `SELECT COALESCE(SUM(CASE WHEN kind = 'REPAYMENT' AND status = 'POSTED' AND txn_date BETWEEN ? AND ? THEN principal ELSE 0 END), 0) AS total,
-                COUNT(*) AS records
-         FROM debt_transactions WHERE tenant_id = ? AND entity_id = ?`,
-        [period.start_date, period.end_date, actor.tenantId, entity.id],
+        `SELECT f.id, f.code, f.name, f.liability_account_id,
+                COALESCE(SUM(CASE WHEN t.kind = 'REPAYMENT' AND t.txn_date BETWEEN ? AND ? THEN t.principal ELSE 0 END), 0) AS repaid,
+                COALESCE(SUM(CASE WHEN t.kind = 'DRAWDOWN' AND t.txn_date BETWEEN ? AND ? THEN t.principal ELSE 0 END), 0) AS drawn,
+                COUNT(t.id) AS records
+         FROM debt_facilities f JOIN debt_transactions t ON t.facility_id = f.id AND t.status = 'POSTED' AND t.txn_date <= ?
+         WHERE f.tenant_id = ? AND f.entity_id = ? GROUP BY f.id, f.code, f.name, f.liability_account_id`,
+        [period.start_date, period.end_date, period.start_date, period.end_date, period.end_date, actor.tenantId, entity.id],
       ),
     ]);
     const aRow = assumpRows[0] ?? null;
@@ -683,11 +689,23 @@ export class FinancialInputService {
     ]);
     const inputs: Record<string, string | null> = { ...extracted.values, period_days: daysIn(period), period_months: String(periodMonths) };
     const sourceReferences = extracted.refs;
-    if (Number(repaidRows[0]?.records ?? 0) > 0) {
-      inputs.principal_repaid = String(repaidRows[0].total);
+    // Actual principal reduction. When the company keeps its loans in the debt sub-ledger, it is the principal repaid less
+    // the principal drawn in the period, from posted transactions, facility by facility. Otherwise it is the fall in total
+    // debt between the two balance sheets (below). With neither, the formula waits: no repayment is assumed.
+    let subledgerReduction: string | null = null;
+    if (repaidRows.length) {
+      const repaid = repaidRows.reduce((t: bigint, r: any) => t + fixed(String(r.repaid)), 0n);
+      const drawn = repaidRows.reduce((t: bigint, r: any) => t + fixed(String(r.drawn)), 0n);
+      inputs.principal_repaid = money(repaid);
+      subledgerReduction = money(repaid > drawn ? repaid - drawn : 0n);
+      sourceReferences.principal_reduction_actual = repaidRows.map((r: any) => ({
+        account_id: String(r.liability_account_id), code: r.code, name: `${r.name}: repaid ${money(fixed(String(r.repaid)))}, drawn ${money(fixed(String(r.drawn)))}`,
+        subtype: 'DEBT_SUBLEDGER', amount: money(fixed(String(r.repaid)) - fixed(String(r.drawn))),
+      }));
     }
     const comparativeInputs: Record<string, string | null> = { ...(extracted.comparative_values ?? {}), ...(withComparative ? { period_days: daysIn(comparativePeriod), period_months: String(comparativeMonths) } : {}) };
-    if (extracted.principal_reduction_actual !== undefined) inputs.principal_reduction_actual = extracted.principal_reduction_actual;
+    if (subledgerReduction !== null) inputs.principal_reduction_actual = subledgerReduction;
+    else if (extracted.principal_reduction_actual !== undefined) inputs.principal_reduction_actual = extracted.principal_reduction_actual;
 
     return {
       entity,

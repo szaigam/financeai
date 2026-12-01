@@ -1,5 +1,6 @@
 'use client';
 
+import { chartValue } from '@/lib/chart-format';
 import {
   AlertTriangle, BarChart3, CalendarRange, ClipboardList, Coins, Download, FileText, Gauge, Landmark, Layers, LineChart, Percent, PieChart, ShieldCheck, Target, TrendingUp, Wallet,
 } from 'lucide-react';
@@ -58,7 +59,7 @@ function Overview({ view }: { view: ModelView }) {
   return (
     <div className="space-y-4">
       <Warnings view={view} />
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
+      <div className="kpi-grid">
         <Metric label="IRR (Equity)" icon={TrendingUp} tint="bg-emerald-50 text-emerald-600" value={pct(d.exit.irr)} />
         <Metric label="MOIC (Equity)" icon={Layers} tint="bg-purple-50 text-purple-600" value={times(d.exit.moic)} />
         <Metric label="Exit Enterprise Value" icon={BarChart3} tint="bg-blue-50 text-blue-600" value={money.compact(Number(d.exit.enterprise_value))} title={money.full(d.exit.enterprise_value)} />
@@ -79,8 +80,8 @@ function Overview({ view }: { view: ModelView }) {
         <Panel title="Enterprise Value & EBITDA Forecast" icon={LineChart} info="Enterprise value each year at the exit multiple, alongside EBITDA.">
           <Chart labels={yearLabels} height={240} format={money.compact} summary="Enterprise value at the exit multiple and EBITDA, by year."
             series={[
-              { name: 'Enterprise Value', type: 'bar', color: CHART_TOKENS.accent, values: years.map((y) => Number(y.enterprise_value)) },
-              { name: 'EBITDA', type: 'line', color: CHART_TOKENS.teal, values: years.map((y) => Number(y.ebitda)) },
+              { name: 'Enterprise Value', type: 'bar', color: CHART_TOKENS.accent, values: years.map((y) => chartValue(y.enterprise_value)) },
+              { name: 'EBITDA', type: 'line', color: CHART_TOKENS.teal, values: years.map((y) => chartValue(y.ebitda)) },
             ]}
             tooltipValue={(s, i) => (s === 0 ? money.full(years[i].enterprise_value) : money.full(years[i].ebitda))} />
         </Panel>
@@ -184,7 +185,7 @@ function SourcesUses({ view }: { view: ModelView }) {
 
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
+      <div className="kpi-grid">
         <Metric label="Total Uses / Deal Size" icon={Wallet} tint="bg-blue-50 text-blue-600" value={money.compact(totalUses)} title={money.full(d.entry.uses)} />
         <Metric label="Sponsor Equity" icon={Coins} tint="bg-purple-50 text-purple-600" value={money.compact(sponsorEquity)} sub={`${equityShare.toFixed(1)}% of total capital`} />
         <Metric label="Total Funded Debt" icon={Landmark} tint="bg-amber-50 text-amber-600" value={money.compact(totalDebt)} sub={`${times(d.entry.leverage)} LTM EBITDA (${debtShare.toFixed(1)}%)`} />
@@ -277,7 +278,7 @@ function OperatingModel({ view }: { view: ModelView }) {
 
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
+      <div className="kpi-grid">
         <Metric label="LTM Entry EBITDA" icon={BarChart3} tint="bg-blue-50 text-blue-600" value={money.compact(Number(d.entry.ebitda))} title={money.full(d.entry.ebitda)} />
         <Metric label="Forecast EBITDA CAGR" icon={TrendingUp} tint="bg-emerald-50 text-emerald-600" value={pct(d.exit.ebitda_cagr)} />
         <Metric label="Exit EBITDA" icon={Target} tint="bg-purple-50 text-purple-600" value={money.compact(Number(d.exit.ebitda))} title={money.full(d.exit.ebitda)} />
@@ -293,10 +294,11 @@ function OperatingModel({ view }: { view: ModelView }) {
             format={money.compact}
             summary="Revenue and EBITDA growth trajectory over holding period."
             series={[
-              ...(years[0]?.revenue ? [{ name: 'Revenue', type: 'bar' as const, color: CHART_TOKENS.accent, values: years.map((y) => Number(y.revenue)) }] : []),
-              { name: 'EBITDA', type: 'line' as const, color: CHART_TOKENS.positive, values: years.map((y) => Number(y.ebitda)) },
+              // Revenue as an area, EBITDA as columns (the design standard); a year without a figure is a gap, never zero.
+              { name: 'EBITDA', type: 'bar' as const, color: CHART_TOKENS.teal, values: years.map((y) => (y.ebitda === null || y.ebitda === undefined ? null : Number(y.ebitda))) },
+              ...(years[0]?.revenue ? [{ name: 'Revenue', type: 'line' as const, area: true, color: CHART_TOKENS.accent, values: years.map((y) => (y.revenue === null || y.revenue === undefined ? null : Number(y.revenue))) }] : []),
             ]}
-            tooltipValue={(s, i) => (years[0]?.revenue && s === 0 ? money.full(years[i].revenue) : money.full(years[i].ebitda))}
+            tooltipValue={(s, i) => (s === 0 ? money.full(years[i].ebitda) : money.full(years[i].revenue))}
           />
         </Panel>
 
@@ -306,7 +308,7 @@ function OperatingModel({ view }: { view: ModelView }) {
             height={240}
             format={money.compact}
             summary="Levered free cash flow generated each year."
-            series={[{ name: 'Levered Free Cash Flow', type: 'bar', color: SERIES_PALETTE[5], values: years.map((y) => Number(y.levered_fcf)) }]}
+            series={[{ name: 'Levered Free Cash Flow', type: 'bar', color: SERIES_PALETTE[5], values: years.map((y) => chartValue(y.levered_fcf)) }]}
             tooltipValue={(_, i) => money.full(years[i].levered_fcf)}
           />
         </Panel>
@@ -407,7 +409,7 @@ function Returns({ view }: { view: ModelView }) {
   const total = d.gain ?? String(d.bridge.reduce((n: number, b: any) => n + Number(b.value), 0));
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="kpi-grid">
         <Metric label="Equity IRR" icon={TrendingUp} tint="bg-positive-soft text-positive" value={pct(d.exit.irr)} />
         <Metric label="MOIC" icon={Layers} tint="bg-violet-soft text-violet" value={times(d.exit.moic)} />
         <Metric label="Total returned to equity" icon={Wallet} tint="bg-accent-soft text-accent" value={money.compact(Number(d.exit.total_returned ?? d.exit.equity))} title={money.full(d.exit.total_returned ?? d.exit.equity)} />
@@ -417,7 +419,7 @@ function Returns({ view }: { view: ModelView }) {
         <Panel title="Value Creation Bridge" icon={BarChart3}
           info="Exit equity less equity invested, plus distributions, split into EBITDA growth at the entry multiple, the change in multiple on exit EBITDA, the fall in net debt (debt less cash) from entry to exit, distributions paid, and fees. The parts sum to the total gain.">
           <Chart labels={d.bridge.map((b: any) => b.label)} height={260} format={money.compact} summary="Sources of the equity gain."
-            series={[{ name: 'Contribution', type: 'bar', polarity: true, values: d.bridge.map((b: any) => Number(b.value)) }]}
+            series={[{ name: 'Contribution', type: 'bar', polarity: true, values: d.bridge.map((b: any) => chartValue(b.value)) }]}
             tooltipValue={(_, i) => money.full(d.bridge[i].value)} />
           <Rows rows={[...d.bridge.map((b: any) => [b.label, money.full(b.value)] as [string, string]), ['Total equity gain', money.full(total)]]} />
         </Panel>
@@ -473,14 +475,14 @@ function Debt({ view }: { view: ModelView }) {
         <Panel title={byTranche ? 'Debt Outstanding by Tranche' : 'Total Debt Outstanding'} icon={LineChart} info="Closing balances, including PIK interest added to principal.">
           <Chart labels={years.map((y) => `Year ${y.year}`)} height={240} format={money.compact} summary="Closing debt by year."
             series={byTranche
-              ? names.map((n, k) => ({ name: n, type: 'line' as const, color: SERIES_COLORS[k], values: years.map((y) => Number(y.tranches[k].closing)) }))
-              : [{ name: 'Total debt', type: 'line' as const, color: SERIES_COLORS[0], values: years.map((y) => Number(y.closing_debt)) }]}
+              ? names.map((n, k) => ({ name: n, type: 'line' as const, color: SERIES_COLORS[k], values: years.map((y) => chartValue(y.tranches[k].closing)) }))
+              : [{ name: 'Total debt', type: 'line' as const, color: SERIES_COLORS[0], values: years.map((y) => chartValue(y.closing_debt)) }]}
             tooltipValue={(s, i) => money.full(byTranche ? years[i].tranches[s].closing : years[i].closing_debt)} />
         </Panel>
         <Panel title="Debt Service" icon={BarChart3} info="Cash interest, including revolver interest and commitment fees, and principal repaid each year.">
           <Chart labels={years.map((y) => `Year ${y.year}`)} height={240} format={money.compact} summary="Cash interest and principal repaid by year."
             series={[
-              { name: 'Cash interest', type: 'bar', color: SERIES_COLORS[0], values: years.map((y) => Number(y.cash_interest ?? y.interest)) },
+              { name: 'Cash interest', type: 'bar', color: SERIES_COLORS[0], values: years.map((y) => chartValue(y.cash_interest ?? y.interest)) },
               { name: 'Principal repaid', type: 'bar', color: SERIES_COLORS[1], values: years.map((y) => (y.debt_repaid == null ? null : Number(y.debt_repaid))) },
             ]}
             tooltipValue={(s, i) => money.full(s === 0 ? years[i].cash_interest ?? years[i].interest : years[i].debt_repaid ?? null)} />

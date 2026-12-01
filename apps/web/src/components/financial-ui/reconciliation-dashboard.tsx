@@ -26,6 +26,8 @@ export interface ReconciliationItem {
   controlBalance: number;
   difference: number;
   isReconciled: boolean;
+  /** No document has ever been recorded in the sub-ledger, so there is nothing to tie the control account to. */
+  notInUse?: boolean;
   explanation: string;
   glHref: string;
   adjustingNarration?: string;
@@ -46,7 +48,11 @@ export function ReconciliationDashboard({
 }: ReconciliationDashboardProps) {
   const { can, entity } = useWorkspace();
   const currency = currencyProp ?? entity.functional_currency;
-  const allReconciled = items.every((i) => i.isReconciled);
+  // Worked out from the checks themselves: a sub-ledger not in use is neither a pass nor a variance.
+  const checked = items.filter((i) => !i.notInUse);
+  const variances = checked.filter((i) => !i.isReconciled);
+  const allReconciled = checked.length > 0 && variances.length === 0;
+  const noneInUse = checked.length === 0;
 
   return (
     <div className={`space-y-4 ${className}`}>
@@ -69,18 +75,20 @@ export function ReconciliationDashboard({
         <div className="flex items-center gap-2">
           <span
             className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-bold uppercase tracking-wider border ${
-              allReconciled
+              noneInUse
+                ? 'bg-slate-50 text-slate-700 border-slate-200'
+                : allReconciled
                 ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
                 : 'bg-amber-50 text-amber-800 border-amber-200'
             }`}
           >
-            {allReconciled ? <CheckCircle2 size={13} /> : <AlertTriangle size={13} />}
-            {allReconciled ? 'All Control Accounts Reconciled' : 'Variances Require Review'}
+            {allReconciled ? <CheckCircle2 size={13} /> : noneInUse ? <Scale size={13} /> : <AlertTriangle size={13} />}
+            {noneInUse ? 'No Sub-ledger In Use' : allReconciled ? 'All Control Accounts Reconciled' : `${variances.length} Variance${variances.length > 1 ? 's' : ''} Require Review`}
           </span>
           <FinancialSourceLineage
             metricId="SUBLEDGER_GL_TIE_OUT"
-            version="Maker-Checker Validated"
             formula="Subledger Open Total − GL Control Balance ≡ 0.00"
+            validationStatus={noneInUse ? undefined : allReconciled ? 'VERIFIED' : 'UNRECONCILED'}
           />
         </div>
       </div>
@@ -91,8 +99,8 @@ export function ReconciliationDashboard({
           <div
             key={item.id}
             className={`rounded-xl border p-4.5 bg-white shadow-xs transition-all duration-200 hover:shadow-md flex flex-col justify-between ${
-              item.isReconciled
-                ? 'border-slate-200 hover:border-emerald-300'
+              item.notInUse || item.isReconciled
+                ? 'border-slate-200 hover:border-slate-300'
                 : 'border-amber-200 bg-amber-50/10 hover:border-amber-300'
             }`}
           >
@@ -106,13 +114,15 @@ export function ReconciliationDashboard({
                 </div>
                 <span
                   className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
-                    item.isReconciled
+                    item.notInUse
+                      ? 'bg-slate-100 text-slate-700'
+                      : item.isReconciled
                       ? 'bg-emerald-100 text-emerald-800'
                       : 'bg-amber-100 text-amber-900'
                   }`}
                 >
-                  <span className={`size-1.5 rounded-full ${item.isReconciled ? 'bg-emerald-600' : 'bg-amber-600'}`} />
-                  {item.isReconciled ? 'Tied' : 'Variance'}
+                  <span className={`size-1.5 rounded-full ${item.notInUse ? 'bg-slate-500' : item.isReconciled ? 'bg-emerald-600' : 'bg-amber-600'}`} />
+                  {item.notInUse ? 'Not in use' : item.isReconciled ? 'Tied' : 'Variance'}
                 </span>
               </div>
 
@@ -140,18 +150,19 @@ export function ReconciliationDashboard({
                   <span className="block text-[9.5px] font-semibold text-slate-400 uppercase tracking-tight truncate">
                     Variance
                   </span>
+                  {/* With no sub-ledger in use there is no reconciling difference to show. */}
                   <span
                     className={`mt-0.5 block font-mono text-[11.5px] font-bold truncate ${
-                      item.difference === 0 ? 'text-emerald-700' : 'text-amber-700'
+                      item.notInUse ? 'text-slate-500' : item.difference === 0 ? 'text-emerald-700' : 'text-amber-700'
                     }`}
-                    title={formatCurrencyAmount(item.difference, currency)}
+                    title={item.notInUse ? 'Not applicable' : formatCurrencyAmount(item.difference, currency)}
                   >
-                    {formatCurrencyAmount(item.difference, currency)}
+                    {item.notInUse ? 'n/a' : formatCurrencyAmount(item.difference, currency)}
                   </span>
                 </div>
               </div>
 
-              <p className="mt-2.5 text-[10.5px] leading-relaxed text-slate-600 line-clamp-2" title={item.explanation}>
+              <p className="mt-2.5 text-[10.5px] leading-relaxed text-slate-600 line-clamp-3" title={item.explanation}>
                 {item.explanation}
               </p>
             </div>
@@ -166,7 +177,7 @@ export function ReconciliationDashboard({
                 <ExternalLink size={11} />
               </Link>
 
-              {!item.isReconciled && can('journal.create') && (
+              {!item.isReconciled && !item.notInUse && can('journal.create') && (
                 <Link
                   href={`/accounts/journals/new?narration=${encodeURIComponent(
                     item.adjustingNarration || `Reconciliation adjustment for ${item.controlAccountCode} as of ${asOf}`

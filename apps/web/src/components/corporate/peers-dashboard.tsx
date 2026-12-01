@@ -1,5 +1,6 @@
 'use client';
 
+import { chartValue } from '@/lib/chart-format';
 import { useQuery } from '@tanstack/react-query';
 import {
   ArrowDownRight, ArrowUpRight, BarChart3, Building2, ChevronLeft, ChevronRight, DollarSign, Filter, Gauge,
@@ -300,7 +301,7 @@ function Comps({ view, tab = 'summary' }: { view: ModelView; tab?: string }) {
   if (tab === 'summary') {
     return (
       <div className="space-y-4">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
+        <div className="kpi-grid">
           <Metric label="Selected Peers" icon={Users} tint="bg-blue-50 text-blue-600" value={String(subset.keptCount)} />
           <Metric label="Median EV / EBITDA" icon={Layers} tint="bg-purple-50 text-purple-600" value={times(median('ev_ebitda'))} />
           <Metric label="Median EV / Revenue" icon={BarChart3} tint="bg-emerald-50 text-emerald-600" value={times(median('ev_revenue'))} />
@@ -312,7 +313,7 @@ function Comps({ view, tab = 'summary' }: { view: ModelView; tab?: string }) {
             <Chart labels={d.stats.map((s: any) => s.label)} height={260} format={(v) => `${v.toFixed(1)}x`} summary="Target multiples against the peer median."
               series={[
                 ...(d.comparison.length ? [{ name: 'Target Company', type: 'bar' as const, color: CHART_TOKENS.accent, values: d.stats.map((s: any) => { const c = d.comparison.find((x: any) => x.code === s.code); return c?.target ? Number(c.target) : null; }) }] : []),
-                { name: 'Peer Median', type: 'bar', color: CHART_TOKENS.accent, values: d.stats.map((s: any) => Number(s.median)) },
+                { name: 'Peer Median', type: 'bar', color: CHART_TOKENS.accent, values: d.stats.map((s: any) => chartValue(s.median)) },
               ]}
               tooltipValue={(si, i) => {
                 const s = d.stats[i];
@@ -339,7 +340,7 @@ function Comps({ view, tab = 'summary' }: { view: ModelView; tab?: string }) {
   if (tab === 'multiples') {
     return (
       <div className="space-y-4">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="kpi-grid">
           <Metric label="Median EV / EBITDA" icon={Layers} tint="bg-purple-50 text-purple-600" value={times(median('ev_ebitda'))} />
           <Metric label="Median EV / Revenue" icon={BarChart3} tint="bg-emerald-50 text-emerald-600" value={times(median('ev_revenue'))} />
           <Metric label="Median EV / EBIT" icon={Gauge} tint="bg-indigo-50 text-indigo-600" value={times(median('ev_ebit'))} />
@@ -349,7 +350,7 @@ function Comps({ view, tab = 'summary' }: { view: ModelView; tab?: string }) {
           <Chart labels={d.stats.map((s: any) => s.label)} height={260} format={(v) => `${v.toFixed(1)}x`} summary="Target multiples against the peer median."
             series={[
               ...(d.comparison.length ? [{ name: 'Target Company', type: 'bar' as const, color: CHART_TOKENS.accent, values: d.stats.map((s: any) => { const c = d.comparison.find((x: any) => x.code === s.code); return c?.target ? Number(c.target) : null; }) }] : []),
-              { name: 'Peer Median', type: 'bar', color: CHART_TOKENS.accent, values: d.stats.map((s: any) => Number(s.median)) },
+              { name: 'Peer Median', type: 'bar', color: CHART_TOKENS.accent, values: d.stats.map((s: any) => chartValue(s.median)) },
             ]}
             tooltipValue={(si, i) => {
               const s = d.stats[i];
@@ -367,11 +368,11 @@ function Comps({ view, tab = 'summary' }: { view: ModelView; tab?: string }) {
     const marginSorted = [...all].filter((p) => p.ebitda_margin !== null).sort((a, b) => Number(b.ebitda_margin || 0) - Number(a.ebitda_margin || 0));
     return (
       <div className="space-y-4">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <Metric label="Target Revenue" icon={BarChart3} tint="bg-blue-50 text-blue-600" value={money.compact(Number(d.target?.revenue || 0))} title={money.full(d.target?.revenue)} />
-          <Metric label="Target EBITDA" icon={Layers} tint="bg-purple-50 text-purple-600" value={money.compact(Number(d.target?.ebitda || 0))} title={money.full(d.target?.ebitda)} />
+        <div className="kpi-grid">
+          <Metric label="Target Revenue" icon={BarChart3} tint="bg-blue-50 text-blue-600" value={(d.target?.revenue === null || d.target?.revenue === undefined ? 'Not available' : money.compact(Number(d.target?.revenue)))} title={money.full(d.target?.revenue)} />
+          <Metric label="Target EBITDA" icon={Layers} tint="bg-purple-50 text-purple-600" value={(d.target?.ebitda === null || d.target?.ebitda === undefined ? 'Not available' : money.compact(Number(d.target?.ebitda)))} title={money.full(d.target?.ebitda)} />
           <Metric label="Peer Median EBITDA Margin" icon={Percent} tint="bg-emerald-50 text-emerald-600" value={pct(d.stats.find((s: any) => s.code === 'ebitda_margin')?.median ?? '0')} />
-          <Metric label="Target Net Debt" icon={DollarSign} tint="bg-amber-50 text-amber-600" value={money.compact(Number(d.net_debt || 0))} title={money.full(d.net_debt)} />
+          <Metric label="Target Net Debt" icon={DollarSign} tint="bg-amber-50 text-amber-600" value={(d.net_debt === null || d.net_debt === undefined ? 'Not available' : money.compact(Number(d.net_debt)))} title={money.full(d.net_debt)} />
         </div>
         <Panel title="Peer Financial Metrics & Margins" icon={BarChart3}>
           <div className="overflow-x-auto">
@@ -425,7 +426,7 @@ function Comps({ view, tab = 'summary' }: { view: ModelView; tab?: string }) {
   if (tab === 'analysis') {
     return (
       <div className="space-y-4">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
+        <div className="kpi-grid">
           <Metric label="EV / EBITDA (25th)" icon={Layers} tint="bg-slate-50 text-slate-600" value={times(d.stats.find((s: any) => s.code === 'ev_ebitda')?.q1)} />
           <Metric label="EV / EBITDA (Median)" icon={Layers} tint="bg-purple-50 text-purple-600" value={times(median('ev_ebitda'))} />
           <Metric label="EV / EBITDA (75th)" icon={Layers} tint="bg-slate-50 text-slate-600" value={times(d.stats.find((s: any) => s.code === 'ev_ebitda')?.q3)} />
@@ -459,7 +460,7 @@ function Comps({ view, tab = 'summary' }: { view: ModelView; tab?: string }) {
             <Chart labels={d.stats.map((s: any) => s.label)} height={260} format={(v) => `${v.toFixed(1)}x`} summary="Target multiples against peer median."
               series={[
                 ...(d.comparison.length ? [{ name: 'Target Company', type: 'bar' as const, color: CHART_TOKENS.accent, values: d.stats.map((s: any) => { const c = d.comparison.find((x: any) => x.code === s.code); return c?.target ? Number(c.target) : null; }) }] : []),
-                { name: 'Peer Median', type: 'bar', color: CHART_TOKENS.accent, values: d.stats.map((s: any) => Number(s.median)) },
+                { name: 'Peer Median', type: 'bar', color: CHART_TOKENS.accent, values: d.stats.map((s: any) => chartValue(s.median)) },
               ]}
               tooltipValue={(si, i) => {
                 const s = d.stats[i];
@@ -481,9 +482,9 @@ function Comps({ view, tab = 'summary' }: { view: ModelView; tab?: string }) {
   // Tab 6: Valuation Impact
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="kpi-grid">
         <Metric label="Implied Enterprise Value" icon={Target} tint="bg-blue-50 text-blue-600" value={money.compact(Number(d.enterprise_value.mid))} title={money.full(d.enterprise_value.mid)} />
-        <Metric label="Less: Net Debt" icon={DollarSign} tint="bg-amber-50 text-amber-600" value={money.compact(Number(d.net_debt || 0))} title={money.full(d.net_debt)} />
+        <Metric label="Less: Net Debt" icon={DollarSign} tint="bg-amber-50 text-amber-600" value={(d.net_debt === null || d.net_debt === undefined ? 'Not available' : money.compact(Number(d.net_debt)))} title={money.full(d.net_debt)} />
         <Metric label="Implied Equity Value" icon={Gauge} tint="bg-emerald-50 text-emerald-600" value={money.compact(Number(d.equity_value.mid))} title={money.full(d.equity_value.mid)} />
         <Metric label="Implied Per Share" icon={Tag} tint="bg-purple-50 text-purple-600" value={d.per_share ? money.full(d.per_share) : '—'} />
       </div>
@@ -665,7 +666,7 @@ function Precedents({ view, tab = 'summary' }: { view: ModelView; tab?: string }
   if (tab === 'summary') {
     return (
       <div className="space-y-4">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
+        <div className="kpi-grid">
           <Metric label="Total Transactions" icon={Layers} tint="bg-blue-50 text-blue-600" value={String(subset.keptCount)} />
           <Metric label="Median EV / EBITDA" icon={Layers} tint="bg-purple-50 text-purple-600" value={times(median('ev_ebitda'))} />
           <Metric label="Median EV / Revenue" icon={BarChart3} tint="bg-emerald-50 text-emerald-600" value={times(median('ev_revenue'))} />
@@ -715,7 +716,7 @@ function Precedents({ view, tab = 'summary' }: { view: ModelView; tab?: string }
   if (tab === 'analysis') {
     return (
       <div className="space-y-4">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="kpi-grid">
           <Metric label="Transactions Analyzed" icon={Layers} tint="bg-blue-50 text-blue-600" value={String(shown.length)} />
           <Metric label="Median EV / EBITDA" icon={Layers} tint="bg-purple-50 text-purple-600" value={times(median('ev_ebitda'))} />
           <Metric label="Median EV / Revenue" icon={BarChart3} tint="bg-emerald-50 text-emerald-600" value={times(median('ev_revenue'))} />
@@ -810,9 +811,9 @@ function Precedents({ view, tab = 'summary' }: { view: ModelView; tab?: string }
   // Tab 6: Valuation Impact
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="kpi-grid">
         <Metric label="Implied Enterprise Value" icon={Target} tint="bg-blue-50 text-blue-600" value={money.compact(Number(d.enterprise_value.mid))} title={money.full(d.enterprise_value.mid)} />
-        <Metric label="Less: Net Debt" icon={DollarSign} tint="bg-amber-50 text-amber-600" value={money.compact(Number(d.net_debt || 0))} title={money.full(d.net_debt)} />
+        <Metric label="Less: Net Debt" icon={DollarSign} tint="bg-amber-50 text-amber-600" value={(d.net_debt === null || d.net_debt === undefined ? 'Not available' : money.compact(Number(d.net_debt)))} title={money.full(d.net_debt)} />
         <Metric label="Implied Equity Value" icon={Gauge} tint="bg-emerald-50 text-emerald-600" value={money.compact(Number(d.equity_value.mid))} title={money.full(d.equity_value.mid)} />
         <Metric label="Implied Per Share" icon={Tag} tint="bg-purple-50 text-purple-600" value={d.per_share ? money.full(d.per_share) : '—'} />
       </div>

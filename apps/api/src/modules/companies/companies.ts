@@ -35,7 +35,7 @@ const AssumptionsBody = z.object({
   /** A code from reporting_scales (units, thousands, lakhs, millions, crores, billions); checked when saved. */
   reporting_scale: z.string().trim().toUpperCase().min(1).max(16).optional(),
   effective_period_id: z.string().uuid().nullable().optional(),
-  assumption_source: z.enum(['USER', 'WORKBOOK_IMPORT', 'SYSTEM_DEFAULT', 'API']).optional(),
+  assumption_source: z.enum(['USER', 'WORKBOOK_IMPORT', 'SYSTEM_DEFAULT', 'API', 'LEDGER']).optional(),
   validation_status: z.enum(['VALID', 'PENDING_REVIEW', 'STALE']).optional(),
 });
 

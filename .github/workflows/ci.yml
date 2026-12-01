@@ -57,3 +57,22 @@ jobs:
 
       - name: API tests
         run: npm run test:api
+
+      - name: AI service tests
+        run: npm run test:ai
+
+      # Every migration applies in order to an empty database, as a new installation would.
+      - name: Migration validation
+        run: npm run migrate
+
+      # Screens against routes, permissions against roles, KPI cards against formulas, menu against pages. Needs the
+      # migrated database above.
+      - name: Gap audit
+        run: npm run audit
+
+      - name: Production build
+        run: npm run build
+
+      # The finance, security and page checks (npm run verify:finance, verify:security, verify:pages) run against a
+      # company's posted data with a user's credentials, so they belong to the staging deployment, not this empty
+      # database. A failure there blocks promotion to production.

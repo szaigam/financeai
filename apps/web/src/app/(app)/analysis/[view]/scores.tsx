@@ -76,10 +76,18 @@ function About({ score }: { score: Score }) {
 }
 
 function Inputs({ c }: { c: Component }) {
+  const { user } = useWorkspace();
   if (c.status !== 'AVAILABLE') return <p className="mt-0.5 text-[12px] text-warning">{c.reason}</p>;
+  // Amounts read with grouping and two decimals; small figures (ratios, counts) keep up to four.
+  const show = (v: string | null) => {
+    if (v === null) return 'n/a';
+    const n = Number(v);
+    if (!Number.isFinite(n)) return v;
+    return n.toLocaleString(user.locale, { maximumFractionDigits: Math.abs(n) >= 1000 ? 2 : 4, minimumFractionDigits: Math.abs(n) >= 1000 ? 2 : 0 });
+  };
   return (
     <>
-      {c.inputs.length > 0 && <p className="mt-0.5 text-[12px] text-ink-2">{c.inputs.map((i) => `${i.label} ${i.value ?? 'n/a'}`).join(' · ')}</p>}
+      {c.inputs.length > 0 && <p className="mt-0.5 text-[12px] text-ink-2">{c.inputs.map((i) => `${i.label} ${show(i.value)}`).join(' · ')}</p>}
       {c.basis && <p className="mt-0.5 text-[12px] italic text-ink-3">{c.basis}</p>}
     </>
   );

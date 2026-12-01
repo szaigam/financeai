@@ -29,6 +29,9 @@ class PlanValue(BaseModel):
     amount: Amount
     # A trial balance states debit less credit; a statement states each line on its natural side.
     debit_positive: bool = False
+    # A trial balance's income or expense account posts its movement for the period (amount), while its closing balance
+    # (debit less credit) is what counts in the check that the trial balance's debits equal its credits (V1).
+    balance: Amount | None = None
 
 
 class LedgerFigure(BaseModel):
@@ -125,10 +128,13 @@ def import_plan(req: ImportPlanRequest) -> dict:
     accounts = {a.account_id: a for a in req.accounts}
     stated: dict[tuple[str, str], Decimal] = {}
     stated_debit: dict[tuple[str, str], Decimal] = {}
+    tb_balance: dict[tuple[str, str], Decimal] = {}
     for v in req.values:
         key = (v.account_id, v.period_end)
         bucket = stated_debit if v.debit_positive else stated
         bucket[key] = bucket.get(key, ZERO) + v.amount
+        if v.debit_positive:
+            tb_balance[key] = tb_balance.get(key, ZERO) + (v.amount if v.balance is None else v.balance)
     ledger = {(f.account_id, f.period_end): f.debit_balance for f in req.ledger}
     checks = {c.period_end: c.stated for c in req.cash_checks}
     figures: dict[tuple[str, str, str], Decimal] = {}
@@ -162,7 +168,7 @@ def import_plan(req: ImportPlanRequest) -> dict:
             previous_targets[account_id] = target
             current = ledger.get((account_id, end), ZERO)
             if key in stated_debit:
-                tb_targets.append(target)
+                tb_targets.append(quantize(tb_balance[key], req.minor_units))
             elif account.statement == "PL":
                 pl_targets.append(target)
             if account.statement == "BS":

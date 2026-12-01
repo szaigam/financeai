@@ -42,9 +42,18 @@ export default function CollectionsPage() {
       {d && (
         <div className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-3">
-            <div className="rounded-card border border-line bg-surface p-4"><p className="text-[12px] text-ink-2">Owed by customers</p><p className="mt-1 text-[20px] font-semibold tabular"><Money value={d.total} /></p></div>
-            <div className="rounded-card border border-line bg-surface p-4"><p className="text-[12px] text-ink-2">Customers overdue</p><p className="mt-1 text-[20px] font-semibold tabular">{d.customers.length}</p></div>
-            <div className="rounded-card border border-line bg-surface p-4"><p className="text-[12px] text-ink-2">Days sales outstanding, last twelve months</p><p className="mt-1 text-[20px] font-semibold tabular">{d.dso?.value ?? 'Not available'}</p></div>
+            {/* With no invoices recorded, what customers owe is the receivables balance in the ledger, not zero. */}
+            {d.ledger && d.ledger.in_use === false ? (
+              <div className="rounded-card border border-line bg-surface p-4"><p className="text-[12px] text-ink-2">Receivables in the ledger</p><p className="mt-1 text-[20px] font-semibold tabular"><Money value={d.ledger.balance} /></p>
+                <p className="mt-1 text-[11px] text-ink-2">No customer invoices are recorded{Number(d.ledger.imported_balance) ? '; the balance comes from uploaded statements' : ''}, so it cannot be aged by customer.</p></div>
+            ) : (
+              <div className="rounded-card border border-line bg-surface p-4"><p className="text-[12px] text-ink-2">Owed by customers (open invoices)</p><p className="mt-1 text-[20px] font-semibold tabular"><Money value={d.total} /></p>
+                {d.ledger && !d.ledger.reconciled && <p className="mt-1 text-[11px] text-warning">The receivables account holds <Money value={d.ledger.balance} />; see Financial Close.</p>}</div>
+            )}
+            <div className="rounded-card border border-line bg-surface p-4"><p className="text-[12px] text-ink-2">Customers overdue</p><p className="mt-1 text-[20px] font-semibold tabular">{d.ledger?.in_use === false ? 'n/a' : d.customers.length}</p>
+              {d.ledger?.in_use === false && <p className="mt-1 text-[11px] text-ink-2">Needs customer invoices with due dates.</p>}</div>
+            <div className="rounded-card border border-line bg-surface p-4"><p className="text-[12px] text-ink-2">Days sales outstanding, last twelve months</p>
+              <p className="mt-1 text-[20px] font-semibold tabular">{d.dso?.value == null ? 'Not available' : `${Number(d.dso.value).toLocaleString(user.locale, { maximumFractionDigits: 1 })} days`}</p></div>
           </div>
           {letter && (
             <Card title={`${letter.label} ready to send`} actions={<span className="flex gap-2"><button className="btn" onClick={() => navigator.clipboard?.writeText(letter.letter)}>Copy</button><button className="btn" onClick={() => setLetter(null)}>Close</button></span>}>
@@ -79,7 +88,9 @@ export default function CollectionsPage() {
                   ))}</tbody>
                 </table>
               </div>
-            ) : <EmptyState title="Nothing is overdue" />}
+            ) : d.ledger?.in_use === false
+              ? <EmptyState title="Overdue status needs customer invoices">The receivables balance has no invoices behind it, so which customers are overdue cannot be told. Record invoices under Accounts Receivable to age them.</EmptyState>
+              : <EmptyState title="Nothing is overdue" />}
             <FormError error={remind.error} />
           </Card>
           <Card title="Write-offs">

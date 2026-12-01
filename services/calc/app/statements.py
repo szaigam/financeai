@@ -200,8 +200,20 @@ def cash_flow(req: CashFlowRequest) -> dict:
         return sum((_cash_effect(r) for r in rows), ZERO)
 
     operating, investing, financing = tagged("OPERATING"), tagged("INVESTING"), tagged("FINANCING")
+    # Non-cash balance-sheet accounts (accumulated depreciation, amortisation) move by the charge the indirect method
+    # already adds back. Anything beyond it - a balance carried in with the first uploaded balance sheet, or depreciation
+    # removed on a disposal - offsets the asset cost in investing activities; left out, the statement did not reconcile
+    # (5,00,000 of inherited depreciation in the first month).
+    # Raw movements on both sides, matched against the depreciation and amortisation charge only (other non-cash items,
+    # such as unrealised exchange differences, post against operating balances, not against accumulated depreciation).
+    # A depreciation journal moves no cash, so its cash effect is nil, but the charge it posts is the one being matched.
+    # Only where an accumulated-depreciation account moved: a company carrying assets net of depreciation credits the
+    # charge to the (investing) asset itself, and there is nothing to match.
+    accumulated = tagged("NON_CASH")
+    charge = sum((r.debit - r.credit for r in non_cash_pl if r.section == "DEPRECIATION"), ZERO)
+    residual = sum((r.credit - r.debit for r in accumulated), ZERO) - charge if accumulated else ZERO
     cfo = net_income + addbacks + total(operating)
-    cfi = total(investing)
+    cfi = total(investing) + residual
     cff = total(financing)
     net_change = cfo + cfi + cff
     actual_change = _cash_total(req.movements)
@@ -214,7 +226,11 @@ def cash_flow(req: CashFlowRequest) -> dict:
             for r in sorted(non_cash_pl, key=lambda r: r.code)
         ],
         "operating_lines": _flow_lines(operating),
-        "investing_lines": _flow_lines(investing),
+        # The residual shows as its own line on the accumulated-depreciation account, so the lines still add to the total.
+        "investing_lines": _flow_lines(investing) + ([{
+            "account_id": tagged("NON_CASH")[0].account_id, "code": tagged("NON_CASH")[0].code,
+            "name": f"{tagged('NON_CASH')[0].name} carried in or released on disposal", "amount": to_storage(residual),
+        }] if residual != ZERO and tagged("NON_CASH") else []),
         "financing_lines": _flow_lines(financing),
         "operating": to_storage(cfo),
         "investing": to_storage(cfi),
@@ -322,15 +338,19 @@ def _month_metrics(month: MonthData) -> dict[str, Decimal | None]:
 def _observations(rules: list[ObservationRule], cur: dict, prev: dict, label: str, prev_label: str) -> list[dict]:
     found = []
     for rule in rules:
-        current, previous = cur[rule.metric], prev[rule.metric]
+        # A rule whose figure a month lacks (DSO with no revenue, a metric this view does not carry) is skipped, as the
+        # overview's observations skip it; a missing figure is never compared.
+        current, previous = cur.get(rule.metric), prev.get(rule.metric)
         if rule.kind == "NEGATIVE":
-            if current < ZERO:
+            if current is not None and current < ZERO:
                 found.append({
                     "severity": "warning",
                     "title": f"{rule.title} was negative in {label}",
-                    "current": to_storage(current), "previous": to_storage(previous),
+                    "current": to_storage(current), "previous": None if previous is None else to_storage(previous),
                     "calculation": rule.calculation, "source": f"Posted journals, {label}",
                 })
+            continue
+        if current is None or previous is None:
             continue
         change = pct_change(current, previous)
         if change is None or abs(change) < rule.threshold_pct:

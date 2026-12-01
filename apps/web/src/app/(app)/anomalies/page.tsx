@@ -1,5 +1,6 @@
 'use client';
 
+import { chartValue } from '@/lib/chart-format';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BarChart3, BookOpen, FileSearch, Flag, ListChecks, ShieldAlert, Sigma } from 'lucide-react';
 import Link from 'next/link';
@@ -66,7 +67,7 @@ function Anomalies() {
   const labels = useMemo(() => (t ? t.rows.map((r: any) => String(r.digit)) : []), [t]);
   const series = useMemo<ChartSeries[]>(() => (t ? [
     { name: 'Observed', type: 'bar', values: t.rows.map((r: any) => (r.observed_pct === null ? null : Number(r.observed_pct))) },
-    { name: 'Expected (Benford)', type: 'line', values: t.rows.map((r: any) => Number(r.expected_pct)) },
+    { name: 'Expected (Benford)', type: 'line', values: t.rows.map((r: any) => chartValue(r.expected_pct)) },
   ] : []), [t]);
   const pctFormat = useCallback((v: number) => `${v}%`, []);
   const tooltip = useCallback((s: number, i: number) => {
@@ -102,7 +103,7 @@ function Anomalies() {
 
       {b && f && (
         <div className="space-y-4">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="kpi-grid">
             <Metric label="Lines tested" icon={Sigma} tint="bg-accent-soft text-accent" value={String(first?.records ?? 0)} sub={`${first?.below_minimum ?? 0} below ${money.full(b.min_amount)}`}
               title="Posted line amounts at or above the minimum, reversal journals left out." />
             <Metric label="Benford MAD (first digit)" icon={BarChart3} tint="bg-violet-soft text-violet" value={first?.mad ?? 'n/a'}

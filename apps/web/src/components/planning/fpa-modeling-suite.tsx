@@ -136,7 +136,7 @@ export function FpaModelingSuite({ periodId }: { periodId: string }) {
                 {s}
               </button>
             ))}
-            {can('planning.manage') && suite?.valid && (
+            {can('planning.edit') && suite?.valid && (
               <button
                 type="button"
                 className="btn btn-sm btn-primary"

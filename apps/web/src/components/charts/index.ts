@@ -9,3 +9,4 @@ export * from './tornado-chart';
 export * from './fanchart-forecast';
 export * from './scatter-bubble';
 export * from './ag-grid-financial';
+export * from './chart-toolbar';

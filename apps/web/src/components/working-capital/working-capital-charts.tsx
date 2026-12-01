@@ -1,5 +1,7 @@
 'use client';
 
+
+import { useChartAmount } from '@/lib/use-chart-amount';
 import React, { useMemo, useState } from 'react';
 import type { EChartsOption } from 'echarts';
 import {
@@ -43,6 +45,8 @@ export function WorkingCapitalCharts({
   const [grain, setGrain] = useState<'monthly' | 'quarterly' | 'yearly'>('monthly');
 
   // Select the appropriate timeline rows based on grain
+  // Axis and label amounts in the company's currency (₹4.2L, ₹2.5Cr).
+  const short = useChartAmount();
   const timelineRows = useMemo(() => {
     if (grain === 'quarterly' && trendQuarterly.length > 0) return trendQuarterly;
     if (grain === 'yearly' && trendYearly.length > 0) return trendYearly;
@@ -248,12 +252,7 @@ export function WorkingCapitalCharts({
         axisLabel: {
           fontSize: 11,
           color: FINAI_THEME.textMuted,
-          formatter: (v: number) => {
-            const abs = Math.abs(v);
-            if (abs >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`;
-            if (abs >= 1_000) return `${(v / 1_000).toFixed(0)}k`;
-            return String(v);
-          },
+          formatter: (v: number) => { const abs = Math.abs(v); return short(abs); },
         },
         splitLine: { lineStyle: { color: FINAI_THEME.gridLine } },
       },
@@ -379,11 +378,12 @@ export function WorkingCapitalCharts({
     const dpo = ratiosMap.get('dpo');
     const ccc = ratiosMap.get('cash_conversion_cycle');
 
+    const num = (v: unknown) => (v === null || v === undefined || v === '' ? null : Number(v));
     const metrics = [
-      { name: 'CCC (Turnaround)', cur: Number(ccc?.value || 0), prev: Number(ccc?.comparative || 0) },
-      { name: 'DPO (Payables)', cur: Number(dpo?.value || 0), prev: Number(dpo?.comparative || 0) },
-      { name: 'DIO (Inventory)', cur: Number(dio?.value || 0), prev: Number(dio?.comparative || 0) },
-      { name: 'DSO (Receivables)', cur: Number(dso?.value || 0), prev: Number(dso?.comparative || 0) },
+      { name: 'CCC (Turnaround)', cur: num(ccc?.value), prev: num(ccc?.comparative) },
+      { name: 'DPO (Payables)', cur: num(dpo?.value), prev: num(dpo?.comparative) },
+      { name: 'DIO (Inventory)', cur: num(dio?.value), prev: num(dio?.comparative) },
+      { name: 'DSO (Receivables)', cur: num(dso?.value), prev: num(dso?.comparative) },
     ];
 
     return {

@@ -62,7 +62,7 @@ export function WorkingCapitalAndRatios({ asOf, periodId }: Props) {
           ))}
         </div>
         {buckets.length ? (
-          <Chart labels={buckets} series={series} height={200} summary="Receivables and payables by ageing bucket." format={money.compact}
+          <Chart horizontal noPeriodCompare labels={buckets} series={series} height={200} summary="Receivables and payables by ageing bucket." format={money.compact}
             tooltipValue={(si, di) => (series[si].values[di] === null ? 'No figure' : `${money.full(String(series[si].values[di]))} ${entity.functional_currency}`)} />
         ) : <p className="py-10 text-center text-[13px] text-ink-2">No open invoices or bills in the sub-ledgers at {asOf}.</p>}
       </Panel>

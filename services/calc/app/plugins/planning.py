@@ -859,7 +859,9 @@ def base_drivers(req: BaseDriversRequest) -> dict:
     rev = v["revenue"]
     if rev <= ZERO:
         return {"valid": False, "status": "INCOMPLETE", "missing_assumptions": ["revenue above zero"]}
-    days = Decimal(int(a["days_in_year"])) if a.get("days_in_year") is not None else Decimal(req.range_days)
+    # The convention (365/360) stands in only for a full-year range; a month's revenue is measured over its own days,
+    # or DSO/DIO/DPO come out ~12x too high.
+    days = Decimal(int(a["days_in_year"])) if a.get("days_in_year") is not None and req.range_days >= 360 else Decimal(req.range_days)
 
     def days_of(balance: Decimal, cost: Decimal, label: str) -> Decimal | None:
         if balance == ZERO:

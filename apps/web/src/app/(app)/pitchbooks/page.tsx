@@ -29,7 +29,16 @@ export default function PitchbooksPage() {
               <thead><tr><th>Title</th><th>For</th><th>Figures at</th><th>Deal</th><th>Status</th><th>Updated</th></tr></thead>
               <tbody>{list.data.map((b) => <tr key={b.id}><td><button className="text-start text-accent hover:underline" onClick={() => router.push(`/pitchbooks/${b.id}`)}>{b.title}</button></td><td>{b.prepared_for ?? '—'}</td><td>{b.period}</td><td>{b.deal ?? '—'}</td><td><StatusBadge status={b.status} /></td><td>{formatDate(b.updated_at, user.locale, user.timeZone)}</td></tr>)}</tbody>
             </table>
-          ) : <EmptyState title="No pitchbooks yet" />}
+          ) : (
+            <EmptyState title="No pitchbooks yet" requires="deals.manage">
+              A pitchbook assembles a client presentation from {entity.name}&apos;s posted figures for the period chosen: company profile,
+              historical financials, the saved valuations (football field, DCF, comparables, precedents) and, when linked, the deal. Once approved
+              as final it keeps the figures it was approved with.
+              <span className="mt-3 flex flex-wrap justify-center gap-2">
+                <a href="/investment-banking/valuation" className="btn btn-sm">Review the valuation first</a>
+              </span>
+            </EmptyState>
+          )}
         </Card>
         {can('deals.manage') && (
           <Card title="New pitchbook">

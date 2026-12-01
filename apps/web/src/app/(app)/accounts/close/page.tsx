@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { Card, ConfirmDialog, EmptyState, FinancialContext, PageHeader, StatusBadge } from '@/components/ui';
 import { ReconciliationDashboard, type ReconciliationItem } from '@/components/financial-ui';
+import { formatCurrencyAmount } from '@/components/working-capital/types';
 import { api, formatDate } from '@/lib/api';
 import { type Period, useWorkspace } from '@/lib/context';
 
@@ -28,22 +29,29 @@ export default function ClosePage() {
     const item = (id: string, name: string, subledgerName: string, check: any): ReconciliationItem | null => {
       if (!check?.control_account) return null;
       const account = check.control_account;
+      const money = (v: unknown) => formatCurrencyAmount(Number(v), entity.functional_currency);
+      const notInUse = check.in_use === false && !check.reconciled;
+      const imported = Number(check.imported_balance ?? 0);
       return {
         id, name, subledgerName,
         controlAccountCode: account.code, controlAccountName: account.name,
         subledgerTotal: Number(check.subledger_total), controlBalance: Number(check.control_balance), difference: Number(check.difference),
         isReconciled: Boolean(check.reconciled),
-        explanation: check.reconciled
+        notInUse,
+        explanation: notInUse
+          ? `No document is recorded in the ${subledgerName.toLowerCase()}, so there is nothing to tie account ${account.code} to. Its ${money(check.control_balance)} comes from posted journals${imported ? `, ${money(imported)} of it from uploaded statements or imports` : ''}.`
+          : check.reconciled
           ? `The ${subledgerName.toLowerCase()} agrees to account ${account.code}.`
-          : `The ${subledgerName.toLowerCase()} differs from account ${account.code} by ${check.difference}.`,
-        glHref: `/accounting/ledger?account=${encodeURIComponent(account.code)}`,
+          : `The ${subledgerName.toLowerCase()} differs from account ${account.code} by ${money(check.difference)}.`,
+        // The ledger page selects an account by its id; the period's dates show the movements behind the balance.
+        glHref: `/accounting/ledger?account=${encodeURIComponent(account.id)}${period ? `&from=${period.start_date}&to=${period.end_date}` : ''}`,
       };
     };
     return [
       item('rec-ar', 'Receivables tie-out', 'Receivables sub-ledger', wc.receivables_check),
       item('rec-ap', 'Payables tie-out', 'Payables sub-ledger', wc.payables_check),
     ].filter((x): x is ReconciliationItem => x !== null);
-  }, [wcQuery.data]);
+  }, [wcQuery.data, entity.functional_currency, period]);
 
   const change = useMutation({
     mutationFn: ({ reason }: { reason: string }) =>

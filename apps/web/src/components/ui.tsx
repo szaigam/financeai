@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState, isValidElement } from 'react';
 import { ApiError, formatMoney, humanize } from '@/lib/api';
-import { useWorkspace } from '@/lib/context';
+import { useOptionalWorkspace, useWorkspace } from '@/lib/context';
 import { useMenuPage } from '@/lib/menu-page';
 
 export function PageHeader({
@@ -192,11 +192,26 @@ export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () =>
   );
 }
 
-export function EmptyState({ title, children }: { title: string; children?: ReactNode }) {
+/**
+ * What a page shows when there is nothing yet. With `requires`, the permission the next step needs: a person without it
+ * is told that, and which roles hold it (from the organisation's own roles), instead of being invited to do something
+ * the page will not let them do.
+ */
+export function EmptyState({ title, children, requires }: { title: string; children?: ReactNode; requires?: string }) {
+  const workspace = useOptionalWorkspace();
+  const blocked = Boolean(requires && workspace && !workspace.can(requires));
+  const holders = blocked && workspace
+    ? workspace.roles.filter((r) => workspace.rolePermissions.some((rp) => rp.role_code === r.code && rp.permission_code === requires)).map((r) => r.name)
+    : [];
   return (
     <div className="flex flex-col items-center gap-1.5 p-10 text-center">
       <p className="font-medium text-slate-800">{title}</p>
       {children && <div className="max-w-md text-[13px] text-ink-2">{children}</div>}
+      {blocked && (
+        <p className="mt-1 max-w-md rounded-[8px] bg-subtle px-3 py-1.5 text-[12px] text-ink-2">
+          Your role cannot do this here.{holders.length ? ` It needs a role such as ${holders.slice(0, 3).join(', ')}; an administrator can give you one under User Management.` : ' Ask an administrator for access.'}
+        </p>
+      )}
     </div>
   );
 }

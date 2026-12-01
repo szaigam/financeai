@@ -152,8 +152,25 @@ function Ledger() {
   const [openJournal, setOpenJournal] = useState<string | null>(null);
   const [editingAccount, setEditingAccount] = useState<any | null | undefined>(undefined);
 
+  // The ledger opens on the first account that moved in the selected period (from its trial balance), else on one that
+  // holds postings at all, never on an unused account of the standard chart.
+  const periodTb = useQuery<any>({
+    queryKey: ['ledger-default-account', entity.id, period?.id],
+    queryFn: () => api(`/reports/trial-balance?entityId=${entity.id}&periodId=${period!.id}`),
+    enabled: Boolean(period && !params.get('account')),
+  });
   useEffect(() => {
-    if (!accountId && accounts.data?.length) setAccountId(accounts.data[0].id);
+    if (accountId || !accounts.data?.length) return;
+    if (period && !params.get('account') && periodTb.isPending) return;
+    const moved = periodTb.data?.rows?.find((r: any) => Number(r.period_debit) || Number(r.period_credit));
+    setAccountId(moved?.account_id ?? (accounts.data.find((a: any) => Number(a.has_postings)) ?? accounts.data[0]).id);
+  }, [accounts.data, accountId, periodTb.data, periodTb.isPending]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A link may name the account by its code (account=1100) rather than its id: resolve it once the chart has loaded, so
+  // the query never asks the server for an id that does not exist.
+  useEffect(() => {
+    if (!accountId || !accounts.data?.length || accounts.data.some((a: any) => a.id === accountId)) return;
+    const byCode = accounts.data.find((a: any) => a.code === accountId);
+    if (byCode) setAccountId(byCode.id);
   }, [accounts.data, accountId]);
   useEffect(() => setOffset(0), [accountId, from, to, dimensionId, entity.id]);
 
@@ -174,7 +191,9 @@ function Ledger() {
         }`,
         { signal }
       ),
-    enabled: Boolean(accountId && from && to),
+    // Waits for an account the chart knows, so a code from a link is resolved before the first request.
+    enabled: Boolean(accountId && from && to && accounts.data
+      && !(accounts.data.every((a: any) => a.id !== accountId) && accounts.data.some((a: any) => a.code === accountId))),
     placeholderData: keepPreviousData,
   });
   const data = query.data;

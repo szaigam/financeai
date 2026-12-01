@@ -163,7 +163,7 @@ export default function BankingPage() {
       />
       <FinancialContext />
       <div className="mb-5"><LedgerAnalysis section="cash" highlights={["cash","sti","cash_ratio","ocf"]} /></div>
-      {banks.data?.length === 0 && <Card><EmptyState title="No bank accounts yet">Add one to import statements and record payments.</EmptyState></Card>}
+      {banks.data?.length === 0 && <Card><EmptyState title="No bank accounts yet" requires="bank.manage">Add one to import statements and record payments.</EmptyState></Card>}
       {rec.isPending && bankId && <Card><Skeleton /></Card>}
       {rec.error && <Card><ErrorState error={rec.error} onRetry={() => rec.refetch()} /></Card>}
       {auto.data && <p role="status" className="mb-2 text-[13px] text-ink-2">{auto.data.matched} line(s) matched.</p>}

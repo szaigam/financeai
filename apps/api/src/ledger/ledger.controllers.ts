@@ -37,7 +37,8 @@ export class AccountsController {
   list(@CurrentActor() actor: Actor) {
     return this.db.query(
       `SELECT a.id, a.code, a.name, a.subtype, a.cash_flow_tag, a.is_active,
-         s.label AS subtype_label, s.account_type, t.label AS cash_flow_label
+         s.label AS subtype_label, s.account_type, t.label AS cash_flow_label,
+         EXISTS (SELECT 1 FROM journal_lines l JOIN journals j ON j.id = l.journal_id WHERE l.account_id = a.id AND j.status IN ('POSTED','REVERSED')) AS has_postings
        FROM accounts a
        JOIN account_subtypes s ON s.code = a.subtype
        JOIN cash_flow_tags t ON t.code = a.cash_flow_tag

@@ -1,0 +1,3522 @@
+[
+ {
+  "formula_id": "INP-AP",
+  "formula_version": 1,
+  "metric_key": "payables_balance",
+  "name": "Trade Payables",
+  "module_code": "INPUTS",
+  "schedule_ref": "",
+  "formula_expression": "payables",
+  "expression_spec": {
+   "var": "payables"
+  },
+  "dependencies": [
+   "payables"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 2,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "INPUT",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "INP-AR",
+  "formula_version": 1,
+  "metric_key": "receivables_balance",
+  "name": "Trade Receivables",
+  "module_code": "INPUTS",
+  "schedule_ref": "",
+  "formula_expression": "receivables",
+  "expression_spec": {
+   "var": "receivables"
+  },
+  "dependencies": [
+   "receivables"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 2,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "INPUT",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "INP-CASH",
+  "formula_version": 1,
+  "metric_key": "cash_balance",
+  "name": "Cash and Cash Equivalents",
+  "module_code": "INPUTS",
+  "schedule_ref": "",
+  "formula_expression": "cash",
+  "expression_spec": {
+   "var": "cash"
+  },
+  "dependencies": [
+   "cash"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 2,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "INPUT",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "INP-REV",
+  "formula_version": 1,
+  "metric_key": "revenue_total",
+  "name": "Revenue",
+  "module_code": "INPUTS",
+  "schedule_ref": "",
+  "formula_expression": "revenue",
+  "expression_spec": {
+   "var": "revenue"
+  },
+  "dependencies": [
+   "revenue"
+  ],
+  "basis_mode": "FLOW",
+  "precision_digits": 2,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "INPUT",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "INP-001",
+  "formula_version": 1,
+  "metric_key": "current_assets",
+  "name": "Total Current Assets",
+  "module_code": "INPUTS",
+  "schedule_ref": "Inputs!C12:D12",
+  "formula_expression": "cash + short_term_investments + receivables + inventory + other_current_assets",
+  "expression_spec": {
+   "op": "add",
+   "args": [
+    {
+     "var": "cash"
+    },
+    {
+     "var": "short_term_investments"
+    },
+    {
+     "var": "receivables"
+    },
+    {
+     "var": "inventory"
+    },
+    {
+     "coalesce": [
+      {
+       "var": "other_current_assets"
+      },
+      0
+     ]
+    }
+   ]
+  },
+  "dependencies": [
+   "cash",
+   "short_term_investments",
+   "receivables",
+   "inventory"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 2,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "INP-002",
+  "formula_version": 1,
+  "metric_key": "non_current_assets",
+  "name": "Total Long-Term Assets",
+  "module_code": "INPUTS",
+  "schedule_ref": "Inputs!C17:D17",
+  "formula_expression": "non_current_assets",
+  "expression_spec": {
+   "var": "non_current_assets"
+  },
+  "dependencies": [
+   "non_current_assets"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 2,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "INPUT",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "INP-003",
+  "formula_version": 1,
+  "metric_key": "total_assets",
+  "name": "Total Assets",
+  "module_code": "INPUTS",
+  "schedule_ref": "Inputs!C18:D18",
+  "formula_expression": "INP-001 + INP-002",
+  "expression_spec": {
+   "op": "add",
+   "args": [
+    {
+     "var": "INP-001"
+    },
+    {
+     "var": "INP-002"
+    }
+   ]
+  },
+  "dependencies": [
+   "INP-001",
+   "INP-002"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 2,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "INP-004",
+  "formula_version": 1,
+  "metric_key": "current_liabilities",
+  "name": "Total Current Liabilities",
+  "module_code": "INPUTS",
+  "schedule_ref": "Inputs!C22:D22",
+  "formula_expression": "payables + short_term_debt + other_current_liabilities",
+  "expression_spec": {
+   "op": "add",
+   "args": [
+    {
+     "var": "payables"
+    },
+    {
+     "var": "short_term_debt"
+    },
+    {
+     "coalesce": [
+      {
+       "var": "other_current_liabilities"
+      },
+      0
+     ]
+    }
+   ]
+  },
+  "dependencies": [
+   "payables",
+   "short_term_debt"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 2,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "INP-005",
+  "formula_version": 2,
+  "metric_key": "total_liabilities",
+  "name": "Total Liabilities",
+  "module_code": "INPUTS",
+  "schedule_ref": "Inputs!C24:D24",
+  "formula_expression": "INP-004 + long_term_debt + other_non_current_liabilities",
+  "expression_spec": {
+   "op": "add",
+   "args": [
+    {
+     "var": "INP-004"
+    },
+    {
+     "var": "long_term_debt"
+    },
+    {
+     "coalesce": [
+      {
+       "var": "other_non_current_liabilities"
+      },
+      0
+     ]
+    }
+   ]
+  },
+  "dependencies": [
+   "INP-004",
+   "long_term_debt",
+   "other_non_current_liabilities"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 2,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "INP-006",
+  "formula_version": 2,
+  "metric_key": "total_equity",
+  "name": "Total Equity",
+  "module_code": "INPUTS",
+  "schedule_ref": "Inputs!C28:D28",
+  "formula_expression": "equity_total",
+  "expression_spec": {
+   "var": "equity_total"
+  },
+  "dependencies": [
+   "equity_total"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 2,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "INPUT",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "INP-007",
+  "formula_version": 1,
+  "metric_key": "gross_profit",
+  "name": "Gross Profit",
+  "module_code": "INPUTS",
+  "schedule_ref": "Inputs!C37:D37",
+  "formula_expression": "revenue - cogs",
+  "expression_spec": {
+   "op": "sub",
+   "args": [
+    {
+     "var": "revenue"
+    },
+    {
+     "var": "cogs"
+    }
+   ]
+  },
+  "dependencies": [
+   "revenue",
+   "cogs"
+  ],
+  "basis_mode": "FLOW",
+  "precision_digits": 2,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "INP-008",
+  "formula_version": 1,
+  "metric_key": "opex",
+  "name": "Total Operating Expenses",
+  "module_code": "INPUTS",
+  "schedule_ref": "Inputs!C41:D41",
+  "formula_expression": "opex",
+  "expression_spec": {
+   "var": "opex"
+  },
+  "dependencies": [
+   "opex"
+  ],
+  "basis_mode": "FLOW",
+  "precision_digits": 2,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "INPUT",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "INP-009",
+  "formula_version": 1,
+  "metric_key": "ebitda",
+  "name": "Operating Profit (EBITDA)",
+  "module_code": "INPUTS",
+  "schedule_ref": "Inputs!C42:D42",
+  "formula_expression": "INP-007 - INP-008",
+  "expression_spec": {
+   "op": "sub",
+   "args": [
+    {
+     "var": "INP-007"
+    },
+    {
+     "var": "INP-008"
+    }
+   ]
+  },
+  "dependencies": [
+   "INP-007",
+   "INP-008"
+  ],
+  "basis_mode": "FLOW",
+  "precision_digits": 2,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "INP-010",
+  "formula_version": 2,
+  "metric_key": "ebit",
+  "name": "Operating Profit (EBIT)",
+  "module_code": "INPUTS",
+  "schedule_ref": "Inputs!C47:D47",
+  "formula_expression": "INP-009 - depreciation",
+  "expression_spec": {
+   "op": "sub",
+   "args": [
+    {
+     "var": "INP-009"
+    },
+    {
+     "var": "depreciation"
+    }
+   ]
+  },
+  "dependencies": [
+   "INP-009",
+   "depreciation"
+  ],
+  "basis_mode": "FLOW",
+  "precision_digits": 2,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "INP-011",
+  "formula_version": 2,
+  "metric_key": "profit_before_tax",
+  "name": "Profit Before Tax (PBT)",
+  "module_code": "INPUTS",
+  "schedule_ref": "Inputs!C48:D48",
+  "formula_expression": "INP-010 + other_income - finance_cost",
+  "expression_spec": {
+   "op": "sub",
+   "args": [
+    {
+     "op": "add",
+     "args": [
+      {
+       "var": "INP-010"
+      },
+      {
+       "var": "other_income"
+      }
+     ]
+    },
+    {
+     "var": "finance_cost"
+    }
+   ]
+  },
+  "dependencies": [
+   "INP-010",
+   "other_income",
+   "finance_cost"
+  ],
+  "basis_mode": "FLOW",
+  "precision_digits": 2,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "INP-012",
+  "formula_version": 1,
+  "metric_key": "net_income",
+  "name": "Net Income",
+  "module_code": "INPUTS",
+  "schedule_ref": "Inputs!C51:D51",
+  "formula_expression": "INP-011 - tax",
+  "expression_spec": {
+   "op": "sub",
+   "args": [
+    {
+     "var": "INP-011"
+    },
+    {
+     "var": "tax"
+    }
+   ]
+  },
+  "dependencies": [
+   "INP-011",
+   "tax"
+  ],
+  "basis_mode": "FLOW",
+  "precision_digits": 2,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "INP-DEBT",
+  "formula_version": 1,
+  "metric_key": "total_debt",
+  "name": "Total Interest-Bearing Debt",
+  "module_code": "INPUTS",
+  "schedule_ref": "Inputs!C21+C23",
+  "formula_expression": "short_term_debt + long_term_debt",
+  "expression_spec": {
+   "op": "add",
+   "args": [
+    {
+     "var": "short_term_debt"
+    },
+    {
+     "var": "long_term_debt"
+    }
+   ]
+  },
+  "dependencies": [
+   "short_term_debt",
+   "long_term_debt"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 2,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "INP-LIQ",
+  "formula_version": 1,
+  "metric_key": "liquid_assets",
+  "name": "Liquid Assets (Cash + STI)",
+  "module_code": "INPUTS",
+  "schedule_ref": "Inputs!C8+C9",
+  "formula_expression": "cash + short_term_investments",
+  "expression_spec": {
+   "op": "add",
+   "args": [
+    {
+     "var": "cash"
+    },
+    {
+     "var": "short_term_investments"
+    }
+   ]
+  },
+  "dependencies": [
+   "cash",
+   "short_term_investments"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 2,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "INP-013",
+  "formula_version": 1,
+  "metric_key": "eps",
+  "name": "Basic Earnings Per Share (EPS)",
+  "module_code": "INPUTS",
+  "schedule_ref": "Inputs!C53:D53",
+  "formula_expression": "INP-012 / shares_outstanding",
+  "expression_spec": {
+   "op": "div",
+   "args": [
+    {
+     "var": "INP-012"
+    },
+    {
+     "var": "shares_outstanding"
+    }
+   ]
+  },
+  "dependencies": [
+   "INP-012",
+   "shares_outstanding"
+  ],
+  "basis_mode": "FLOW",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "INP-014",
+  "formula_version": 1,
+  "metric_key": "implied_dividends",
+  "name": "Implied Dividends",
+  "module_code": "INPUTS",
+  "schedule_ref": "Inputs!D54",
+  "formula_expression": "retained_earnings_open + INP-012 - retained_earnings",
+  "expression_spec": {
+   "op": "sub",
+   "args": [
+    {
+     "op": "add",
+     "args": [
+      {
+       "var": "retained_earnings_open"
+      },
+      {
+       "var": "INP-012"
+      }
+     ]
+    },
+    {
+     "var": "retained_earnings"
+    }
+   ]
+  },
+  "dependencies": [
+   "retained_earnings_open",
+   "INP-012",
+   "retained_earnings"
+  ],
+  "basis_mode": "FLOW",
+  "precision_digits": 2,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "INP-NETDEBT",
+  "formula_version": 1,
+  "metric_key": "net_debt",
+  "name": "Net Debt",
+  "module_code": "INPUTS",
+  "schedule_ref": "",
+  "formula_expression": "INP-DEBT - INP-LIQ",
+  "expression_spec": {
+   "op": "sub",
+   "args": [
+    {
+     "var": "INP-DEBT"
+    },
+    {
+     "var": "INP-LIQ"
+    }
+   ]
+  },
+  "dependencies": [
+   "INP-DEBT",
+   "INP-LIQ"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 2,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-WC-05",
+  "formula_version": 1,
+  "metric_key": "operating_working_capital",
+  "name": "Operating Net Working Capital",
+  "module_code": "WORKING_CAPITAL",
+  "schedule_ref": "",
+  "formula_expression": "receivables + inventory - payables",
+  "expression_spec": {
+   "op": "sub",
+   "args": [
+    {
+     "op": "add",
+     "args": [
+      {
+       "var": "receivables"
+      },
+      {
+       "var": "inventory"
+      }
+     ]
+    },
+    {
+     "var": "payables"
+    }
+   ]
+  },
+  "dependencies": [
+   "receivables",
+   "inventory",
+   "payables"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 2,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "STM-001",
+  "formula_version": 1,
+  "metric_key": "purchases",
+  "name": "Derived Purchases",
+  "module_code": "STATEMENTS",
+  "schedule_ref": "A06 AP!C8",
+  "formula_expression": "cogs + inventory - inventory_open",
+  "expression_spec": {
+   "op": "sub",
+   "args": [
+    {
+     "op": "add",
+     "args": [
+      {
+       "var": "cogs"
+      },
+      {
+       "var": "inventory"
+      }
+     ]
+    },
+    {
+     "var": "inventory_open"
+    }
+   ]
+  },
+  "dependencies": [
+   "cogs",
+   "inventory",
+   "inventory_open"
+  ],
+  "basis_mode": "FLOW",
+  "precision_digits": 2,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "STM-002",
+  "formula_version": 1,
+  "metric_key": "depreciable_ppe",
+  "name": "Depreciable PP&E (excl. Land)",
+  "module_code": "STATEMENTS",
+  "schedule_ref": "A11 FA",
+  "formula_expression": "INP-002 - land",
+  "expression_spec": {
+   "op": "sub",
+   "args": [
+    {
+     "var": "INP-002"
+    },
+    {
+     "coalesce": [
+      {
+       "var": "land"
+      },
+      0
+     ]
+    }
+   ]
+  },
+  "dependencies": [
+   "INP-002",
+   "land"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 2,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "STM-003",
+  "formula_version": 1,
+  "metric_key": "operating_cash_flow",
+  "name": "Cash Flow from Operations (CFO)",
+  "module_code": "STATEMENTS",
+  "schedule_ref": "A23 CF!C54",
+  "formula_expression": "plugin:statements.cfo",
+  "expression_spec": {
+   "plugin": "statements.cfo"
+  },
+  "dependencies": [
+   "INP-012",
+   "depreciation",
+   "receivables",
+   "receivables_open",
+   "inventory",
+   "inventory_open",
+   "payables",
+   "payables_open"
+  ],
+  "basis_mode": "FLOW",
+  "precision_digits": 2,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "STM-004",
+  "formula_version": 1,
+  "metric_key": "investing_cash_flow",
+  "name": "Cash Flow from Investing (CFI)",
+  "module_code": "STATEMENTS",
+  "schedule_ref": "A23 CF!C58",
+  "formula_expression": "plugin:statements.cfi",
+  "expression_spec": {
+   "plugin": "statements.cfi"
+  },
+  "dependencies": [
+   "INP-002",
+   "non_current_assets_open",
+   "depreciation",
+   "short_term_investments",
+   "short_term_investments_open"
+  ],
+  "basis_mode": "FLOW",
+  "precision_digits": 2,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "STM-005",
+  "formula_version": 1,
+  "metric_key": "financing_cash_flow",
+  "name": "Cash Flow from Financing (CFF)",
+  "module_code": "STATEMENTS",
+  "schedule_ref": "A23 CF!C64",
+  "formula_expression": "plugin:statements.cff",
+  "expression_spec": {
+   "plugin": "statements.cff"
+  },
+  "dependencies": [
+   "short_term_debt",
+   "short_term_debt_open",
+   "long_term_debt",
+   "long_term_debt_open",
+   "share_capital",
+   "share_capital_open",
+   "INP-014"
+  ],
+  "basis_mode": "FLOW",
+  "precision_digits": 2,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "STM-BSCHK",
+  "formula_version": 1,
+  "metric_key": "balance_sheet_difference",
+  "name": "Balance Sheet Check",
+  "module_code": "STATEMENTS",
+  "schedule_ref": "",
+  "formula_expression": "INP-003 - INP-005 - INP-006",
+  "expression_spec": {
+   "op": "sub",
+   "args": [
+    {
+     "op": "sub",
+     "args": [
+      {
+       "var": "INP-003"
+      },
+      {
+       "var": "INP-005"
+      }
+     ]
+    },
+    {
+     "var": "INP-006"
+    }
+   ]
+  },
+  "dependencies": [
+   "INP-003",
+   "INP-005",
+   "INP-006"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 2,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-EFF-01",
+  "formula_version": 1,
+  "metric_key": "asset_turnover",
+  "name": "Asset Turnover (x)",
+  "module_code": "RATIOS",
+  "schedule_ref": "F09!C39:D39",
+  "formula_expression": "revenue / INP-003",
+  "expression_spec": {
+   "op": "div",
+   "args": [
+    {
+     "var": "revenue"
+    },
+    {
+     "var": "INP-003"
+    }
+   ]
+  },
+  "dependencies": [
+   "revenue",
+   "INP-003"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": "The closing total assets stand in for the average.",
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-EFF-02",
+  "formula_version": 1,
+  "metric_key": "fixed_asset_turnover",
+  "name": "Fixed Asset Turnover (x)",
+  "module_code": "RATIOS",
+  "schedule_ref": "F09!C40:D40",
+  "formula_expression": "revenue / INP-002",
+  "expression_spec": {
+   "op": "div",
+   "args": [
+    {
+     "var": "revenue"
+    },
+    {
+     "var": "INP-002"
+    }
+   ]
+  },
+  "dependencies": [
+   "revenue",
+   "INP-002"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-EFF-03",
+  "formula_version": 1,
+  "metric_key": "receivables_turnover",
+  "name": "Receivables Turnover (Closing)",
+  "module_code": "RATIOS",
+  "schedule_ref": "F09!C41:D41",
+  "formula_expression": "revenue / receivables",
+  "expression_spec": {
+   "op": "div",
+   "args": [
+    {
+     "var": "revenue"
+    },
+    {
+     "var": "receivables"
+    }
+   ]
+  },
+  "dependencies": [
+   "revenue",
+   "receivables"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": "Revenue stands in for credit sales, and the closing receivables balance for the average.",
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-EFF-04",
+  "formula_version": 1,
+  "metric_key": "inventory_turnover",
+  "name": "Inventory Turnover (Closing)",
+  "module_code": "RATIOS",
+  "schedule_ref": "F09!C42:D42",
+  "formula_expression": "cogs / inventory",
+  "expression_spec": {
+   "op": "div",
+   "args": [
+    {
+     "var": "cogs"
+    },
+    {
+     "var": "inventory"
+    }
+   ]
+  },
+  "dependencies": [
+   "cogs",
+   "inventory"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": "The closing inventory balance stands in for the average.",
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-EFF-05",
+  "formula_version": 1,
+  "metric_key": "payables_turnover",
+  "name": "Payables Turnover (F09 COGS / Closing AP)",
+  "module_code": "RATIOS",
+  "schedule_ref": "F09!C43:D43",
+  "formula_expression": "cogs / payables",
+  "expression_spec": {
+   "op": "div",
+   "args": [
+    {
+     "var": "cogs"
+    },
+    {
+     "var": "payables"
+    }
+   ]
+  },
+  "dependencies": [
+   "cogs",
+   "payables"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": "Cost of sales stands in for credit purchases, and the closing payables balance for the average.",
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-EFF-05R",
+  "formula_version": 1,
+  "metric_key": "payables_turnover_purchases_avg",
+  "name": "Payables Turnover (R08 Purchases / Avg AP)",
+  "module_code": "RATIOS",
+  "schedule_ref": "R08!D13",
+  "formula_expression": "STM-001 / ((payables_open + payables) / 2)",
+  "expression_spec": {
+   "op": "div",
+   "args": [
+    {
+     "var": "STM-001"
+    },
+    {
+     "op": "div",
+     "args": [
+      {
+       "op": "add",
+       "args": [
+        {
+         "var": "payables_open"
+        },
+        {
+         "var": "payables"
+        }
+       ]
+      },
+      2
+     ]
+    }
+   ]
+  },
+  "dependencies": [
+   "STM-001",
+   "payables_open",
+   "payables"
+  ],
+  "basis_mode": "AVERAGE",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-EFF-06",
+  "formula_version": 1,
+  "metric_key": "net_capital_turnover",
+  "name": "Net Capital Turnover (x)",
+  "module_code": "RATIOS",
+  "schedule_ref": "R08!D14",
+  "formula_expression": "revenue / RAT-LIQ-04",
+  "expression_spec": {
+   "op": "div",
+   "args": [
+    {
+     "var": "revenue"
+    },
+    {
+     "var": "RAT-LIQ-04"
+    }
+   ]
+  },
+  "dependencies": [
+   "revenue",
+   "RAT-LIQ-04"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-LIQ-01",
+  "formula_version": 1,
+  "metric_key": "current_ratio",
+  "name": "Current Ratio",
+  "module_code": "RATIOS",
+  "schedule_ref": "F09!C7:D7",
+  "formula_expression": "INP-001 / INP-004",
+  "expression_spec": {
+   "op": "div",
+   "args": [
+    {
+     "var": "INP-001"
+    },
+    {
+     "var": "INP-004"
+    }
+   ]
+  },
+  "dependencies": [
+   "INP-001",
+   "INP-004"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-LIQ-02",
+  "formula_version": 1,
+  "metric_key": "quick_ratio",
+  "name": "Quick Ratio",
+  "module_code": "RATIOS",
+  "schedule_ref": "F09!C8:D8",
+  "formula_expression": "(INP-001 - inventory) / INP-004",
+  "expression_spec": {
+   "op": "div",
+   "args": [
+    {
+     "op": "sub",
+     "args": [
+      {
+       "var": "INP-001"
+      },
+      {
+       "var": "inventory"
+      }
+     ]
+    },
+    {
+     "var": "INP-004"
+    }
+   ]
+  },
+  "dependencies": [
+   "INP-001",
+   "inventory",
+   "INP-004"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-LIQ-03",
+  "formula_version": 1,
+  "metric_key": "liquid_ratio",
+  "name": "Liquid (Cash + STI) Ratio",
+  "module_code": "RATIOS",
+  "schedule_ref": "F09!C9:D9",
+  "formula_expression": "INP-LIQ / INP-004",
+  "expression_spec": {
+   "op": "div",
+   "args": [
+    {
+     "var": "INP-LIQ"
+    },
+    {
+     "var": "INP-004"
+    }
+   ]
+  },
+  "dependencies": [
+   "INP-LIQ",
+   "INP-004"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-LIQ-03A",
+  "formula_version": 1,
+  "metric_key": "cash_ratio",
+  "name": "Strict Cash Ratio",
+  "module_code": "RATIOS",
+  "schedule_ref": "FinAI Standard",
+  "formula_expression": "cash / INP-004",
+  "expression_spec": {
+   "op": "div",
+   "args": [
+    {
+     "var": "cash"
+    },
+    {
+     "var": "INP-004"
+    }
+   ]
+  },
+  "dependencies": [
+   "cash",
+   "INP-004"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-LIQ-04",
+  "formula_version": 1,
+  "metric_key": "working_capital",
+  "name": "Net Working Capital",
+  "module_code": "RATIOS",
+  "schedule_ref": "F09!C10:D10",
+  "formula_expression": "INP-001 - INP-004",
+  "expression_spec": {
+   "op": "sub",
+   "args": [
+    {
+     "var": "INP-001"
+    },
+    {
+     "var": "INP-004"
+    }
+   ]
+  },
+  "dependencies": [
+   "INP-001",
+   "INP-004"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 2,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-LIQ-05",
+  "formula_version": 1,
+  "metric_key": "defensive_interval",
+  "name": "Defensive Interval (Days)",
+  "module_code": "RATIOS",
+  "schedule_ref": "F09!C11:D11",
+  "formula_expression": "(INP-LIQ + receivables) / ((cogs + INP-008) / days_in_year)",
+  "expression_spec": {
+   "op": "div",
+   "args": [
+    {
+     "op": "add",
+     "args": [
+      {
+       "var": "INP-LIQ"
+      },
+      {
+       "var": "receivables"
+      }
+     ]
+    },
+    {
+     "op": "div",
+     "args": [
+      {
+       "op": "add",
+       "args": [
+        {
+         "var": "cogs"
+        },
+        {
+         "var": "INP-008"
+        }
+       ]
+      },
+      {
+       "coalesce": [
+        {
+         "var": "days_in_year"
+        },
+        365
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "dependencies": [
+   "INP-LIQ",
+   "receivables",
+   "cogs",
+   "INP-008",
+   "days_in_year"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-LIQ-07",
+  "formula_version": 1,
+  "metric_key": "capital_employed",
+  "name": "Capital Employed",
+  "module_code": "RATIOS",
+  "schedule_ref": "",
+  "formula_expression": "INP-003 - INP-004",
+  "expression_spec": {
+   "op": "sub",
+   "args": [
+    {
+     "var": "INP-003"
+    },
+    {
+     "var": "INP-004"
+    }
+   ]
+  },
+  "dependencies": [
+   "INP-003",
+   "INP-004"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 2,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-PRF-01",
+  "formula_version": 1,
+  "metric_key": "gross_margin",
+  "name": "Gross Margin %",
+  "module_code": "RATIOS",
+  "schedule_ref": "F09!C27:D27",
+  "formula_expression": "INP-007 / revenue * 100",
+  "expression_spec": {
+   "op": "mul",
+   "args": [
+    {
+     "op": "div",
+     "args": [
+      {
+       "var": "INP-007"
+      },
+      {
+       "var": "revenue"
+      }
+     ]
+    },
+    100
+   ]
+  },
+  "dependencies": [
+   "INP-007",
+   "revenue"
+  ],
+  "basis_mode": "FLOW",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-PRF-02",
+  "formula_version": 1,
+  "metric_key": "ebitda_margin",
+  "name": "EBITDA Margin %",
+  "module_code": "RATIOS",
+  "schedule_ref": "F09!C28:D28",
+  "formula_expression": "INP-009 / revenue * 100",
+  "expression_spec": {
+   "op": "mul",
+   "args": [
+    {
+     "op": "div",
+     "args": [
+      {
+       "var": "INP-009"
+      },
+      {
+       "var": "revenue"
+      }
+     ]
+    },
+    100
+   ]
+  },
+  "dependencies": [
+   "INP-009",
+   "revenue"
+  ],
+  "basis_mode": "FLOW",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-PRF-03",
+  "formula_version": 1,
+  "metric_key": "ebit_margin",
+  "name": "EBIT Margin %",
+  "module_code": "RATIOS",
+  "schedule_ref": "F09!C29:D29",
+  "formula_expression": "INP-010 / revenue * 100",
+  "expression_spec": {
+   "op": "mul",
+   "args": [
+    {
+     "op": "div",
+     "args": [
+      {
+       "var": "INP-010"
+      },
+      {
+       "var": "revenue"
+      }
+     ]
+    },
+    100
+   ]
+  },
+  "dependencies": [
+   "INP-010",
+   "revenue"
+  ],
+  "basis_mode": "FLOW",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-PRF-04",
+  "formula_version": 1,
+  "metric_key": "pretax_margin",
+  "name": "Pre-Tax Margin %",
+  "module_code": "RATIOS",
+  "schedule_ref": "F09!C30:D30",
+  "formula_expression": "INP-011 / revenue * 100",
+  "expression_spec": {
+   "op": "mul",
+   "args": [
+    {
+     "op": "div",
+     "args": [
+      {
+       "var": "INP-011"
+      },
+      {
+       "var": "revenue"
+      }
+     ]
+    },
+    100
+   ]
+  },
+  "dependencies": [
+   "INP-011",
+   "revenue"
+  ],
+  "basis_mode": "FLOW",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-PRF-05",
+  "formula_version": 1,
+  "metric_key": "net_margin",
+  "name": "Net Profit Margin %",
+  "module_code": "RATIOS",
+  "schedule_ref": "F09!C31:D31",
+  "formula_expression": "INP-012 / revenue * 100",
+  "expression_spec": {
+   "op": "mul",
+   "args": [
+    {
+     "op": "div",
+     "args": [
+      {
+       "var": "INP-012"
+      },
+      {
+       "var": "revenue"
+      }
+     ]
+    },
+    100
+   ]
+  },
+  "dependencies": [
+   "INP-012",
+   "revenue"
+  ],
+  "basis_mode": "FLOW",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-PRF-06",
+  "formula_version": 1,
+  "metric_key": "roa",
+  "name": "Return on Assets (ROA %)",
+  "module_code": "RATIOS",
+  "schedule_ref": "F09!C32:D32",
+  "formula_expression": "INP-012 / INP-003 * 100",
+  "expression_spec": {
+   "op": "mul",
+   "args": [
+    {
+     "op": "div",
+     "args": [
+      {
+       "var": "INP-012"
+      },
+      {
+       "var": "INP-003"
+      }
+     ]
+    },
+    100
+   ]
+  },
+  "dependencies": [
+   "INP-012",
+   "INP-003"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": "The closing total assets stand in for the average.",
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-PRF-07",
+  "formula_version": 1,
+  "metric_key": "roe",
+  "name": "Return on Equity (ROE Closing %)",
+  "module_code": "RATIOS",
+  "schedule_ref": "F09!C33:D33",
+  "formula_expression": "INP-012 / INP-006 * 100",
+  "expression_spec": {
+   "op": "mul",
+   "args": [
+    {
+     "op": "div",
+     "args": [
+      {
+       "var": "INP-012"
+      },
+      {
+       "var": "INP-006"
+      }
+     ]
+    },
+    100
+   ]
+  },
+  "dependencies": [
+   "INP-012",
+   "INP-006"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": "The closing equity stands in for the average.",
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-PRF-07R",
+  "formula_version": 1,
+  "metric_key": "roe_average",
+  "name": "Return on Equity (R08 Average %)",
+  "module_code": "RATIOS",
+  "schedule_ref": "R08!D10",
+  "formula_expression": "INP-012 / ((total_equity_open + INP-006) / 2) * 100",
+  "expression_spec": {
+   "op": "mul",
+   "args": [
+    {
+     "op": "div",
+     "args": [
+      {
+       "var": "INP-012"
+      },
+      {
+       "op": "div",
+       "args": [
+        {
+         "op": "add",
+         "args": [
+          {
+           "var": "total_equity_open"
+          },
+          {
+           "var": "INP-006"
+          }
+         ]
+        },
+        2
+       ]
+      }
+     ]
+    },
+    100
+   ]
+  },
+  "dependencies": [
+   "INP-012",
+   "total_equity_open",
+   "INP-006"
+  ],
+  "basis_mode": "AVERAGE",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-PRF-08",
+  "formula_version": 1,
+  "metric_key": "roce",
+  "name": "Return on Capital Employed (ROCE %)",
+  "module_code": "RATIOS",
+  "schedule_ref": "F09!C34:D34",
+  "formula_expression": "INP-010 / (INP-003 - INP-004) * 100",
+  "expression_spec": {
+   "op": "mul",
+   "args": [
+    {
+     "op": "div",
+     "args": [
+      {
+       "var": "INP-010"
+      },
+      {
+       "op": "sub",
+       "args": [
+        {
+         "var": "INP-003"
+        },
+        {
+         "var": "INP-004"
+        }
+       ]
+      }
+     ]
+    },
+    100
+   ]
+  },
+  "dependencies": [
+   "INP-010",
+   "INP-003",
+   "INP-004"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": "The closing capital employed stands in for the average.",
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-PRF-09",
+  "formula_version": 1,
+  "metric_key": "roic",
+  "name": "Return on Invested Capital (ROIC %)",
+  "module_code": "RATIOS",
+  "schedule_ref": "F09!C35:D35",
+  "formula_expression": "plugin:ratios.roic",
+  "expression_spec": {
+   "op": "mul",
+   "args": [
+    {
+     "op": "div",
+     "args": [
+      {
+       "op": "mul",
+       "args": [
+        {
+         "var": "INP-010"
+        },
+        {
+         "op": "sub",
+         "args": [
+          1,
+          {
+           "op": "div",
+           "args": [
+            {
+             "var": "tax"
+            },
+            {
+             "var": "INP-011"
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "op": "sub",
+       "args": [
+        {
+         "op": "add",
+         "args": [
+          {
+           "var": "INP-DEBT"
+          },
+          {
+           "var": "INP-006"
+          }
+         ]
+        },
+        {
+         "var": "INP-LIQ"
+        }
+       ]
+      }
+     ]
+    },
+    100
+   ]
+  },
+  "dependencies": [
+   "INP-010",
+   "tax",
+   "INP-011",
+   "INP-DEBT",
+   "INP-006",
+   "INP-LIQ"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-PRF-10",
+  "formula_version": 1,
+  "metric_key": "effective_tax_rate",
+  "name": "Effective Tax Rate %",
+  "module_code": "RATIOS",
+  "schedule_ref": "",
+  "formula_expression": "tax / INP-011 * 100",
+  "expression_spec": {
+   "op": "mul",
+   "args": [
+    {
+     "op": "div",
+     "args": [
+      {
+       "var": "tax"
+      },
+      {
+       "var": "INP-011"
+      }
+     ]
+    },
+    100
+   ]
+  },
+  "dependencies": [
+   "tax",
+   "INP-011"
+  ],
+  "basis_mode": "FLOW",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [
+   "INP-011"
+  ],
+  "not_applicable_reason": "There is no profit before tax, so a tax rate on it has no meaning."
+ },
+ {
+  "formula_id": "RAT-SOL-01",
+  "formula_version": 1,
+  "metric_key": "debt_to_equity",
+  "name": "Debt-to-Equity",
+  "module_code": "RATIOS",
+  "schedule_ref": "F09!C15:D15",
+  "formula_expression": "INP-DEBT / INP-006",
+  "expression_spec": {
+   "op": "div",
+   "args": [
+    {
+     "var": "INP-DEBT"
+    },
+    {
+     "var": "INP-006"
+    }
+   ]
+  },
+  "dependencies": [
+   "INP-DEBT",
+   "INP-006"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-SOL-02",
+  "formula_version": 1,
+  "metric_key": "liabilities_to_assets",
+  "name": "Debt Ratio (Total Liabilities / Assets)",
+  "module_code": "RATIOS",
+  "schedule_ref": "F09!C16:D16",
+  "formula_expression": "INP-005 / INP-003",
+  "expression_spec": {
+   "op": "div",
+   "args": [
+    {
+     "var": "INP-005"
+    },
+    {
+     "var": "INP-003"
+    }
+   ]
+  },
+  "dependencies": [
+   "INP-005",
+   "INP-003"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-SOL-02A",
+  "formula_version": 1,
+  "metric_key": "debt_to_assets",
+  "name": "Debt-to-Assets (Interest-Bearing)",
+  "module_code": "RATIOS",
+  "schedule_ref": "FinAI Standard",
+  "formula_expression": "INP-DEBT / INP-003",
+  "expression_spec": {
+   "op": "div",
+   "args": [
+    {
+     "var": "INP-DEBT"
+    },
+    {
+     "var": "INP-003"
+    }
+   ]
+  },
+  "dependencies": [
+   "INP-DEBT",
+   "INP-003"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-SOL-03",
+  "formula_version": 1,
+  "metric_key": "equity_ratio",
+  "name": "Equity Ratio",
+  "module_code": "RATIOS",
+  "schedule_ref": "F09!C17:D17",
+  "formula_expression": "INP-006 / INP-003",
+  "expression_spec": {
+   "op": "div",
+   "args": [
+    {
+     "var": "INP-006"
+    },
+    {
+     "var": "INP-003"
+    }
+   ]
+  },
+  "dependencies": [
+   "INP-006",
+   "INP-003"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-SOL-04",
+  "formula_version": 1,
+  "metric_key": "equity_multiplier",
+  "name": "Equity Multiplier",
+  "module_code": "RATIOS",
+  "schedule_ref": "F09!C18:D18",
+  "formula_expression": "INP-003 / INP-006",
+  "expression_spec": {
+   "op": "div",
+   "args": [
+    {
+     "var": "INP-003"
+    },
+    {
+     "var": "INP-006"
+    }
+   ]
+  },
+  "dependencies": [
+   "INP-003",
+   "INP-006"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-SOL-05",
+  "formula_version": 1,
+  "metric_key": "debt_to_ebitda",
+  "name": "Debt / EBITDA",
+  "module_code": "RATIOS",
+  "schedule_ref": "F09!C19:D19",
+  "formula_expression": "INP-DEBT / INP-009",
+  "expression_spec": {
+   "op": "div",
+   "args": [
+    {
+     "var": "INP-DEBT"
+    },
+    {
+     "var": "INP-009"
+    }
+   ]
+  },
+  "dependencies": [
+   "INP-DEBT",
+   "INP-009"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-SOL-06",
+  "formula_version": 1,
+  "metric_key": "net_debt_to_ebitda",
+  "name": "Net Debt / EBITDA",
+  "module_code": "RATIOS",
+  "schedule_ref": "F09!C20:D20",
+  "formula_expression": "(INP-DEBT - INP-LIQ) / INP-009",
+  "expression_spec": {
+   "op": "div",
+   "args": [
+    {
+     "op": "sub",
+     "args": [
+      {
+       "var": "INP-DEBT"
+      },
+      {
+       "var": "INP-LIQ"
+      }
+     ]
+    },
+    {
+     "var": "INP-009"
+    }
+   ]
+  },
+  "dependencies": [
+   "INP-DEBT",
+   "INP-LIQ",
+   "INP-009"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-SOL-07",
+  "formula_version": 1,
+  "metric_key": "interest_cover",
+  "name": "Interest Coverage (EBIT)",
+  "module_code": "RATIOS",
+  "schedule_ref": "F09!C21:D21",
+  "formula_expression": "INP-010 / finance_cost",
+  "expression_spec": {
+   "op": "div",
+   "args": [
+    {
+     "var": "INP-010"
+    },
+    {
+     "var": "finance_cost"
+    }
+   ]
+  },
+  "dependencies": [
+   "INP-010",
+   "finance_cost"
+  ],
+  "basis_mode": "FLOW",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-SOL-08",
+  "formula_version": 1,
+  "metric_key": "ebitda_cover",
+  "name": "EBITDA Interest Coverage",
+  "module_code": "RATIOS",
+  "schedule_ref": "F09!C22:D22",
+  "formula_expression": "INP-009 / finance_cost",
+  "expression_spec": {
+   "op": "div",
+   "args": [
+    {
+     "var": "INP-009"
+    },
+    {
+     "var": "finance_cost"
+    }
+   ]
+  },
+  "dependencies": [
+   "INP-009",
+   "finance_cost"
+  ],
+  "basis_mode": "FLOW",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-SOL-09",
+  "formula_version": 1,
+  "metric_key": "debt_service_cover",
+  "name": "DSCR (F09 Scheduled Policy)",
+  "module_code": "RATIOS",
+  "schedule_ref": "F09!C23:D23",
+  "formula_expression": "INP-009 / (finance_cost + scheduled_ltd_repayment)",
+  "expression_spec": {
+   "op": "div",
+   "args": [
+    {
+     "var": "INP-009"
+    },
+    {
+     "op": "add",
+     "args": [
+      {
+       "var": "finance_cost"
+      },
+      {
+       "coalesce": [
+        {
+         "var": "principal_repaid"
+        },
+        {
+         "var": "scheduled_ltd_repayment"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "dependencies": [
+   "INP-009",
+   "finance_cost",
+   "scheduled_ltd_repayment"
+  ],
+  "basis_mode": "FLOW",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-SOL-09C",
+  "formula_version": 1,
+  "metric_key": "dscr_actual_debt_reduction",
+  "name": "DSCR (C05 Actual Debt Reduction)",
+  "module_code": "RATIOS",
+  "schedule_ref": "C05!C13",
+  "formula_expression": "INP-009 / (finance_cost + principal_reduction_actual)",
+  "expression_spec": {
+   "op": "div",
+   "args": [
+    {
+     "var": "INP-009"
+    },
+    {
+     "op": "add",
+     "args": [
+      {
+       "var": "finance_cost"
+      },
+      {
+       "var": "principal_reduction_actual"
+      }
+     ]
+    }
+   ]
+  },
+  "dependencies": [
+   "INP-009",
+   "finance_cost",
+   "principal_reduction_actual"
+  ],
+  "basis_mode": "FLOW",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-SOL-09R",
+  "formula_version": 1,
+  "metric_key": "dscr_schedule_iii",
+  "name": "DSCR (R08 Schedule III Regulatory)",
+  "module_code": "RATIOS",
+  "schedule_ref": "R08!D9",
+  "formula_expression": "(INP-012 + depreciation + finance_cost) / (finance_cost + principal_reduction_actual)",
+  "expression_spec": {
+   "op": "div",
+   "args": [
+    {
+     "op": "add",
+     "args": [
+      {
+       "var": "INP-012"
+      },
+      {
+       "var": "depreciation"
+      },
+      {
+       "var": "finance_cost"
+      }
+     ]
+    },
+    {
+     "op": "add",
+     "args": [
+      {
+       "var": "finance_cost"
+      },
+      {
+       "coalesce": [
+        {
+         "var": "principal_reduction_actual"
+        },
+        {
+         "var": "scheduled_ltd_repayment"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "dependencies": [
+   "INP-012",
+   "depreciation",
+   "finance_cost",
+   "scheduled_ltd_repayment"
+  ],
+  "basis_mode": "FLOW",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-SOL-10",
+  "formula_version": 1,
+  "metric_key": "liabilities_to_equity",
+  "name": "Liabilities to Equity",
+  "module_code": "RATIOS",
+  "schedule_ref": "",
+  "formula_expression": "INP-005 / INP-006",
+  "expression_spec": {
+   "op": "div",
+   "args": [
+    {
+     "var": "INP-005"
+    },
+    {
+     "var": "INP-006"
+    }
+   ]
+  },
+  "dependencies": [
+   "INP-005",
+   "INP-006"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [
+   "INP-006"
+  ],
+  "not_applicable_reason": "Equity is not above zero, so a ratio to it is not meaningful."
+ },
+ {
+  "formula_id": "RAT-VAL-02",
+  "formula_version": 1,
+  "metric_key": "book_value_per_share",
+  "name": "Book Value Per Share (BVPS)",
+  "module_code": "RATIOS",
+  "schedule_ref": "F09!C52:D52",
+  "formula_expression": "INP-006 / shares_outstanding",
+  "expression_spec": {
+   "op": "div",
+   "args": [
+    {
+     "var": "INP-006"
+    },
+    {
+     "var": "shares_outstanding"
+    }
+   ]
+  },
+  "dependencies": [
+   "INP-006",
+   "shares_outstanding"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-VAL-03",
+  "formula_version": 1,
+  "metric_key": "pe_ratio",
+  "name": "Price / Earnings (P/E x)",
+  "module_code": "RATIOS",
+  "schedule_ref": "F09!C53:D53",
+  "formula_expression": "share_price / INP-013",
+  "expression_spec": {
+   "op": "div",
+   "args": [
+    {
+     "var": "share_price"
+    },
+    {
+     "var": "INP-013"
+    }
+   ]
+  },
+  "dependencies": [
+   "share_price",
+   "INP-013"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-VAL-04",
+  "formula_version": 1,
+  "metric_key": "pb_ratio",
+  "name": "Price / Book (P/B x)",
+  "module_code": "RATIOS",
+  "schedule_ref": "F09!C54:D54",
+  "formula_expression": "share_price / RAT-VAL-02",
+  "expression_spec": {
+   "op": "div",
+   "args": [
+    {
+     "var": "share_price"
+    },
+    {
+     "var": "RAT-VAL-02"
+    }
+   ]
+  },
+  "dependencies": [
+   "share_price",
+   "RAT-VAL-02"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-VAL-05",
+  "formula_version": 1,
+  "metric_key": "earnings_yield",
+  "name": "Earnings Yield",
+  "module_code": "RATIOS",
+  "schedule_ref": "F09!C55:D55",
+  "formula_expression": "INP-013 / share_price * 100",
+  "expression_spec": {
+   "op": "mul",
+   "args": [
+    {
+     "op": "div",
+     "args": [
+      {
+       "var": "INP-013"
+      },
+      {
+       "var": "share_price"
+      }
+     ]
+    },
+    100
+   ]
+  },
+  "dependencies": [
+   "INP-013",
+   "share_price"
+  ],
+  "basis_mode": "FLOW",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-VAL-06",
+  "formula_version": 1,
+  "metric_key": "market_cap",
+  "name": "Market Capitalisation",
+  "module_code": "RATIOS",
+  "schedule_ref": "F09!C56:D56",
+  "formula_expression": "share_price * shares_outstanding",
+  "expression_spec": {
+   "op": "mul",
+   "args": [
+    {
+     "var": "share_price"
+    },
+    {
+     "var": "shares_outstanding"
+    }
+   ]
+  },
+  "dependencies": [
+   "share_price",
+   "shares_outstanding"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 2,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-VAL-07",
+  "formula_version": 1,
+  "metric_key": "enterprise_value",
+  "name": "Enterprise Value (EV)",
+  "module_code": "RATIOS",
+  "schedule_ref": "F09!C57:D57",
+  "formula_expression": "RAT-VAL-06 + INP-DEBT - INP-LIQ",
+  "expression_spec": {
+   "op": "sub",
+   "args": [
+    {
+     "op": "add",
+     "args": [
+      {
+       "var": "RAT-VAL-06"
+      },
+      {
+       "var": "INP-DEBT"
+      }
+     ]
+    },
+    {
+     "var": "INP-LIQ"
+    }
+   ]
+  },
+  "dependencies": [
+   "RAT-VAL-06",
+   "INP-DEBT",
+   "INP-LIQ"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 2,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-VAL-08",
+  "formula_version": 1,
+  "metric_key": "ev_to_ebitda",
+  "name": "EV / EBITDA (x)",
+  "module_code": "RATIOS",
+  "schedule_ref": "F09!C58:D58",
+  "formula_expression": "RAT-VAL-07 / INP-009",
+  "expression_spec": {
+   "op": "div",
+   "args": [
+    {
+     "var": "RAT-VAL-07"
+    },
+    {
+     "var": "INP-009"
+    }
+   ]
+  },
+  "dependencies": [
+   "RAT-VAL-07",
+   "INP-009"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-VAL-09",
+  "formula_version": 1,
+  "metric_key": "ev_to_revenue",
+  "name": "EV / Revenue (x)",
+  "module_code": "RATIOS",
+  "schedule_ref": "F09!C59:D59",
+  "formula_expression": "RAT-VAL-07 / revenue",
+  "expression_spec": {
+   "op": "div",
+   "args": [
+    {
+     "var": "RAT-VAL-07"
+    },
+    {
+     "var": "revenue"
+    }
+   ]
+  },
+  "dependencies": [
+   "RAT-VAL-07",
+   "revenue"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-WC-01",
+  "formula_version": 1,
+  "metric_key": "dso",
+  "name": "Days Sales Outstanding (DSO Closing)",
+  "module_code": "WORKING_CAPITAL",
+  "schedule_ref": "F09!C44:D44",
+  "formula_expression": "receivables / revenue * days_in_year",
+  "expression_spec": {
+   "op": "mul",
+   "args": [
+    {
+     "op": "div",
+     "args": [
+      {
+       "var": "receivables"
+      },
+      {
+       "var": "revenue"
+      }
+     ]
+    },
+    {
+     "coalesce": [
+      {
+       "var": "days_in_year"
+      },
+      365
+     ]
+    }
+   ]
+  },
+  "dependencies": [
+   "receivables",
+   "revenue",
+   "days_in_year"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": "Revenue stands in for credit sales, and the closing receivables balance for the average.",
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-WC-02",
+  "formula_version": 1,
+  "metric_key": "dio",
+  "name": "Days Inventory Outstanding (DIO Closing)",
+  "module_code": "WORKING_CAPITAL",
+  "schedule_ref": "F09!C45:D45",
+  "formula_expression": "inventory / cogs * days_in_year",
+  "expression_spec": {
+   "op": "mul",
+   "args": [
+    {
+     "op": "div",
+     "args": [
+      {
+       "var": "inventory"
+      },
+      {
+       "var": "cogs"
+      }
+     ]
+    },
+    {
+     "coalesce": [
+      {
+       "var": "days_in_year"
+      },
+      365
+     ]
+    }
+   ]
+  },
+  "dependencies": [
+   "inventory",
+   "cogs",
+   "days_in_year"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": "The closing inventory balance stands in for the average.",
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-WC-03",
+  "formula_version": 1,
+  "metric_key": "dpo",
+  "name": "Days Payable Outstanding (DPO Closing)",
+  "module_code": "WORKING_CAPITAL",
+  "schedule_ref": "F09!C46:D46",
+  "formula_expression": "payables / cogs * days_in_year",
+  "expression_spec": {
+   "op": "mul",
+   "args": [
+    {
+     "op": "div",
+     "args": [
+      {
+       "var": "payables"
+      },
+      {
+       "var": "cogs"
+      }
+     ]
+    },
+    {
+     "coalesce": [
+      {
+       "var": "days_in_year"
+      },
+      365
+     ]
+    }
+   ]
+  },
+  "dependencies": [
+   "payables",
+   "cogs",
+   "days_in_year"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": "Cost of sales stands in for credit purchases, and the closing payables balance for the average.",
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "RAT-WC-04",
+  "formula_version": 1,
+  "metric_key": "cash_conversion_cycle",
+  "name": "Cash Conversion Cycle (Days)",
+  "module_code": "WORKING_CAPITAL",
+  "schedule_ref": "F09!C47:D47",
+  "formula_expression": "RAT-WC-01 + RAT-WC-02 - RAT-WC-03",
+  "expression_spec": {
+   "op": "sub",
+   "args": [
+    {
+     "op": "add",
+     "args": [
+      {
+       "var": "RAT-WC-01"
+      },
+      {
+       "var": "RAT-WC-02"
+      }
+     ]
+    },
+    {
+     "var": "RAT-WC-03"
+    }
+   ]
+  },
+  "dependencies": [
+   "RAT-WC-01",
+   "RAT-WC-02",
+   "RAT-WC-03"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "SCR-ALT-Z",
+  "formula_version": 1,
+  "metric_key": "altman_z",
+  "name": "Altman Z-Score (Public / Market Equity)",
+  "module_code": "SCORES",
+  "schedule_ref": "R01!B16:D22",
+  "formula_expression": "plugin:scores.altman_z",
+  "expression_spec": {
+   "plugin": "scores.altman_z"
+  },
+  "dependencies": [
+   "RAT-LIQ-04",
+   "INP-003",
+   "retained_earnings",
+   "INP-010",
+   "RAT-VAL-06",
+   "INP-005",
+   "revenue"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "SCR-ALT-ZPP",
+  "formula_version": 1,
+  "metric_key": "altman_z_double_prime",
+  "name": "Altman Z'-double-prime (Private/Service)",
+  "module_code": "SCORES",
+  "schedule_ref": "R01!B7:D12",
+  "formula_expression": "plugin:scores.altman_zpp",
+  "expression_spec": {
+   "plugin": "scores.altman_zpp"
+  },
+  "dependencies": [
+   "RAT-LIQ-04",
+   "INP-003",
+   "retained_earnings",
+   "INP-010",
+   "INP-006",
+   "INP-005"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "SCR-BEN-M",
+  "formula_version": 1,
+  "metric_key": "beneish_m",
+  "name": "Beneish M-Score (8-Variable Manipulation)",
+  "module_code": "SCORES",
+  "schedule_ref": "R09!B7:C16",
+  "formula_expression": "plugin:scores.beneish_m",
+  "expression_spec": {
+   "plugin": "scores.beneish_m"
+  },
+  "dependencies": [
+   "receivables",
+   "revenue",
+   "INP-007",
+   "INP-001",
+   "STM-002",
+   "INP-003",
+   "depreciation",
+   "opex",
+   "INP-012",
+   "STM-003",
+   "INP-005"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "SCR-PIO-F",
+  "formula_version": 1,
+  "metric_key": "piotroski_f",
+  "name": "Piotroski F-Score (0–9)",
+  "module_code": "SCORES",
+  "schedule_ref": "R01!B26:D36",
+  "formula_expression": "plugin:scores.piotroski_f",
+  "expression_spec": {
+   "plugin": "scores.piotroski_f"
+  },
+  "dependencies": [
+   "INP-012",
+   "INP-003",
+   "STM-003",
+   "long_term_debt",
+   "RAT-LIQ-01",
+   "share_capital",
+   "RAT-PRF-01",
+   "RAT-EFF-01"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 0,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "FPA-F03-BRIDGE",
+  "formula_version": 1,
+  "metric_key": "ebitda_bridge",
+  "name": "Flexed Budget & EBITDA Variance Bridge",
+  "module_code": "FPA",
+  "schedule_ref": "F03!C11:H22",
+  "formula_expression": "plugin:planning.flexed_bridge",
+  "expression_spec": {
+   "plugin": "planning.flexed_bridge"
+  },
+  "dependencies": [
+   "revenue",
+   "cogs",
+   "INP-008",
+   "revenue_growth_y1"
+  ],
+  "basis_mode": "FLOW",
+  "precision_digits": 2,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "FPA-F10-AFN",
+  "formula_version": 1,
+  "metric_key": "afn",
+  "name": "Additional Funds Needed (AFN)",
+  "module_code": "FPA",
+  "schedule_ref": "F10!C18",
+  "formula_expression": "plugin:planning.afn_growth:afn",
+  "expression_spec": {
+   "plugin": "planning.afn_growth",
+   "extract": "afn"
+  },
+  "dependencies": [
+   "INP-003",
+   "short_term_investments",
+   "payables",
+   "revenue",
+   "INP-012",
+   "dividend_payout_ratio",
+   "revenue_growth_y1"
+  ],
+  "basis_mode": "DYNAMIC",
+  "precision_digits": 2,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "FPA-F10-IGR",
+  "formula_version": 1,
+  "metric_key": "igr_pct",
+  "name": "Internal Growth Rate (IGR %)",
+  "module_code": "FPA",
+  "schedule_ref": "F10!C10",
+  "formula_expression": "plugin:planning.afn_growth:igr",
+  "expression_spec": {
+   "plugin": "planning.afn_growth",
+   "extract": "igr_pct"
+  },
+  "dependencies": [
+   "RAT-PRF-06",
+   "dividend_payout_ratio",
+   "revenue_growth_y1"
+  ],
+  "basis_mode": "DYNAMIC",
+  "precision_digits": 2,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "FPA-F10-SGR",
+  "formula_version": 1,
+  "metric_key": "sgr_pct",
+  "name": "Sustainable Growth Rate (SGR %)",
+  "module_code": "FPA",
+  "schedule_ref": "F10!C9",
+  "formula_expression": "plugin:planning.afn_growth:sgr",
+  "expression_spec": {
+   "plugin": "planning.afn_growth",
+   "extract": "sgr_pct"
+  },
+  "dependencies": [
+   "RAT-PRF-07",
+   "dividend_payout_ratio",
+   "revenue_growth_y1"
+  ],
+  "basis_mode": "DYNAMIC",
+  "precision_digits": 2,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "TRS-F08-MINCASH",
+  "formula_version": 1,
+  "metric_key": "minimum_operating_cash",
+  "name": "Minimum Operating Cash Buffer",
+  "module_code": "TREASURY",
+  "schedule_ref": "F08!C9",
+  "formula_expression": "(cogs + INP-008 + finance_cost + tax) / days_in_year * min_operating_cash_days",
+  "expression_spec": {
+   "op": "mul",
+   "args": [
+    {
+     "op": "div",
+     "args": [
+      {
+       "op": "add",
+       "args": [
+        {
+         "var": "cogs"
+        },
+        {
+         "var": "INP-008"
+        },
+        {
+         "var": "finance_cost"
+        },
+        {
+         "var": "tax"
+        }
+       ]
+      },
+      {
+       "coalesce": [
+        {
+         "var": "days_in_year"
+        },
+        365
+       ]
+      }
+     ]
+    },
+    {
+     "var": "min_operating_cash_days"
+    }
+   ]
+  },
+  "dependencies": [
+   "cogs",
+   "INP-008",
+   "finance_cost",
+   "tax",
+   "days_in_year",
+   "min_operating_cash_days"
+  ],
+  "basis_mode": "DYNAMIC",
+  "precision_digits": 2,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "TRS-F08-PREPAY",
+  "formula_version": 1,
+  "metric_key": "surplus_debt_analysis",
+  "name": "Treasury Debt Prepayment vs STI Deployment",
+  "module_code": "TREASURY",
+  "schedule_ref": "F08!C13:C18",
+  "formula_expression": "plugin:treasury.surplus_analysis",
+  "expression_spec": {
+   "plugin": "treasury.surplus_analysis"
+  },
+  "dependencies": [
+   "TRS-F08-SURPLUS",
+   "INP-DEBT",
+   "finance_cost",
+   "INP-011",
+   "tax",
+   "sti_market_yield"
+  ],
+  "basis_mode": "DYNAMIC",
+  "precision_digits": 2,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "TRS-F08-SURPLUS",
+  "formula_version": 1,
+  "metric_key": "surplus_liquidity",
+  "name": "Surplus Cash & Marketable Liquidity",
+  "module_code": "TREASURY",
+  "schedule_ref": "F08!C11",
+  "formula_expression": "INP-LIQ - TRS-F08-MINCASH",
+  "expression_spec": {
+   "op": "sub",
+   "args": [
+    {
+     "var": "INP-LIQ"
+    },
+    {
+     "var": "TRS-F08-MINCASH"
+    }
+   ]
+  },
+  "dependencies": [
+   "INP-LIQ",
+   "TRS-F08-MINCASH"
+  ],
+  "basis_mode": "DYNAMIC",
+  "precision_digits": 2,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "CORP-C02-CAPSTR",
+  "formula_version": 1,
+  "metric_key": "capital_structure",
+  "name": "Hamada Unlevered Beta & Optimal Debt Curve",
+  "module_code": "CORPORATE",
+  "schedule_ref": "C02!C14:H28",
+  "formula_expression": "plugin:corporate.capital_structure",
+  "expression_spec": {
+   "plugin": "corporate.capital_structure"
+  },
+  "dependencies": [
+   "INP-DEBT",
+   "RAT-VAL-06",
+   "INP-006",
+   "risk_free_rate",
+   "equity_beta",
+   "equity_risk_premium",
+   "CORP-C03-WACC"
+  ],
+  "basis_mode": "DYNAMIC",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "CORP-C03-WACC",
+  "formula_version": 1,
+  "metric_key": "wacc",
+  "name": "Weighted Average Cost of Capital (WACC %)",
+  "module_code": "CORPORATE",
+  "schedule_ref": "C03!C18",
+  "formula_expression": "plugin:corporate.wacc",
+  "expression_spec": {
+   "plugin": "corporate.wacc"
+  },
+  "dependencies": [
+   "RAT-VAL-06",
+   "INP-DEBT",
+   "risk_free_rate",
+   "equity_beta",
+   "equity_risk_premium",
+   "finance_cost",
+   "INP-011",
+   "tax"
+  ],
+  "basis_mode": "DYNAMIC",
+  "precision_digits": 4,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "CORP-C06-EVA",
+  "formula_version": 1,
+  "metric_key": "eva",
+  "name": "Economic Value Added (EVA)",
+  "module_code": "CORPORATE",
+  "schedule_ref": "C06!C13",
+  "formula_expression": "plugin:corporate.eva",
+  "expression_spec": {
+   "plugin": "corporate.eva"
+  },
+  "dependencies": [
+   "INP-010",
+   "tax",
+   "INP-011",
+   "INP-DEBT",
+   "INP-006",
+   "INP-LIQ",
+   "CORP-C03-WACC",
+   "RAT-VAL-06"
+  ],
+  "basis_mode": "DYNAMIC",
+  "precision_digits": 2,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "CORP-C06-MVA",
+  "formula_version": 1,
+  "metric_key": "mva",
+  "name": "Market Value Added (MVA)",
+  "module_code": "CORPORATE",
+  "schedule_ref": "C06!C19",
+  "formula_expression": "RAT-VAL-06 - INP-006",
+  "expression_spec": {
+   "op": "sub",
+   "args": [
+    {
+     "var": "RAT-VAL-06"
+    },
+    {
+     "var": "INP-006"
+    }
+   ]
+  },
+  "dependencies": [
+   "RAT-VAL-06",
+   "INP-006"
+  ],
+  "basis_mode": "CLOSING",
+  "precision_digits": 2,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "FPA-F05-FORECAST",
+  "formula_version": 1,
+  "metric_key": "five_year_forecast",
+  "name": "5-Year 3-Statement Driver Forecast & Sensitivity",
+  "module_code": "FPA",
+  "schedule_ref": "F05 / F11",
+  "formula_expression": "plugin:planning.scenario_suite",
+  "expression_spec": {
+   "plugin": "planning.scenario_suite"
+  },
+  "dependencies": [
+   "revenue",
+   "STM-002",
+   "land",
+   "INP-DEBT",
+   "INP-LIQ",
+   "receivables",
+   "inventory",
+   "payables",
+   "retained_earnings",
+   "share_capital",
+   "terminal_growth_rate",
+   "forecast_da_rate",
+   "dividend_payout_ratio",
+   "scheduled_ltd_repayment"
+  ],
+  "basis_mode": "DYNAMIC",
+  "precision_digits": 2,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "FORECAST",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "ANO-R09-MOV",
+  "formula_version": 1,
+  "metric_key": "statement_movement_flags",
+  "name": "YoY Statement Anomaly Screen",
+  "module_code": "ANOMALIES",
+  "schedule_ref": "R09!C19:H40",
+  "formula_expression": "plugin:anomalies.statement_movements",
+  "expression_spec": {
+   "plugin": "anomalies.statement_movements"
+  },
+  "dependencies": [
+   "AUD-R07-MAT",
+   "revenue",
+   "cogs",
+   "INP-012",
+   "INP-003"
+  ],
+  "basis_mode": "FLOW",
+  "precision_digits": 0,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "AUD-R07-MAT",
+  "formula_version": 2,
+  "metric_key": "overall_materiality",
+  "name": "ISA 320 Audit Materiality",
+  "module_code": "ASSURANCE",
+  "schedule_ref": "R07!C8",
+  "formula_expression": "INP-011 * audit_materiality_pct",
+  "expression_spec": {
+   "op": "mul",
+   "args": [
+    {
+     "var": "INP-011"
+    },
+    {
+     "var": "audit_materiality_pct"
+    }
+   ]
+  },
+  "dependencies": [
+   "INP-011",
+   "audit_materiality_pct"
+  ],
+  "basis_mode": "FLOW",
+  "precision_digits": 2,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ },
+ {
+  "formula_id": "REG-R08-SCH3",
+  "formula_version": 1,
+  "metric_key": "schedule_iii_explain_count",
+  "name": "Schedule III 11 Statutory Ratios (>25% Flags)",
+  "module_code": "REGULATORY",
+  "schedule_ref": "R08!F18",
+  "formula_expression": "plugin:assurance.schedule_iii",
+  "expression_spec": {
+   "plugin": "assurance.schedule_iii"
+  },
+  "dependencies": [
+   "RAT-LIQ-01",
+   "RAT-SOL-01",
+   "RAT-SOL-09R",
+   "RAT-PRF-07R",
+   "RAT-EFF-05R",
+   "RAT-EFF-06",
+   "RAT-PRF-05",
+   "RAT-PRF-08"
+  ],
+  "basis_mode": "AVERAGE",
+  "precision_digits": 0,
+  "rounding_mode": "HALF_UP",
+  "missing_input_policy": "INCOMPLETE",
+  "zero_denominator_policy": "NOT_AVAILABLE",
+  "result_kind": "DERIVED",
+  "proxy_note": null,
+  "requires_positive": [],
+  "not_applicable_reason": null
+ }
+]

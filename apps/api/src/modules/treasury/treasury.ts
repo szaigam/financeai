@@ -7,6 +7,7 @@ import { CalcClient } from '../../calc.js';
 import { DB, type Db, getSetting, type Queryable, timestamp } from '../../db/db.js';
 import { parse } from '../../http.js';
 import { audit, canAccessEntity, controlAccount, loadEntity } from '../../ledger/entities.js';
+import { IMPORTED_SOURCES } from '../../ledger/balances.js';
 import { amount, isoDate, JournalBody, type JournalHooks, JournalsService } from '../../ledger/journals.service.js';
 import { AnalysisService, nextDay, View } from './analysis.js';
 
@@ -144,12 +145,18 @@ export class TreasuryService implements JournalHooks {
        FROM bank_accounts b JOIN accounts a ON a.id = b.account_id WHERE b.entity_id = ? AND b.is_active = 1 ORDER BY b.name`,
       [asOf, asOf, asOf, q.entityId],
     );
+    // The period's movements: from the start of the accounting period holding the as-of date (its month when none does).
+    // Summing every cash debit to date made "period inflows" equal the whole cash balance.
+    const [periodRow] = await this.db.query('SELECT start_date FROM accounting_periods WHERE entity_id = ? AND start_date <= ? AND end_date >= ?', [q.entityId, asOf, asOf]);
+    const from = periodRow?.start_date ? String(periodRow.start_date).slice(0, 10) : `${asOf.slice(0, 7)}-01`;
+    const imported = IMPORTED_SOURCES.map(() => '?').join(',');
     const [movementRows, [policy], recentTransactions] = await Promise.all([
       this.db.query(
-        `SELECT COALESCE(SUM(l.base_debit), 0) AS total_inflows, COALESCE(SUM(l.base_credit), 0) AS total_outflows
+        `SELECT COALESCE(SUM(l.base_debit), 0) AS total_inflows, COALESCE(SUM(l.base_credit), 0) AS total_outflows,
+           COUNT(*) AS line_count, COALESCE(SUM(j.source IN (${imported})), 0) AS imported_lines
          FROM journal_lines l JOIN journals j ON j.id = l.journal_id JOIN accounts a ON a.id = l.account_id
-         WHERE j.entity_id = ? AND a.cash_flow_tag = 'CASH' AND j.status IN ('POSTED','REVERSED') AND j.journal_date <= ?`,
-        [q.entityId, asOf],
+         WHERE j.entity_id = ? AND a.cash_flow_tag = 'CASH' AND j.status IN ('POSTED','REVERSED') AND j.journal_date BETWEEN ? AND ?`,
+        [...IMPORTED_SOURCES, q.entityId, from, asOf],
       ),
       this.db.query('SELECT minimum_cash, note FROM treasury_policies WHERE entity_id = ?', [q.entityId]),
       this.db.query(
@@ -172,8 +179,13 @@ export class TreasuryService implements JournalHooks {
       inflows: movementRows[0]?.total_inflows ?? '0',
       outflows: movementRows[0]?.total_outflows ?? '0',
     });
+    const lines = Number(movementRows[0]?.line_count ?? 0);
     return {
       as_of: asOf, currency: entity.functional_currency, ...result,
+      movements_from: from,
+      // Uploaded statements post each month's cash change as one net line, so gross receipts and payments are not known
+      // for them: the screen shows the net movement instead of a gross split that reads as "no payments".
+      movements_basis: lines > 0 && Number(movementRows[0]?.imported_lines ?? 0) === lines ? 'NET_FROM_STATEMENTS' : 'GROSS',
       transactions: recentTransactions,
       rows: result.rows.map((r: any) => {
         const bank = banks.find((b) => b.id === r.id)!;
@@ -497,8 +509,27 @@ export class TreasuryService implements JournalHooks {
       items.push({ source: s.flow === 'IN' ? 'SCHEDULED_IN' : 'SCHEDULED_OUT', flow: s.flow, date: s.due_date, amount: s.amount, months_step: s.months ?? null, repeat_until: s.repeat_until });
     }
     const [policy] = await this.db.query('SELECT minimum_cash, note FROM treasury_policies WHERE entity_id = ?', [entityId]);
+    const weeks = await getSetting(this.db, 'treasury_forecast_weeks');
+    const openingCash = await this.ledgerCash(entityId, asOf);
+    // No open invoices or bills to forecast from (books kept from uploaded statements): carry the ledger's own cash
+    // run-rate instead, the average monthly net change in cash spread evenly by week. Dropped once open items exist.
+    if (!open.length) {
+      const rate = await this.runway(actor, entityId, asOf, openingCash);
+      const monthly = rate?.average_change == null ? 0 : Number(rate.average_change);
+      if (monthly) {
+        const weekly = (Math.abs(monthly) * 12 / 52).toFixed(2);
+        const start = Date.parse(`${asOf}T00:00:00Z`);
+        for (let w = 1; w <= weeks; w += 1) {
+          items.push({
+            source: monthly > 0 ? 'RUN_RATE_IN' : 'RUN_RATE_OUT', flow: monthly > 0 ? 'IN' : 'OUT',
+            // The last day of forecast week w (week 1 runs from the as-of date for seven days).
+            date: new Date(start + ((w - 1) * 7 + 6) * 86_400_000).toISOString().slice(0, 10), amount: weekly,
+          });
+        }
+      }
+    }
     return {
-      as_of: asOf, weeks: await getSetting(this.db, 'treasury_forecast_weeks'), opening_cash: await this.ledgerCash(entityId, asOf),
+      as_of: asOf, weeks, opening_cash: openingCash,
       committed_undrawn: debt.committed_undrawn, minimum_cash: policy?.minimum_cash ?? null, items,
     };
   }

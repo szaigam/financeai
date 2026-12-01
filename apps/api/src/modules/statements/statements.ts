@@ -13,11 +13,14 @@ import { isoDate, JournalBody, type JournalHooks, JournalsService } from '../../
 import { CalculationOrchestratorService } from '../formulas/formulas.service.js';
 import { assertWithinLimit } from '../platform/billing-rules.js';
 import { recordUsage } from '../platform/metering.js';
-import { type AutoMapResult, autoMap } from './automap.js';
+import { createHash } from 'node:crypto';
+import { type AutoMapResult, autoMap, splitCode } from './automap.js';
+import { accountClassifier } from './classify.js';
 import { clearMapping, confirmMappings, methodsNeedingReview, saveMapping } from './mapping-store.js';
 import { meaningReader } from './meanings.js';
 import { lineKey, readAmount, readPeriodEnd, readSheets } from './spreadsheet.js';
 import { syncWorkbookSubledgers } from './subledger-sync.js';
+import { type CrossCheck, columnAliases, crossCheck, readTrialBalanceSheet, type TbTable } from './trial-balance.js';
 
 const TRIAL_BALANCE = 'TRIAL_BALANCE';
 /** The statement type when the person leaves it to the file. */
@@ -27,6 +30,11 @@ const SOURCE = 'STATEMENT_IMPORT';
 const MAX_FILE_CHARS = 8_000_000;
 const MAX_LINES = 400;
 const MAX_COLUMNS = 24;
+/** A trial balance may carry many periods: five years of months is sixty. */
+const MAX_TB_COLUMNS = 120;
+/** Sheet names that say a sheet is a guide or reference page, or a supporting schedule rather than a statement. */
+const REFERENCE_NAME = /^(start here|instructions?|readme|guide|cover|company profile|data dictionary|about)\b/i;
+const SCHEDULE_NAME = /^(ap\s*invoices?|ar\s*invoices?|purchase\s*orders?|sales\s*register|fixed\s*assets?|inventory|expenses?|tax\s*register|payroll|debt\s*schedule|budget|forecast\s*assumptions?|capex\s*projects?|project\s*accounting|fx\s*rates?|intercompany|shareholding|market\s*data|comparable\s*companies|precedent\s*transactions?|deal\s*data|merger\s*assumptions?|credit\s*risk|operational\s*risk|audit\s*evidence|fx\s*exposure|close\s*checklist|recurring\s*journals?|coa|chart\s*of\s*accounts?|general\s*ledger|journal\s*entries|payments?|bank\s*transactions?|source\s*registry|reconciliation\s*checks)/i;
 
 const CreateBody = z.object({
   entityId: z.string().min(1), title: z.string().trim().min(1).max(160), frequencyCode: z.string().min(1).max(16).default('ANNUAL'), expensesNegative: z.boolean().default(false),
@@ -42,6 +50,8 @@ const FileBody = z.object({
   encoding: z.enum(['text', 'base64']).default('text'),
   /** How a CSV writes its table (delimiter, decimal and thousands separators); ignored for workbooks. */
   csv: CsvFormatBody.optional(),
+  /** Only these worksheets of a workbook are read; all of them when left out. */
+  sheets: z.array(z.string().max(190)).max(200).optional(),
 });
 const UpdateBody = z.object({
   title: z.string().trim().min(1).max(160).optional(), frequencyCode: z.string().min(1).max(16).optional(), expensesNegative: z.boolean().optional(),
@@ -95,39 +105,6 @@ export function previousEnds(ends: string[], months: number) {
     const actual = ends.find((e) => e < end && Math.abs(Date.parse(`${e}T00:00:00Z`) - Date.parse(`${expected}T00:00:00Z`)) <= WEEK);
     return [end, actual ?? expected];
   }));
-}
-
-function inferSubtype(code: string, name: string, rawSubtype?: string): { subtype: string; cashFlowTag: string } {
-  const normSub = (rawSubtype ?? '').toUpperCase().replace(/[^A-Z]+/g, '_');
-  const validSubtypes: Record<string, string> = {
-    CASH: 'CASH', CURRENT_ASSET: 'OTHER_CURRENT_ASSET', RECEIVABLE: 'RECEIVABLES', RECEIVABLES: 'RECEIVABLES',
-    INVENTORY: 'INVENTORY', NON_CURRENT_ASSET: 'NON_CURRENT_ASSET', FIXED_ASSET: 'NON_CURRENT_ASSET',
-    PAYABLE: 'PAYABLES', PAYABLES: 'PAYABLES', CURRENT_LIABILITY: 'OTHER_CURRENT_LIABILITY',
-    LONG_TERM_DEBT: 'LONG_TERM_DEBT', DEBT: 'LONG_TERM_DEBT', EQUITY: 'EQUITY',
-    REVENUE: 'REVENUE', SALES: 'REVENUE', COGS: 'COGS', COST_OF_GOODS_SOLD: 'COGS',
-    OPEX: 'OPEX', EXPENSE: 'OPEX', OPERATING_EXPENSE: 'OPEX',
-    DEPRECIATION: 'DEPRECIATION', FINANCE_COST: 'FINANCE_COST', TAX: 'TAX',
-  };
-  for (const [k, v] of Object.entries(validSubtypes)) {
-    if (normSub.includes(k)) return { subtype: v, cashFlowTag: v === 'NON_CURRENT_ASSET' ? 'INVESTING' : (v === 'EQUITY' || v === 'LONG_TERM_DEBT' || v === 'SHORT_TERM_DEBT') ? 'FINANCING' : v === 'CASH' ? 'CASH' : 'OPERATING' };
-  }
-  const n = (name ?? '').toLowerCase();
-  if (n.includes('short-term debt') || n.includes('short term debt') || n.includes('current portion')) return { subtype: 'SHORT_TERM_DEBT', cashFlowTag: 'FINANCING' };
-  if (code.startsWith('10') || n.includes('cash') || n.includes('bank')) return { subtype: 'CASH', cashFlowTag: 'CASH' };
-  if (code.startsWith('11') || code.startsWith('12') || n.includes('receivable') || n.includes('debtor')) return { subtype: 'RECEIVABLES', cashFlowTag: 'OPERATING' };
-  if (code.startsWith('13') || code.startsWith('14') || n.includes('inventory') || n.includes('stock')) return { subtype: 'INVENTORY', cashFlowTag: 'OPERATING' };
-  if (code.startsWith('15') || code.startsWith('16') || n.includes('plant') || n.includes('machinery') || n.includes('equipment') || n.includes('asset')) return { subtype: 'NON_CURRENT_ASSET', cashFlowTag: 'INVESTING' };
-  if (n.includes('payable') || n.includes('creditor')) return { subtype: 'PAYABLES', cashFlowTag: 'OPERATING' };
-  if (code.startsWith('21') || n.includes('gst') || n.includes('tax payable') || n.includes('withholding')) return { subtype: 'OTHER_CURRENT_LIABILITY', cashFlowTag: 'OPERATING' };
-  if (code.startsWith('22') || code.startsWith('25') || n.includes('loan') || n.includes('borrowing') || n.includes('facility') || n.includes('debt')) return { subtype: 'LONG_TERM_DEBT', cashFlowTag: 'FINANCING' };
-  if (code.startsWith('20')) return { subtype: 'PAYABLES', cashFlowTag: 'OPERATING' };
-  if (code.startsWith('30') || code.startsWith('31') || n.includes('capital') || n.includes('equity') || n.includes('retained')) return { subtype: 'EQUITY', cashFlowTag: 'FINANCING' };
-  if (code.startsWith('40') || code.startsWith('41') || n.includes('revenue') || n.includes('sales') || n.includes('turnover')) return { subtype: 'REVENUE', cashFlowTag: 'OPERATING' };
-  if (code.startsWith('50') || code.startsWith('51') || n.includes('cogs') || n.includes('cost of')) return { subtype: 'COGS', cashFlowTag: 'OPERATING' };
-  if (code.startsWith('63') || code.startsWith('65') || n.includes('depreciation') || n.includes('amortisation')) return { subtype: 'DEPRECIATION', cashFlowTag: 'NON_CASH' };
-  if (code.startsWith('70') || n.includes('interest') || n.includes('finance')) return { subtype: 'FINANCE_COST', cashFlowTag: 'OPERATING' };
-  if (code.startsWith('80') || n.includes('tax')) return { subtype: 'TAX', cashFlowTag: 'OPERATING' };
-  return { subtype: 'OPEX', cashFlowTag: 'OPERATING' };
 }
 
 @Injectable()
@@ -208,9 +185,12 @@ export class StatementsService implements JournalHooks {
   }
 
   /**
-   * Reads a file into the upload. Every sheet of a workbook is read: a sheet with Debit and Credit columns is a trial balance,
-   * any other is a statement whose kind comes from its name or contents. Sheets and files for further periods add columns;
-   * a period already held is replaced. A sheet without figures, such as a cover page, is skipped and said so.
+   * Reads a file into the upload. Every sheet of a workbook is read (or those named in `sheets`). A sheet whose headings
+   * name account and debit and credit columns is a trial balance, wherever its heading row sits; of several, the one with
+   * the most periods is posted (monthly over annual) and the others, with any opening balances or ledger listing, check
+   * it. Any other sheet is a statement whose kind comes from its name or contents. Sheets and files for further periods
+   * add columns; a period already held is replaced. A sheet without figures, such as a cover page or notes, is skipped
+   * and said so. What the reading found (periods, totals, checks) is kept with the upload and shown before Analyse.
    */
   async addFile(actor: Actor, id: string, input: z.infer<typeof FileBody>) {
     const upload = await this.editable(actor, id);
@@ -229,13 +209,30 @@ export class StatementsService implements JournalHooks {
         throw new UnprocessableEntityException((error as Error).message);
       }
     }
+    const allSheets = sheets.map((s) => ({ name: s.name, hidden: Boolean(s.hidden), rows: s.rows.length }));
+    if (input.sheets?.length) {
+      const wanted = new Set(input.sheets.map((n) => n.trim().toLowerCase()));
+      sheets = sheets.filter((s) => wanted.has(s.name.trim().toLowerCase()));
+      if (!sheets.length) throw new UnprocessableEntityException(`None of the chosen worksheets is in the file. It has: ${allSheets.map((s) => s.name).join(', ')}.`);
+    }
 
-    type Table = { sheet: string; kind: string; headings: { heading: string; period_end: string | null }[]; lines: { label: string; amounts: (string | null)[] }[]; balanced: boolean | null; hidden?: boolean };
+    type Table = {
+      sheet: string; kind: string; headings: { heading: string; period_end: string | null }[]; balanced: boolean | null; hidden?: boolean;
+      lines: { label: string; amounts: (string | null)[]; movements?: (string | null)[] | null; type?: string | null }[];
+    };
     const tables: Table[] = [];
-    const report: { sheet: string; kind_code: string | null; lines: number; columns: number; balanced: boolean | null; skipped: string | null; hidden?: boolean; note?: string }[] = [];
+    const report: { sheet: string; kind_code: string | null; lines: number; columns: number; balanced: boolean | null; skipped: string | null; hidden?: boolean; note?: string; check?: CrossCheck }[] = [];
     // A statement type chosen for a one-sheet file is taken as given; in a workbook, or left to the file, each sheet says what it is.
     const chosenFits = sheets.length === 1 && input.kindCode !== AUTO && input.kindCode !== TRIAL_BALANCE;
     const hasVisible = sheets.some((s) => !s.hidden);
+    const aliases = await columnAliases(this.db);
+    const readOptions = {
+      fiscalStartMonth: Number(entity.fiscal_year_start_month), currency: entity.functional_currency, minorUnits: Number(entity.minor_units ?? 2),
+      // A date such as 04/05/2025 is read day first, as written everywhere but the United States.
+      dateFormat: (entity.jurisdiction_code === 'US' ? 'MDY' : 'DMY') as 'DMY' | 'MDY',
+    };
+    const trialBalances: TbTable[] = [];
+    const figure = /^\s*[(\-+]?\s*[^\d\s(]{0,3}\s*\d[\d,]*(\.\d+)?\s*\)?\s*$/;
     for (const sheet of sheets) {
       if (hasVisible && sheet.hidden) {
         report.push({
@@ -245,18 +242,21 @@ export class StatementsService implements JournalHooks {
         continue;
       }
       try {
-        // 1. Explicit Trial balance sheet check
-        const hasExplicitTbSheet = sheets.some((s) => /(^|[^a-zA-Z0-9])(trial[_\s]*balance|tb)([^a-zA-Z0-9]|$)/i.test(s.name) || /trial[_\s]*balance/i.test(s.name));
-        const isTbName = /(^|[^a-zA-Z0-9])(trial[_\s]*balance|tb)([^a-zA-Z0-9]|$)/i.test(sheet.name) || /trial[_\s]*balance/i.test(sheet.name);
-        if (isTbName || (!hasExplicitTbSheet && (input.kindCode === TRIAL_BALANCE || sheets.length === 1))) {
-          const trial = await this.readTrialBalance(sheet.rows, entity, sheet.name, input.kindCode);
-          if (trial) {
-            tables.push({ sheet: sheet.name, kind: TRIAL_BALANCE, headings: trial.headings, lines: trial.lines, balanced: trial.balanced, hidden: sheet.hidden });
-            continue;
-          }
+        // 1. A trial balance, opening balances or ledger listing, by what its headings say. Reference sheets and supporting
+        // schedules (named so) are not, except a ledger or journal listing, which checks the trial balance's movements.
+        const byName = this.sheetRole(sheet.name);
+        if (!byName || /\b(trial\s*balance|tb|general\s*ledger|gl|journal\s*entries|day\s*book)\b/i.test(sheet.name.replace(/[^a-zA-Z0-9]+/g, ' '))) {
+          const tb = readTrialBalanceSheet(sheet.name, sheet.rows, aliases, readOptions);
+          if (tb) { trialBalances.push(tb); continue; }
+        }
+        // 2. A sheet with no figures at all is notes or a cover page.
+        // Only in a workbook: a one-sheet file chosen as a statement but holding no figures is refused (below), not kept.
+        if (sheets.length > 1 && !sheet.rows.some((r) => r.some((c) => figure.test(c ?? '')))) {
+          report.push({ sheet: sheet.name, kind_code: 'REFERENCE', lines: 0, columns: 0, balanced: null, skipped: 'Notes or reference sheet with no figures; kept for context, nothing to post.', hidden: sheet.hidden });
+          continue;
         }
 
-        // 2. Reference & Metadata sheets
+        // 3. Reference & Metadata sheets
         const detectedKind = this.statementKind(sheet.name, sheet.rows, input.kindCode, sheets.length);
         if (detectedKind === 'REFERENCE') {
           report.push({
@@ -266,7 +266,7 @@ export class StatementsService implements JournalHooks {
           continue;
         }
 
-        // 3. Known Supporting Schedules & Subledgers
+        // 4. Known Supporting Schedules & Subledgers
         if (detectedKind === 'SCHEDULE') {
           report.push({
             sheet: sheet.name, kind_code: 'SCHEDULE', lines: Math.max(0, sheet.rows.length - 1), columns: sheet.rows[0]?.length ?? 0,
@@ -274,8 +274,9 @@ export class StatementsService implements JournalHooks {
           });
           continue;
         }
+        if (detectedKind === TRIAL_BALANCE) throw new UnprocessableEntityException('This sheet mentions a trial balance, but no heading row names an account column with debit and credit columns beside it.');
 
-        // 4. Financial Statements (BALANCE, INCOME, CASH_FLOW)
+        // 5. Financial Statements (BALANCE, INCOME, CASH_FLOW)
         const kind = chosenFits ? input.kindCode : detectedKind;
         const stmt = this.readStatement(sheet.rows, entity);
         if (!stmt.lines.length) throw new UnprocessableEntityException('No lines with figures were found under the heading row.');
@@ -283,11 +284,94 @@ export class StatementsService implements JournalHooks {
         tables.push({ sheet: sheet.name, kind, headings: stmt.headings, lines: stmt.lines, balanced: null, hidden: sheet.hidden });
       } catch (error) {
         // A one-sheet file has nothing else to offer, so its problem is the answer; in a workbook the other sheets still count.
-        if (sheets.length === 1 || error instanceof UnprocessableEntityException && /trial balance is in/.test(error.message)) throw error;
+        if (sheets.length === 1) throw error;
         report.push({ sheet: sheet.name, kind_code: null, lines: 0, columns: 0, balanced: null, skipped: sheet.hidden ? 'Hidden worksheet inspected: reference or helper sheet without statement figures' : (error as Error).message, hidden: sheet.hidden });
       }
     }
-    if (!tables.length && !report.some((r) => r.kind_code === 'REFERENCE' || r.kind_code === 'SCHEDULE')) {
+
+    // The trial balance to post: the one with the most periods (monthly over annual), a full trial balance over opening
+    // balances alone. Every other one, and any ledger listing, is compared with it and never posted, so nothing counts twice.
+    const postable = trialBalances.filter((t) => t.shape !== 'LEDGER')
+      .sort((a, b) => Number(b.shape === 'TRIAL_BALANCE') - Number(a.shape === 'TRIAL_BALANCE') || b.headings.length - a.headings.length || b.lines.length - a.lines.length);
+    const main = postable[0] ?? null;
+    // Trial balances of other periods (a workbook with one sheet per year) are joined to the main one rather than set
+    // aside: they hold different dates, so nothing counts twice, and leaving them out lost every year but one. Only a
+    // sheet of the same kind and currency whose every period is one the main sheet lacks is joined; a sheet sharing any
+    // date stays a cross-check. An account a year's trial balance does not list has a zero balance that year.
+    const joined = main ? postable.filter((t) => t !== main && t.shape === main.shape && (t.currency ?? null) === (main.currency ?? null)
+      && t.headings.length > 0 && t.headings.every((h) => h.period_end && !main.headings.some((m) => m.period_end === h.period_end))) : [];
+    for (const other of joined) {
+      const at = main!.headings.length;
+      const width = at + other.headings.length;
+      const pad = <T>(a: T[], fill: T) => { while (a.length < width) a.push(fill); };
+      for (const l of main!.lines) { pad(l.amounts, '0'); pad(l.movements, null); pad(l.openings, null); }
+      const byKey = new Map(main!.lines.map((l) => [l.key, l]));
+      for (const ol of other.lines) {
+        let l = byKey.get(ol.key);
+        if (!l) {
+          l = { ...ol, amounts: Array(width).fill('0'), movements: Array(width).fill(null), openings: Array(width).fill(null) };
+          main!.lines.push(l);
+          byKey.set(l.key, l);
+        }
+        ol.amounts.forEach((v, i) => { l!.amounts[at + i] = v ?? '0'; });
+        ol.movements.forEach((v, i) => { l!.movements[at + i] = v; });
+        ol.openings.forEach((v, i) => { l!.openings[at + i] = v; });
+        if (!l.type && ol.type) l.type = ol.type;
+      }
+      main!.headings.push(...other.headings);
+      main!.periods.push(...other.periods);
+      main!.warnings.push(...other.warnings.map((w) => (w.startsWith(other.sheet) ? w : `${other.sheet}: ${w}`)));
+      main!.errors.push(...other.errors);
+    }
+    if (main && joined.length) {
+      // Columns in date order, whatever order the sheets came in.
+      const order = main.headings.map((h, i) => [h.period_end ?? '', i] as const).sort((a, b) => a[0].localeCompare(b[0])).map(([, i]) => i);
+      const reorder = <T>(a: T[]) => order.map((i) => a[i]);
+      main.headings = reorder(main.headings);
+      main.periods = reorder(main.periods);
+      for (const l of main.lines) { l.amounts = reorder(l.amounts); l.movements = reorder(l.movements); l.openings = reorder(l.openings); }
+    }
+    const checks: CrossCheck[] = [];
+    // A trial balance without an account type column takes each account's type from the workbook's own chart of
+    // accounts sheet, matched by code, so new accounts are classified by what the company says they are.
+    const chart = sheets.find((s) => /^(coa|chart[_\s]*of[_\s]*accounts?)$/i.test(s.name.trim()));
+    if (main && chart && main.lines.some((l) => !l.type && l.code)) {
+      const header = chart.rows[0]?.map((h) => (h ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()) ?? [];
+      const codeAt = header.findIndex((h) => /\bcode\b/.test(h) && !/company|parent|tax/.test(h));
+      const typeAt = header.findIndex((h) => /\btype\b|\bclass/.test(h));
+      if (codeAt >= 0 && typeAt >= 0) {
+        const typeOf = new Map(chart.rows.slice(1).map((r) => [(r[codeAt] ?? '').trim().toLowerCase(), (r[typeAt] ?? '').trim()]));
+        for (const l of main.lines) if (!l.type && l.code && typeOf.get(l.code.toLowerCase())) l.type = typeOf.get(l.code.toLowerCase())!;
+      }
+    }
+    if (main) {
+      const columns = main.headings.length;
+      if (columns > MAX_TB_COLUMNS) throw new UnprocessableEntityException(`${main.sheet} holds ${columns} periods; a trial balance upload can hold at most ${MAX_TB_COLUMNS}. Split the file by financial year.`);
+      tables.push({
+        sheet: main.sheet, kind: TRIAL_BALANCE, headings: main.headings, balanced: main.periods.every((p) => p.balanced),
+        lines: main.lines.map((l) => ({ label: l.label, amounts: l.amounts, movements: l.movements.some((m) => m !== null) ? l.movements : null, type: l.type })),
+      });
+      for (const other of joined) {
+        report.push({ sheet: other.sheet, kind_code: TRIAL_BALANCE, lines: other.lines.length, columns: other.headings.length,
+          balanced: other.periods.every((p) => p.balanced), skipped: null, note: `Joined to ${main.sheet}: its periods are posted with it.` });
+      }
+      for (const other of trialBalances.filter((t) => t !== main && !joined.includes(t))) {
+        const check = crossCheck(other, main, readOptions.minorUnits);
+        checks.push(check);
+        const verdict = check.compared === 0 ? 'nothing to compare (no date in common)' : check.agreed === check.compared ? `all ${check.compared} figures agree` : `${check.compared - check.agreed} of ${check.compared} figures differ`;
+        report.push({
+          sheet: other.sheet, kind_code: other.shape === 'LEDGER' ? 'LEDGER' : TRIAL_BALANCE, lines: other.shape === 'LEDGER' ? (other.postings?.length ?? 0) : other.lines.length,
+          columns: other.headings.length, balanced: other.shape === 'LEDGER' ? null : other.periods.every((p) => p.balanced), check,
+          skipped: `Not posted: used to check ${main.sheet} (${verdict}). ${check.note}`,
+        });
+      }
+    } else {
+      for (const ledger of trialBalances) {
+        report.push({ sheet: ledger.sheet, kind_code: 'LEDGER', lines: ledger.postings?.length ?? 0, columns: 0, balanced: null,
+          skipped: 'A ledger listing is not posted from an upload; upload the trial balance it belongs to, and the listing checks it.' });
+      }
+    }
+    if (!tables.length && !report.some((r) => ['REFERENCE', 'SCHEDULE', 'LEDGER'].includes(r.kind_code ?? ''))) {
       throw new UnprocessableEntityException(`No sheet holds figures to read. ${report.map((r) => `${r.sheet}: ${r.skipped}`).join(' ')}`.trim());
     }
 
@@ -304,10 +388,10 @@ export class StatementsService implements JournalHooks {
     const complements = (t: Table) => t.kind === 'INCOME' && tables.some((x) => x.kind === TRIAL_BALANCE) && t.lines.length > 0
       && t.lines.every((l) => code(l.label) !== null) && t.lines.every((l) => !trialCodes.has(code(l.label)));
     const used = hasTrial ? tables.filter((t) => t.kind === TRIAL_BALANCE || complements(t)) : tables;
-    for (const t of used.filter((x) => x.kind !== TRIAL_BALANCE && hasTrial)) {
-      report.push({ sheet: t.sheet, kind_code: t.kind, lines: t.lines.length, columns: t.headings.length, balanced: t.balanced, skipped: null, hidden: t.hidden,
-        note: 'Kept with the trial balance: it holds none of these accounts, as after a year-end close. The year\'s profit is booked back out of retained earnings.' });
-    }
+    // A statement kept beside a trial balance says why; the note goes on its one entry in the report, written when it is
+    // saved below, so the sheet is not listed twice.
+    const keptWithTrial = new Set(used.filter((x) => x.kind !== TRIAL_BALANCE && hasTrial));
+    const keptNote = 'Kept with the trial balance: it holds none of these accounts, as after a year-end close. The year\'s profit is booked back out of retained earnings.';
     for (const t of tables.filter((x) => !used.includes(x))) {
       report.push({ sheet: t.sheet, kind_code: t.kind, lines: t.lines.length, columns: t.headings.length, balanced: t.balanced, hidden: t.hidden,
         skipped: t.kind === 'INCOME' && !t.lines.every((l) => code(l.label) !== null)
@@ -338,9 +422,33 @@ export class StatementsService implements JournalHooks {
       };
     }
 
+    // The same file read before for this company: posting it again moves nothing (only differences from the ledger
+    // post), but a person should know before they do it.
+    const hash = createHash('sha256').update(input.content).digest('hex');
+    const earlier = await this.db.query(
+      `SELECT title, status, created_at FROM statement_imports WHERE entity_id = ? AND source_hash = ? AND id <> ? ORDER BY created_at DESC LIMIT 1`,
+      [upload.entity_id, hash, id],
+    );
+    const validation = main ? {
+      file: input.fileName, sheet: main.sheet, header_row: main.header_row, roles: main.roles, currency: main.currency ?? entity.functional_currency,
+      months: main.months, periods: main.periods, checks, notes: main.notes, sheets: allSheets,
+      // A file stated in another currency, or an account twice in a period, cannot be posted. The other sheets' own
+      // problems are warnings: only the posted sheet's figures reach the ledger.
+      errors: [...main.errors, ...trialBalances.filter((t) => t !== main && !joined.includes(t)).flatMap((t) => t.errors.filter((e) => / is stated in /.test(e)))],
+      warnings: [
+        ...main.warnings,
+        // A sheet that only checks posts nothing, so its rounding goes nowhere and is not mentioned.
+        ...trialBalances.filter((t) => t !== main && !joined.includes(t)).flatMap((t) => t.warnings.filter((w) => !/differ by rounding alone/.test(w)).map((w) => (w.startsWith(t.sheet) ? w : `${t.sheet}: ${w}`))),
+        ...checks.filter((c) => c.agreed < c.compared).map((c) => `${c.sheet} does not agree with ${c.sheet === c.against ? 'itself' : c.against} for ${c.compared - c.agreed} of ${c.compared} figures: ${c.differences.slice(0, 3).join('; ')}.`),
+        ...(earlier.length ? [`The same file was read into the upload "${earlier[0].title}" (${String(earlier[0].status).toLowerCase()}). Only differences from the ledger post, so nothing is posted twice.`] : []),
+      ],
+    } : null;
+
     let subledgerResult: any = null;
+    let frequency: string | null = null;
     await this.db.tx(async (tx) => {
-      // 1. Sync accounts from COA sheet if present
+      // 1. Accounts from a chart of accounts sheet, of the kind its type column and each name say. A name nothing
+      // recognises creates nothing: its line waits for a person rather than landing in a guessed account.
       const coaSheet = sheets.find((s) => /^(coa|chart[_\s]*of[_\s]*accounts?)$/i.test(s.name));
       if (coaSheet && coaSheet.rows.length > 1) {
         const norm = (s: string) => (s ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
@@ -349,58 +457,22 @@ export class StatementsService implements JournalHooks {
         const nameCol = h.findIndex((c) => c.includes('name'));
         const subCol = h.findIndex((c) => c.includes('subtype') || c.includes('type'));
         if (codeCol >= 0 && nameCol >= 0) {
+          const classifier = await accountClassifier(tx);
+          const subtypes = new Map((await tx.query('SELECT code, default_cash_flow_tag FROM account_subtypes')).map((s: any) => [s.code, s.default_cash_flow_tag]));
           const existingAccounts = await tx.query('SELECT code, name FROM accounts WHERE tenant_id = ?', [actor.tenantId]);
           const existingCodes = new Set(existingAccounts.map((r: any) => r.code));
           const existingNames = new Set(existingAccounts.map((r: any) => norm(r.name)));
           for (const r of coaSheet.rows.slice(1)) {
-            const code = (r[codeCol] ?? '').trim();
+            const accountCode = (r[codeCol] ?? '').trim();
             const name = (r[nameCol] ?? '').trim();
-            const rawSub = subCol >= 0 ? (r[subCol] ?? '').trim() : '';
-            if (code && name && !existingCodes.has(code) && !existingNames.has(norm(name)) && norm(name) !== 'retained earnings') {
-              const { subtype, cashFlowTag } = inferSubtype(code, name, rawSub);
-              const aid = crypto.randomUUID();
+            const found = name ? classifier.classify(name, subCol >= 0 ? (r[subCol] ?? '').trim() : null) : null;
+            if (found && accountCode && !existingCodes.has(accountCode) && !existingNames.has(norm(name)) && norm(name) !== 'retained earnings') {
               await tx.run(
                 'INSERT INTO accounts (id, tenant_id, code, name, subtype, cash_flow_tag, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-                [aid, actor.tenantId, code.slice(0, 32), name.slice(0, 160), subtype, cashFlowTag, timestamp()],
+                [crypto.randomUUID(), actor.tenantId, accountCode.slice(0, 32), name.slice(0, 160), found.subtype, subtypes.get(found.subtype) ?? 'OPERATING', timestamp()],
               );
-              existingCodes.add(code);
+              existingCodes.add(accountCode);
               existingNames.add(norm(name));
-            }
-          }
-        }
-      }
-
-      // 2. Also sync accounts from Trial_Balance sheet if present
-      const tbSheet = sheets.find((s) => /trial[_\s]*balance|\btb\b/i.test(s.name));
-      if (tbSheet && tbSheet.rows.length > 1) {
-        const norm = (s: string) => (s ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-        const headerRowIdx = tbSheet.rows.slice(0, 15).findIndex((r) => {
-          const cells = r.map(norm);
-          return cells.some((c) => c.includes('code')) && cells.some((c) => c.includes('debit') || c.split(' ').includes('dr'));
-        });
-        if (headerRowIdx >= 0) {
-          const h = tbSheet.rows[headerRowIdx].map(norm);
-          const codeCol = h.findIndex((c) => c.includes('account code') || c.includes('acct code') || c.split(' ').includes('code'));
-          const nameCol = h.findIndex((c) => c.includes('account name') || c.includes('particular') || c.includes('description') || c.split(' ').includes('name'));
-          const subCol = h.findIndex((c) => c.includes('subtype') || c.includes('type') || c.includes('classification'));
-          if (codeCol >= 0 && nameCol >= 0) {
-            const existingAccounts = await tx.query('SELECT code, name FROM accounts WHERE tenant_id = ?', [actor.tenantId]);
-            const existingCodes = new Set(existingAccounts.map((r: any) => r.code));
-            const existingNames = new Set(existingAccounts.map((r: any) => norm(r.name)));
-            for (const r of tbSheet.rows.slice(headerRowIdx + 1)) {
-              const code = (r[codeCol] ?? '').trim();
-              const name = (r[nameCol] ?? '').trim();
-              const rawSub = subCol >= 0 ? (r[subCol] ?? '').trim() : '';
-              if (code && name && !existingCodes.has(code) && !existingNames.has(norm(name)) && norm(name) !== 'retained earnings' && !/^total\b/i.test(code) && !/^total\b/i.test(name)) {
-                const { subtype, cashFlowTag } = inferSubtype(code, name, rawSub);
-                const aid = crypto.randomUUID();
-                await tx.run(
-                  'INSERT INTO accounts (id, tenant_id, code, name, subtype, cash_flow_tag, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-                  [aid, actor.tenantId, code.slice(0, 32), name.slice(0, 160), subtype, cashFlowTag, timestamp()],
-                );
-                existingCodes.add(code);
-                existingNames.add(norm(name));
-              }
             }
           }
         }
@@ -411,12 +483,27 @@ export class StatementsService implements JournalHooks {
         await tx.run('DELETE FROM statement_import_lines WHERE import_id = ?', [id]);
       }
       for (const t of used) {
-        const merged = await this.mergeTable(tx, id, t.kind, t.headings, t.lines);
-        report.push({ sheet: t.sheet, kind_code: t.kind, lines: t.lines.length, columns: t.headings.length, balanced: t.balanced, skipped: merged.dropped ? `${merged.dropped} period(s) beyond the ${MAX_COLUMNS}-column limit were not read.` : null, hidden: t.hidden });
+        const merged = await this.mergeTable(tx, id, t.kind, t.headings, t.lines, t.kind === TRIAL_BALANCE ? MAX_TB_COLUMNS : MAX_COLUMNS);
+        report.unshift({
+          sheet: t.sheet, kind_code: t.kind, lines: t.lines.length, columns: t.headings.length, balanced: t.balanced, hidden: t.hidden,
+          skipped: merged.dropped ? `${merged.dropped} period(s) beyond the ${t.kind === TRIAL_BALANCE ? MAX_TB_COLUMNS : MAX_COLUMNS}-column limit were not read.` : null,
+          note: t.kind === TRIAL_BALANCE && main ? `Posted from this sheet: ${t.lines.length} accounts over ${t.headings.length} period(s), heading row ${main.header_row}.`
+            : keptWithTrial.has(t) ? keptNote : undefined,
+        });
       }
+      // Each column of a trial balance covers the months between its period ends, so the upload's frequency follows them.
+      if (main?.months) {
+        const [f] = await tx.query('SELECT code FROM statement_frequencies WHERE months = ?', [main.months]);
+        if (f) frequency = f.code;
+      }
+      await tx.run(
+        `UPDATE statement_imports SET updated_at = ?, source_file = ?, source_hash = ?, frequency_code = COALESCE(?, frequency_code)${validation ? ', validation = ?' : ''} WHERE id = ?`,
+        [timestamp(), input.fileName.slice(0, 190), hash, frequency, ...(validation ? [JSON.stringify(validation)] : []), id],
+      );
       subledgerResult = await syncWorkbookSubledgers(tx, actor, upload.entity_id, sheets);
-      await tx.run('UPDATE statement_imports SET updated_at = ? WHERE id = ?', [timestamp(), id]);
-      await audit(tx, actor, 'statements.file_read', 'statement_import', id, { file: input.fileName, sheets: report.map((r) => ({ sheet: r.sheet, kind: r.kind_code, lines: r.lines, skipped: r.skipped, hidden: r.hidden })) });
+      await audit(tx, actor, 'statements.file_read', 'statement_import', id, {
+        file: input.fileName, hash, frequency, sheets: report.map((r) => ({ sheet: r.sheet, kind: r.kind_code, lines: r.lines, skipped: r.skipped, hidden: r.hidden })),
+      });
     });
     const autoMapped: AutoMapResult = { mapped: 0, created: [], unmatched: [], to_review: 0 };
     for (const kind of new Set(used.map((t) => t.kind))) {
@@ -430,8 +517,17 @@ export class StatementsService implements JournalHooks {
     return {
       kind_code: first.kind_code, detected_trial_balance: used.some((t) => t.kind === TRIAL_BALANCE), lines: first.lines, columns: first.columns,
       balanced: used.some((t) => t.balanced === false) ? false : used.some((t) => t.balanced) ? true : null, sheets: report, auto_map: autoMapped,
+      all_sheets: allSheets, frequency_code: frequency, validation,
       company_profile: companyProfile, subledgers: subledgerResult,
     };
+  }
+
+  /** What a sheet's name alone says it is: a reference page, a supporting schedule, or nothing (read its contents). */
+  private sheetRole(name: string): 'REFERENCE' | 'SCHEDULE' | null {
+    const cleanName = (name ?? '').replace(/[^a-zA-Z0-9]+/g, ' ').trim().toLowerCase();
+    if (REFERENCE_NAME.test(cleanName) || /information\s*only|template\s*guide/i.test(cleanName)) return 'REFERENCE';
+    if (SCHEDULE_NAME.test(cleanName)) return 'SCHEDULE';
+    return null;
   }
 
   /** A statement's kind from the sheet's name, then its headings and lines; failing both, the kind the person chose. */
@@ -441,7 +537,7 @@ export class StatementsService implements JournalHooks {
     const body = rows.slice(0, 40).map((r) => (r.slice(0, 5).join(' ')).toLowerCase()).join('\n');
 
     // 1. Reference & Guide sheets
-    if (/^(start here|instructions?|readme|guide|cover|company profile|data dictionary|about)\b/i.test(cleanName) ||
+    if (REFERENCE_NAME.test(cleanName) ||
         /information\s*only|template\s*guide/i.test(cleanName)) {
       return 'REFERENCE';
     }
@@ -455,7 +551,7 @@ export class StatementsService implements JournalHooks {
     if (/\b(income statement|profit\s*(and|&)?\s*loss|p\s*&?\s*l|operations|comprehensive income|revenue)\b/i.test(cleanName) || cleanName === 'pl' || cleanName === 'is') return 'INCOME';
 
     // 4. Known Supporting Schedules & Subledgers by name
-    if (/^(ap\s*invoices?|ar\s*invoices?|purchase\s*orders?|sales\s*register|fixed\s*assets?|inventory|expenses?|tax\s*register|payroll|debt\s*schedule|budget|forecast\s*assumptions?|capex\s*projects?|project\s*accounting|fx\s*rates?|intercompany|shareholding|market\s*data|comparable\s*companies|precedent\s*transactions?|deal\s*data|merger\s*assumptions?|credit\s*risk|operational\s*risk|audit\s*evidence|fx\s*exposure|close\s*checklist|recurring\s*journals?|coa|chart\s*of\s*accounts?|general\s*ledger|journal\s*entries|payments?|bank\s*transactions?|source\s*registry|reconciliation\s*checks)/i.test(cleanName)) {
+    if (SCHEDULE_NAME.test(cleanName)) {
       return 'SCHEDULE';
     }
 
@@ -531,10 +627,13 @@ export class StatementsService implements JournalHooks {
     const width = Math.max(0, ...table.map((r) => r.length));
     const isVarianceOrNote = (text: string) => /(\$|%|percent)?\s*(change|variance|var\b|diff|growth|concern|comment|note\b|notes\b|ref\b|where did)/i.test((text ?? '').trim());
 
-    // Find header row: row containing dates/periods or header text
-    let headerRow = table.findIndex((r) => r.some((c) => readPeriodEnd(c, entity.fiscal_year_start_month) !== null));
+    // Find header row: row containing dates/periods or header text. A heading row holds no figures besides its period
+    // headings, so a line such as "2001 Trade payables 0 15,00,000" is never taken for headings because its code reads as a year.
+    const isPeriod = (c: string) => readPeriodEnd(c ?? '', entity.fiscal_year_start_month) !== null;
+    const headingsOnly = (r: string[]) => r.every((c) => !(c ?? '').trim() || isPeriod(c) || readAmount(c) === null);
+    let headerRow = table.findIndex((r) => r.some(isPeriod) && headingsOnly(r));
     if (headerRow < 0) {
-      headerRow = table.findIndex((r) => r.some((c) => /^(20\d{2}|fy\s*\d{2,4}|q[1-4]|mar|dec)/i.test((c ?? '').trim())));
+      headerRow = table.findIndex((r) => headingsOnly(r) && r.some((c) => /^(20\d{2}|fy\s*\d{2,4}|q[1-4]|mar|dec)/i.test((c ?? '').trim())));
     }
     if (headerRow < 0) {
       const allFigureCols = Array.from({ length: width }, (_, c) => c).filter((c) => table.filter((r) => readAmount(r[c] ?? '') !== null).length > 0);
@@ -617,19 +716,24 @@ export class StatementsService implements JournalHooks {
 
   /**
    * Adds a table's periods to what the upload already holds for that kind. A period already there is replaced by the new
-   * figures; a new period becomes another column. Lines are matched by name.
+   * figures; a new period becomes another column. Lines are matched by name. A trial balance line also keeps each
+   * period's movement and the account type its file stated.
    */
-  private async mergeTable(tx: Queryable, id: string, kind: string, headings: { heading: string; period_end: string | null }[], lines: { label: string; amounts: (string | null)[] }[]) {
+  private async mergeTable(
+    tx: Queryable, id: string, kind: string, headings: { heading: string; period_end: string | null }[],
+    lines: { label: string; amounts: (string | null)[]; movements?: (string | null)[] | null; type?: string | null }[], maxColumns = MAX_COLUMNS,
+  ) {
     const columns: { heading: string; period_end: string | null }[] = (await tx.query('SELECT heading, period_end FROM statement_import_columns WHERE import_id = ? AND kind_code = ? ORDER BY column_no', [id, kind]))
       .map((c) => ({ heading: c.heading, period_end: c.period_end ? toIso(c.period_end) : null }));
-    const existing: { label: string; line_key: string; amounts: (string | null)[] }[] = (await tx.query('SELECT label, line_key, amounts FROM statement_import_lines WHERE import_id = ? AND kind_code = ? ORDER BY line_no', [id, kind]))
-      .map((l) => ({ label: l.label, line_key: l.line_key, amounts: JSON.parse(l.amounts) }));
+    type Held = { label: string; line_key: string; amounts: (string | null)[]; movements: (string | null)[] | null; source_type: string | null };
+    const existing: Held[] = (await tx.query('SELECT label, line_key, amounts, movements, source_type FROM statement_import_lines WHERE import_id = ? AND kind_code = ? ORDER BY line_no', [id, kind]))
+      .map((l) => ({ label: l.label, line_key: l.line_key, amounts: JSON.parse(l.amounts), movements: l.movements ? JSON.parse(l.movements) : null, source_type: l.source_type ?? null }));
     const identity = (c: { heading: string; period_end: string | null }) => (c.period_end ? toIso(c.period_end) : `heading:${c.heading.trim().toLowerCase()}`);
     let dropped = 0;
     const target = headings.map((h) => {
       let at = columns.findIndex((c) => identity(c) === identity(h));
       if (at < 0) {
-        if (columns.length >= MAX_COLUMNS) { dropped++; return -1; }
+        if (columns.length >= maxColumns) { dropped++; return -1; }
         columns.push({ heading: h.heading, period_end: h.period_end ? toIso(h.period_end) : null });
         at = columns.length - 1;
       }
@@ -638,21 +742,31 @@ export class StatementsService implements JournalHooks {
     const byKey = new Map(existing.map((l) => [l.line_key, { ...l }]));
     const replaced = new Set(target.filter((t) => t >= 0));
     // The new figures are the whole truth for the periods they cover, so a line they leave out is cleared there.
-    for (const line of byKey.values()) for (const at of replaced) line.amounts[at] = null;
+    for (const line of byKey.values()) for (const at of replaced) { line.amounts[at] = null; if (line.movements) line.movements[at] = null; }
     for (const l of lines) {
       const key = lineKey(l.label);
-      const line = byKey.get(key) ?? { label: l.label, line_key: key, amounts: [] };
+      const line: Held = byKey.get(key) ?? { label: l.label, line_key: key, amounts: [], movements: null, source_type: null };
       l.amounts.forEach((a, i) => { if (target[i] >= 0) line.amounts[target[i]] = a; });
+      if (l.movements) {
+        line.movements ??= [];
+        l.movements.forEach((m, i) => { if (target[i] >= 0) line.movements![target[i]] = m; });
+      }
+      if (l.type) line.source_type = l.type.slice(0, 64);
       byKey.set(key, line);
     }
-    const rows = [...byKey.values()].map((l) => ({ ...l, amounts: columns.map((_, i) => l.amounts[i] ?? null) })).filter((l) => l.amounts.some((a) => a !== null));
+    const rows = [...byKey.values()].map((l) => ({
+      ...l, amounts: columns.map((_, i) => l.amounts[i] ?? null), movements: l.movements ? columns.map((_, i) => l.movements![i] ?? null) : null,
+    })).filter((l) => l.amounts.some((a) => a !== null));
     await tx.run('DELETE FROM statement_import_columns WHERE import_id = ? AND kind_code = ?', [id, kind]);
     await tx.run('DELETE FROM statement_import_lines WHERE import_id = ? AND kind_code = ?', [id, kind]);
     for (const [n, c] of columns.entries()) {
       await tx.run('INSERT INTO statement_import_columns (import_id, kind_code, column_no, heading, period_end) VALUES (?, ?, ?, ?, ?)', [id, kind, n, c.heading.slice(0, 64), c.period_end ? toIso(c.period_end) : null]);
     }
     for (const [n, l] of rows.entries()) {
-      await tx.run('INSERT INTO statement_import_lines (import_id, kind_code, line_no, line_key, label, amounts) VALUES (?, ?, ?, ?, ?, ?)', [id, kind, n, l.line_key, l.label.slice(0, 255), JSON.stringify(l.amounts)]);
+      await tx.run(
+        'INSERT INTO statement_import_lines (import_id, kind_code, line_no, line_key, label, amounts, movements, source_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        [id, kind, n, l.line_key, l.label.slice(0, 255), JSON.stringify(l.amounts), l.movements ? JSON.stringify(l.movements) : null, l.source_type],
+      );
     }
     return { columns: columns.length, lines: rows.length, dropped };
   }
@@ -680,83 +794,12 @@ export class StatementsService implements JournalHooks {
     return results;
   }
 
-  /**
-   * A trial balance: a header with Debit and Credit columns, beside an account code and/or name, optionally a period and a
-   * currency. Each account becomes a line holding debit less credit for each period. Null when the table is not one.
-   */
-  private async readTrialBalance(table: string[][], entity: any, sheetName?: string, kindCode?: string) {
-    if (sheetName && /^(recurring[_\s]*journals?|bank[_\s]*transactions?|journal[_\s]*entries|general[_\s]*ledger|ap[_\s]*invoices?|ar[_\s]*invoices?|purchase[_\s]*orders?|sales[_\s]*register|fixed[_\s]*assets?|inventory|expenses?|tax[_\s]*register|payroll|debt[_\s]*schedule|budget|capex[_\s]*projects?|project[_\s]*accounting|payments?|audit[_\s]*evidence|close[_\s]*checklist|data[_\s]*dictionary|start[_\s]*here|company[_\s]*profile)/i.test(sheetName)) {
-      return null;
-    }
-    const isExplicitTb = sheetName ? (/(^|[^a-zA-Z0-9])(trial[_\s]*balance|tb)([^a-zA-Z0-9]|$)/i.test(sheetName) || /trial[_\s]*balance/i.test(sheetName)) : false;
-    if (sheetName && !isExplicitTb && kindCode !== TRIAL_BALANCE) return null;
-
-    const norm = (s: string) => (s ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-    const headerRow = table.slice(0, 15).findIndex((r) => {
-      const cells = r.map((c) => norm(c));
-      const hasDebit = cells.some((c) => c.includes('debit') || c.split(' ').includes('dr'));
-      const hasCredit = cells.some((c) => c.includes('credit') || c.split(' ').includes('cr'));
-      return hasDebit && hasCredit;
-    });
-    if (headerRow < 0) return null;
-
-    const header = table[headerRow].map((h) => norm(h));
-    const find = (matcher: (h: string) => boolean, not: number[] = []) => header.findIndex((h, i) => !not.includes(i) && matcher(h));
-
-    let debit = find((h) => h.includes('closing') && (h.includes('debit') || h.split(' ').includes('dr')));
-    if (debit < 0) debit = find((h) => !h.includes('opening') && !h.includes('movement') && (h.includes('debit') || h.split(' ').includes('dr')));
-    if (debit < 0) debit = find((h) => h.includes('debit') || h.split(' ').includes('dr'));
-
-    let credit = find((h) => h.includes('closing') && (h.includes('credit') || h.split(' ').includes('cr')), [debit]);
-    if (credit < 0) credit = find((h) => !h.includes('opening') && !h.includes('movement') && (h.includes('credit') || h.split(' ').includes('cr')), [debit]);
-    if (credit < 0) credit = find((h) => h.includes('credit') || h.split(' ').includes('cr'), [debit]);
-
-    const code = find((h) => h.includes('account code') || h.includes('acct code') || h.split(' ').includes('code') || h.includes('a c') || h.includes('account no') || h.includes('number'), [debit, credit]);
-    const name = find((h) => h.includes('account name') || h.includes('particular') || h.includes('description') || h.includes('ledger') || h.split(' ').includes('name') || h.includes('head'), [debit, credit, code]);
-
-    let period = find((h) => h.includes('period end') || h.includes('as of date') || h.includes('as at date'));
-    if (period < 0) period = find((h) => !h.includes('start') && (h.includes('fiscal period') || h.includes('period') || h.includes('date') || h.includes('fy')), [debit, credit, code, name]);
-
-    const currency = find((h) => h.includes('currency') || h.includes('ccy') || h.includes('curr'), [debit, credit, code, name, period]);
-    if ((code < 0 && name < 0) || debit < 0 || credit < 0) return null;
-
-    const rows = table.slice(headerRow + 1).map((r) => ({
-      label: [code >= 0 ? (r[code] ?? '').trim() : '', name >= 0 ? (r[name] ?? '').trim() : ''].filter(Boolean).join(' '),
-      debit: readAmount(r[debit] ?? '') ?? '0', credit: readAmount(r[credit] ?? '') ?? '0',
-      period: period >= 0 ? (r[period] ?? '').trim() : '', currency: currency >= 0 ? (r[currency] ?? '').trim().toUpperCase() : '',
-    })).filter((r) => r.label && !/^total\b/i.test(r.label) && !/^\S+\s+total\b/i.test(r.label));
-    const foreign = [...new Set(rows.map((r) => r.currency).filter((c) => c && c !== entity.functional_currency))];
-    if (foreign.length) {
-      throw new UnprocessableEntityException(
-        `This trial balance is in ${foreign.join(', ')}, but ${entity.name} keeps its books in ${entity.functional_currency}. Upload it to a company that reports in ${foreign.join(', ')}, or convert the figures to ${entity.functional_currency} first.`,
-      );
-    }
-    const periods = [...new Set(rows.map((r) => r.period))];
-    const headings = periods.map((p) => {
-      const pEnd = p ? readPeriodEnd(p, entity.fiscal_year_start_month) : null;
-      return { heading: (p || 'Trial balance').slice(0, 64), period_end: pEnd ?? (/^\d{4}-\d{2}-\d{2}$/.test(p) ? p : null) };
-    });
-    const { nets } = await this.calc.call('/v1/statements/net-debits', { pairs: rows.map((r) => ({ debit: r.debit, credit: r.credit })) });
-    const byLabel = new Map<string, (string | null)[]>();
-    rows.forEach((r, i) => {
-      const amounts = byLabel.get(r.label) ?? periods.map(() => null);
-      const col = periods.indexOf(r.period);
-      if (amounts[col] !== null) throw new UnprocessableEntityException(`"${r.label}" appears twice for ${r.period || 'the same period'}. Give each account one line per period.`);
-      amounts[col] = nets[i];
-      byLabel.set(r.label, amounts);
-    });
-    const check = await this.calc.call('/v1/platform/balance-check', {
-      groups: periods.map((p) => ({ key: p || 'all', debits: rows.filter((r) => r.period === p).map((r) => r.debit), credits: rows.filter((r) => r.period === p).map((r) => r.credit) })),
-    });
-    return { headings, lines: [...byLabel.entries()].map(([label, amounts]) => ({ label, amounts })), balanced: check.groups.every((g: any) => g.balanced) };
-  }
-
   /** The upload with each line's treatment: what the client chose before, else a subtotal guess, else an account of the same name. */
   async get(actor: Actor, id: string): Promise<any> {
     const upload = await this.load(actor, id);
     const [columns, lines, maps, patterns, accounts, journals] = await Promise.all([
       this.db.query('SELECT kind_code, column_no, heading, period_end FROM statement_import_columns WHERE import_id = ? ORDER BY kind_code, column_no', [id]),
-      this.db.query('SELECT kind_code, line_no, line_key, label, amounts FROM statement_import_lines WHERE import_id = ? ORDER BY kind_code, line_no', [id]),
+      this.db.query('SELECT kind_code, line_no, line_key, label, amounts, movements, source_type FROM statement_import_lines WHERE import_id = ? ORDER BY kind_code, line_no', [id]),
       this.db.query(`SELECT m.kind_code, m.line_key, m.treatment, m.account_id, m.method_code, m.review_status, mm.label AS method_label, mm.confidence
          FROM statement_line_maps m JOIN mapping_methods mm ON mm.code = m.method_code WHERE m.entity_id = ?`, [upload.entity_id]),
       this.db.query('SELECT pattern FROM statement_total_patterns'),
@@ -766,7 +809,7 @@ export class StatementsService implements JournalHooks {
     const kinds = await this.db.query('SELECT code, statement FROM statement_kinds');
     const statementOf = (kind: string) => kinds.find((k) => k.code === kind)?.statement ?? null;
     return {
-      ...upload, expenses_negative: Boolean(upload.expenses_negative),
+      ...upload, expenses_negative: Boolean(upload.expenses_negative), validation: upload.validation ? JSON.parse(upload.validation) : null,
       columns: columns.map((c) => ({ ...c, period_end: c.period_end ? toIso(c.period_end) : null })),
       journals, approval_required: await this.approvalRequired(actor),
       lines: lines.map((l) => {
@@ -783,6 +826,7 @@ export class StatementsService implements JournalHooks {
         }
         return {
           kind_code: l.kind_code, line_no: l.line_no, line_key: l.line_key, label: l.label, amounts: JSON.parse(l.amounts), treatment, account_id: accountId, remembered: Boolean(saved),
+          movements: l.movements ? JSON.parse(l.movements) : null, source_type: l.source_type ?? null,
           method_code: saved?.method_code ?? null, method_label: saved?.method_label ?? null, confidence: saved?.confidence ?? null,
           review_status: saved?.review_status ?? null,
         };
@@ -840,10 +884,10 @@ export class StatementsService implements JournalHooks {
     const kinds = await this.db.query('SELECT code, label, statement FROM statement_kinds');
     if (!upload.lines.length) problems.push('Add at least one statement.');
     const accountRows = await this.db.query(
-      `SELECT a.id, a.code, a.name, s.statement, s.normal_side, s.code = 'CASH' AS is_cash FROM accounts a JOIN account_subtypes s ON s.code = a.subtype WHERE a.tenant_id = ?`, [actor.tenantId],
+      `SELECT a.id, a.code, a.name, a.subtype, s.statement, s.normal_side, s.code = 'CASH' AS is_cash FROM accounts a JOIN account_subtypes s ON s.code = a.subtype WHERE a.tenant_id = ?`, [actor.tenantId],
     );
     const account = new Map(accountRows.map((a) => [a.id as string, a]));
-    const values: { account_id: string; period_end: string; amount: string; debit_positive: boolean }[] = [];
+    const values: { account_id: string; period_end: string; amount: string; debit_positive: boolean; balance?: string }[] = [];
     const cashChecks = new Map<string, number>();
     const cashStated: { period_end: string; stated: string }[] = [];
     for (const line of upload.lines) {
@@ -867,7 +911,11 @@ export class StatementsService implements JournalHooks {
         const end = cols.find((c: any) => c.column_no === n)?.period_end;
         if (amount === null) return;
         if (!end) return;
-        values.push({ account_id: target.id, period_end: end, amount, debit_positive: kind.statement === 'TB' });
+        // A trial balance gives an income or expense account's balance to date; what posts for the period is its movement
+        // (the period's debits less credits) where the file states it, so profit is right whether or not the books close
+        // it into retained earnings at the year end. The closing balance still counts in the check that debits equal credits.
+        const movement = kind.statement === 'TB' && target.statement === 'PL' ? line.movements?.[n] ?? null : null;
+        values.push({ account_id: target.id, period_end: end, amount: movement ?? amount, debit_positive: kind.statement === 'TB', ...(movement !== null ? { balance: amount } : {}) });
       });
     }
     for (const c of upload.columns) {
@@ -968,8 +1016,50 @@ export class StatementsService implements JournalHooks {
         problems.push(`${c.code} ${d.name} fails for ${p.period_end}: ${c.note ?? `expected ${c.expected}, found ${c.actual}, a difference of ${c.difference}`}. ${d.resolution ?? ''}`.trim());
       }
     }
+    // What reading the file found: problems that stop posting (another currency, an account twice in a period), and
+    // warnings a person should see but that do not stop it. Nothing is ever added to make a trial balance balance.
+    const validation = upload.validation;
+    for (const e of validation?.errors ?? []) problems.push(e);
+    const warnings: string[] = [...(validation?.warnings ?? [])];
+    const classifier = await accountClassifier(this.db);
+    const abnormal: string[] = [];
+    const misfiled: string[] = [];
+    const kindDiffers: string[] = [];
+    const subtypeLabel = new Map((await this.db.query('SELECT code, label FROM account_subtypes')).map((s: any) => [s.code as string, s.label as string]));
+    for (const line of upload.lines.filter((l: any) => l.source_type)) {
+      const classCode = classifier.classOf(line.source_type);
+      const side = classifier.balanceSide(classCode);
+      const n = line.amounts.map((a: string | null, i: number) => (a === null ? -1 : i)).filter((i: number) => i >= 0).pop();
+      const last = n === undefined ? null : Number(line.amounts[n]);
+      if (side && last !== null && ((side === 'DEBIT' && last < 0) || (side === 'CREDIT' && last > 0))) abnormal.push(`${line.label} (${line.source_type}, ${last < 0 ? 'credit' : 'debit'} balance)`);
+      const target = line.treatment === 'ACCOUNT' ? account.get(line.account_id) : null;
+      const allowed = classifier.subtypesOf(classCode);
+      if (target && allowed && !allowed.has(target.subtype)) misfiled.push(`${line.label} is ${line.source_type} in the file but mapped to ${target.code} ${target.name}`);
+      // The account is of the right class but its kind contradicts the wording (cost of goods sold kept as an operating
+      // expense): the company's chart decides, but a person should know, since gross profit or EBITDA would move.
+      const said = target && allowed?.has(target.subtype) ? classifier.classify(splitCode(line.label).name, line.source_type) : null;
+      if (target && said?.phrase && said.subtype !== target.subtype) {
+        kindDiffers.push(`${line.label} → ${target.code} ${target.name} is filed as ${subtypeLabel.get(target.subtype) ?? target.subtype}, but its name says ${subtypeLabel.get(said.subtype) ?? said.subtype}`);
+      }
+    }
+    if (kindDiffers.length) warnings.push(`${kindDiffers.length} account(s) in the chart are of a different kind than their names suggest: ${kindDiffers.slice(0, 5).join('; ')}. Reclassify them under Chart of Accounts if that is wrong (only possible before anything posts to them).`);
+    if (abnormal.length) warnings.push(`${abnormal.length} account(s) have a balance on the unusual side for their type at the latest period: ${abnormal.slice(0, 5).join('; ')}.`);
+    if (misfiled.length) warnings.push(`${misfiled.length} line(s) are mapped to an account of another class than the file states: ${misfiled.slice(0, 5).join('; ')}.`);
+    const dated = upload.columns.filter((c: any) => c.period_end).map((c: any) => c.period_end).sort();
+    const summary = {
+      file: upload.source_file ?? null, sheet: validation?.sheet ?? null,
+      lines: upload.lines.length,
+      mapped: upload.lines.filter((l: any) => l.treatment === 'ACCOUNT' && l.review_status !== 'PENDING_REVIEW').length,
+      ignored: upload.lines.filter((l: any) => l.treatment && l.treatment !== 'ACCOUNT' && l.review_status !== 'PENDING_REVIEW').length,
+      to_review: upload.lines.filter((l: any) => l.review_status === 'PENDING_REVIEW').length,
+      unmapped: upload.lines.filter((l: any) => !l.treatment).length,
+      periods: new Set(dated).size, undated: upload.columns.length - dated.length, first_period: dated[0] ?? null, last_period: dated[dated.length - 1] ?? null,
+      frequency: upload.frequency_code, currency: validation?.currency ?? entity.functional_currency,
+      latest: validation?.periods?.length ? validation.periods[validation.periods.length - 1] : null,
+      balanced_periods: validation?.periods ? validation.periods.filter((p: any) => p.balanced).length : null,
+    };
     return {
-      problems, fiscal_year_fix: fiscalYearFix, currency: entity.functional_currency, nothing_to_post: plan.nothing_to_post,
+      problems, warnings, summary, validation, fiscal_year_fix: fiscalYearFix, currency: entity.functional_currency, nothing_to_post: plan.nothing_to_post,
       checks: checkDefinitions.map((d) => ({ ...d, is_implemented: Boolean(d.is_implemented) })),
       periods: plan.periods.map((p: any) => ({ ...p, lines: p.lines.map((l: any) => ({ ...l, account: label(l.account_id) })) })),
     };
@@ -978,8 +1068,20 @@ export class StatementsService implements JournalHooks {
   /** Each period becomes one journal for approval, so the normal maker-checker rule applies to uploaded figures too. */
   async submit(actor: Actor, id: string, forApproval = true) {
     const upload = await this.editable(actor, id);
-    const pending = await this.db.query(`SELECT j.id FROM statement_import_journals x JOIN journals j ON j.id = x.journal_id WHERE x.import_id = ? AND j.status NOT IN ('REJECTED')`, [id]);
-    if (pending.length) throw new ConflictException('Some journals from the last submission are still open. Reject them first.');
+    const linked = await this.db.query(`SELECT j.id, j.status FROM statement_import_journals x JOIN journals j ON j.id = x.journal_id WHERE x.import_id = ?`, [id]);
+    if (linked.some((j) => j.status === 'PENDING_APPROVAL')) throw new ConflictException('Some journals from the last submission are still waiting for approval. Approve or reject them first.');
+    // An earlier attempt that stopped part way left drafts: they never reached the ledger, so they are discarded and the
+    // plan, which compares with what the ledger holds, posts only what is still missing.
+    const drafts = linked.filter((j) => j.status === 'DRAFT');
+    if (drafts.length) {
+      await this.db.tx(async (tx) => {
+        for (const j of drafts) {
+          await tx.run('DELETE FROM statement_import_journals WHERE journal_id = ?', [j.id]);
+          await this.journals.discard(tx, actor, j.id);
+        }
+        await audit(tx, actor, 'statements.retry_discarded_drafts', 'statement_import', id, { journals: drafts.length });
+      });
+    }
     const plan = await this.preview(actor, id);
     if (plan.problems.length) throw new UnprocessableEntityException(plan.problems[0]);
     if (plan.nothing_to_post) throw new ConflictException('The ledger already holds these figures, so there is nothing to post.');

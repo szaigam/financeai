@@ -51,7 +51,7 @@ export function MissingGuide({ explanation }: { explanation: any }) {
     <div className="space-y-2 text-[13px]">
       {explanation.reason && <p>{explanation.reason}</p>}
       {explanation.assumption && <p>Assumes: {explanation.assumption}</p>}
-      {explanation.missing_inputs?.length > 0 && <p>Missing: <span className="font-mono">{explanation.missing_inputs.join(', ')}</span></p>}
+      {explanation.missing_inputs?.length > 0 && <p>Missing: <span className="font-medium">{explanation.missing_inputs.map((k: string) => k.replace(/^comparative\.(.*)$/, '$1 last period').replace(/_pct$/, ' %').replace(/_/g, ' ')).join(', ')}</span></p>}
       {sources.length > 0 && <p className="text-ink-2">Comes from: {[...new Set(sources)].join('; ')}</p>}
       {explanation.affected_calculations?.length > 0 && <p className="text-ink-2">Also holds up: {explanation.affected_calculations.length} other figure(s)</p>}
       {explanation.recommended_action && <p className="font-medium">{explanation.recommended_action}</p>}
@@ -118,9 +118,9 @@ export function FormulaDetailDrawer({ metric, periodId, onClose }: { metric: Met
  * engine with its unit, status, formula, previous period, change (worked out by the engine) and trend. A card opens the
  * formula drawer. Nothing is calculated in the browser.
  */
-export function MetricCards({ metrics = [], module, title, columns = 'xl:grid-cols-4', lowerIsBetter = [] }: {
+export function MetricCards({ metrics = [], module, title, lowerIsBetter = [] }: {
   /** The metrics to show, or the menu page whose configured metrics (module_metrics) to show. */
-  metrics?: string[]; module?: string; title?: string; columns?: string; lowerIsBetter?: string[];
+  metrics?: string[]; module?: string; title?: string; /** Kept for callers; every KPI row now uses the standard layout (kpi-grid). */ columns?: string; lowerIsBetter?: string[];
 }) {
   const { entity, period, can } = useWorkspace();
   const client = useQueryClient();
@@ -135,7 +135,7 @@ export function MetricCards({ metrics = [], module, title, columns = 'xl:grid-co
   });
   if (!period) return null;
   if (data.error) return <Card><ErrorState error={data.error} onRetry={() => data.refetch()} /></Card>;
-  if (!data.data) return module ? null : <div className={`grid grid-cols-1 gap-3 sm:grid-cols-2 ${columns}`}>{metrics.map((m) => <div key={m} className="skeleton h-32" />)}</div>;
+  if (!data.data) return module ? null : <div className="kpi-grid">{metrics.map((m) => <div key={m} className="skeleton h-32" />)}</div>;
   const rows = module ? data.data.metrics : metrics.map((m) => data.data!.metrics.find((x) => x.metric === m)).filter((x): x is Metric => Boolean(x));
   if (module && !rows.length) return null;
   const notRun = rows.length > 0 && rows.every((r) => r.status === 'NOT_CALCULATED');
@@ -152,7 +152,7 @@ export function MetricCards({ metrics = [], module, title, columns = 'xl:grid-co
           </div>
         </Card>
       ) : (
-        <div className={`grid grid-cols-1 gap-3 sm:grid-cols-2 ${columns}`}>
+        <div className="kpi-grid">
           {rows.map((m) => (
             <FinancialKpiCard
               key={m.metric} id={m.metric} title={m.name} value={m.value}

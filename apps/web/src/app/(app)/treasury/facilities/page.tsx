@@ -168,7 +168,7 @@ export default function FacilitiesPage() {
                   ))}</tbody>
                 </table>
               </div>
-            ) : <EmptyState title="No facilities yet">Add one to track drawdowns, repayments and interest.</EmptyState>}
+            ) : <EmptyState title="No facilities yet" requires="treasury.manage">Add one to track drawdowns, repayments and interest.</EmptyState>}
           </Card>
           {d.rows.length > 0 && (
             <Card title="Maturity ladder" className="mt-4">

@@ -7,6 +7,7 @@ import {
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { GaugeChart, WaterfallChart } from '@/components/charts';
+import { ChartEmptyState } from '@/components/charts/chart-toolbar';
 import { Panel } from '@/components/finance';
 import { Card, EmptyState, ErrorState, Money, Skeleton } from '@/components/ui';
 import { api } from '@/lib/api';
@@ -503,7 +504,10 @@ export function FinancialRatiosDashboard({
 
             {/* Profitability Waterfall */}
             <Panel title="Profitability Value Bridge (Waterfall)" icon={Coins} info="Retention of top-line revenue into operating and net bottom-line earnings.">
-              <div className="h-[280px] w-full">
+              <div className="min-h-[280px] w-full">
+                {['revenue', 'cogs', 'gross_profit', 'opex', 'ebitda', 'depreciation', 'net_income'].some((k) => measures[k] === null || measures[k] === undefined || measures[k] === '') ? (
+                  <ChartEmptyState height={280}>The bridge needs revenue, cost of sales, operating expenses, depreciation and net profit for this period</ChartEmptyState>
+                ) : (
                 <WaterfallChart
                   title="Revenue to Net Income Cascade"
                   data={[
@@ -518,6 +522,7 @@ export function FinancialRatiosDashboard({
                   currency={entity.functional_currency}
                   height={280}
                 />
+                )}
               </div>
             </Panel>
           </div>

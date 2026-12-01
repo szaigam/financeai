@@ -1,5 +1,6 @@
 import { inflateRawSync } from 'node:zlib';
 import { parseCsv } from '../platform/files.js';
+import { readXlsSheets } from './xls.js';
 
 const MAX_ENTRY_BYTES = 50_000_000;
 
@@ -117,15 +118,24 @@ export function normaliseNumbers(rows: string[][], f: CsvFormat): string[][] {
   }));
 }
 
-/** Every table in a file: each sheet of a workbook, or the one table of a CSV. */
+/** Every table in a file: each sheet of a workbook (.xlsx or the older .xls), or the one table of a CSV. */
 export function readSheets(fileName: string, content: string, encoding: 'text' | 'base64', csv?: CsvFormat): ParsedSheet[] {
-  if (/\.xlsx$/i.test(fileName)) return readXlsxSheets(Buffer.from(content, encoding === 'base64' ? 'base64' : 'utf8'));
-  return [{ name: fileName.replace(/\.[^.]+$/, ''), rows: readTable(fileName, content, encoding, csv), hidden: false }];
+  const name = fileName.replace(/\.[^.]+$/, '');
+  const bytes = () => Buffer.from(content, encoding === 'base64' ? 'base64' : 'utf8');
+  if (/\.xlsx$/i.test(fileName)) return readXlsxSheets(bytes());
+  if (/\.xls$/i.test(fileName)) {
+    const read = readXlsSheets(bytes(), name);
+    if (read === 'xlsx') return readXlsxSheets(bytes());
+    if (read !== 'text') return read;
+    // Delimited text saved with an .xls name, usually tab separated.
+    const text = bytes().toString('utf8');
+    return [{ name, rows: parseCsv(text, csv?.delimiter ?? (text.includes('\t') ? '\t' : ',')), hidden: false }];
+  }
+  return [{ name, rows: readTable(fileName, content, encoding, csv), hidden: false }];
 }
 
 export function readTable(fileName: string, content: string, encoding: 'text' | 'base64', csv?: CsvFormat): string[][] {
-  if (/\.xlsx$/i.test(fileName)) return readXlsx(Buffer.from(content, encoding === 'base64' ? 'base64' : 'utf8'));
-  if (/\.xls$/i.test(fileName)) throw new Error('Save the workbook as .xlsx or .csv first. The older .xls format is not read.');
+  if (/\.xlsx?$/i.test(fileName)) return readSheets(fileName, content, encoding, csv)[0].rows;
   const rows = parseCsv(encoding === 'base64' ? Buffer.from(content, 'base64').toString('utf8') : content, csv?.delimiter ?? ',');
   return csv ? normaliseNumbers(rows, csv) : rows;
 }
@@ -201,13 +211,27 @@ export function readPeriodEnd(heading: string, fiscalStartMonth: number, dateFor
     const year = m[2].length === 2 ? 2000 + Number(m[2]) : Number(m[2]);
     return monthEnd(year, MONTHS.indexOf(m[1]) + 1);
   }
-  m = h.match(/^(?:fy|year|year ended|ye)?\s*'?(\d{4}|\d{2})$/);
+  const endMonth = fiscalStartMonth === 1 ? 12 : fiscalStartMonth - 1;
+  // A financial year written as a range (FY2021-22, 2021-2022, FY 21-22) ends in its second year, unless the year runs
+  // January to December, when the range can only mean the first year.
+  m = h.match(/^(?:fy|f\.y\.?|financial\s+year|fiscal\s+year|year)?\s*'?(\d{4}|\d{2})\s*[-–/]\s*'?(\d{4}|\d{2})$/);
+  if (m) {
+    const first = m[1].length === 2 ? 2000 + Number(m[1]) : Number(m[1]);
+    const second = m[2].length === 2 ? Math.floor(first / 100) * 100 + Number(m[2]) : Number(m[2]);
+    if (second !== first + 1 || !plausibleYear(first)) return null;
+    return monthEnd(fiscalStartMonth === 1 ? first : second, endMonth);
+  }
+  // A year alone is the financial year ending in it. Only years a set of books can cover count, so an account code such
+  // as 1001 is never a year; two digits need a prefix (FY22, '22), since a bare 22 is as likely a code or a count.
+  m = h.match(/^(?:(?:fy|year|year ended|ye)\s*'?|')(\d{2})$/) ?? h.match(/^(?:fy|year|year ended|ye)?\s*'?(\d{4})$/);
   if (m) {
     const year = m[1].length === 2 ? 2000 + Number(m[1]) : Number(m[1]);
-    const endMonth = fiscalStartMonth === 1 ? 12 : fiscalStartMonth - 1;
-    return monthEnd(year, endMonth);
+    return plausibleYear(year) ? monthEnd(year, endMonth) : null;
   }
   return null;
 }
+
+/** A year that books can be kept for: an account code (1001, 4000) is outside it. */
+const plausibleYear = (y: number) => y >= 1950 && y <= 2150;
 
 export const lineKey = (label: string) => label.trim().toLowerCase().replace(/\s+/g, ' ').slice(0, 160);

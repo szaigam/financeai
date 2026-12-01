@@ -2,10 +2,12 @@
 
 import React, { useMemo } from 'react';
 import type { EChartsOption } from 'echarts';
+import { ChartEmptyState } from './chart-toolbar';
 import { EChartBase, FINAI_THEME } from './echart-base';
 
 interface GaugeChartProps {
-  value: number; // 0 to 100
+  /** 0 to 100; null when the score could not be worked out, which shows as missing rather than a needle at zero. */
+  value: number | null;
   title?: string;
   subtitle?: string;
   height?: number;
@@ -95,7 +97,7 @@ export function GaugeChart({
           },
           data: [
             {
-              value: Number(value || 0),
+              value: Number(value ?? 0),
               name: 'Health Score',
             },
           ],
@@ -104,5 +106,6 @@ export function GaugeChart({
     };
   }, [value, title, subtitle]);
 
+  if (value === null || value === undefined || Number.isNaN(Number(value))) return <div className={className}><ChartEmptyState height={height}>No score for this period</ChartEmptyState></div>;
   return <EChartBase option={chartOption} height={height} className={className} />;
 }

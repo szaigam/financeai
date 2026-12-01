@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { type Actor } from '../../auth/auth.js';
 import { CalcClient } from '../../calc.js';
 import { DB, type Db, timestamp } from '../../db/db.js';
-import { ledgerBalances } from '../../ledger/balances.js';
+import { flowMonths, ledgerBalances } from '../../ledger/balances.js';
 import { audit, loadEntity } from '../../ledger/entities.js';
 
 const EXPRESSION_SPEC_SCHEMA = z.record(z.string(), z.unknown());
@@ -670,12 +670,23 @@ export class FinancialInputService {
       current: await rowsFor(period.start_date, period.end_date),
       comparative: withComparative ? await rowsFor(comparativePeriod.start_date, comparativePeriod.end_date) : null,
     });
-    const inputs: Record<string, string | null> = { ...extracted.values };
+    // What the period's movements cover. A ratio that sets a flow (revenue, profit, EBITDA) against a balance annualises the
+    // flow by 12 ÷ period_months, and the days ratios read that annual flow against days_in_year: a month read as a year
+    // put DSO twelve times too high and turnover twelve times too low. Months, not days, so February's 28 days do not
+    // make it look busier than March. period_days is kept for formulas that need the period's own day count.
+    const ymd = (d: unknown) => String(d).slice(0, 10);
+    const daysIn = (p: any) => String(Math.round((Date.parse(`${ymd(p.end_date)}T00:00:00Z`) - Date.parse(`${ymd(p.start_date)}T00:00:00Z`)) / 86_400_000) + 1);
+    // The months of trading the movements cover: an annual upload posted into the year's last month covers twelve.
+    const [periodMonths, comparativeMonths] = await Promise.all([
+      flowMonths(this.db, entity.id, ymd(period.start_date), ymd(period.end_date)),
+      withComparative ? flowMonths(this.db, entity.id, ymd(comparativePeriod.start_date), ymd(comparativePeriod.end_date)) : Promise.resolve(null),
+    ]);
+    const inputs: Record<string, string | null> = { ...extracted.values, period_days: daysIn(period), period_months: String(periodMonths) };
     const sourceReferences = extracted.refs;
     if (Number(repaidRows[0]?.records ?? 0) > 0) {
       inputs.principal_repaid = String(repaidRows[0].total);
     }
-    const comparativeInputs: Record<string, string | null> = extracted.comparative_values ?? {};
+    const comparativeInputs: Record<string, string | null> = { ...(extracted.comparative_values ?? {}), ...(withComparative ? { period_days: daysIn(comparativePeriod), period_months: String(comparativeMonths) } : {}) };
     if (extracted.principal_reduction_actual !== undefined) inputs.principal_reduction_actual = extracted.principal_reduction_actual;
 
     return {

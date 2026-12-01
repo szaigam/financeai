@@ -1,5 +1,6 @@
 'use client';
 
+import { chartValue } from '@/lib/chart-format';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowRight, BarChart3, Briefcase, CheckCircle2, ChevronLeft, ChevronRight, ClipboardCheck, Download, FileText, Filter, Handshake, Hourglass, Layers, LineChart,
@@ -210,9 +211,13 @@ function DealsPageContent() {
       {!period && <Card><EmptyState title="Choose a period">The pipeline is read as at the end of the period chosen at the top.</EmptyState></Card>}
       {period && (!deals.data || !options.data || !p) && !(deals.error || options.error || pipeline.error) && <Card><Skeleton rows={8} /></Card>}
 
-      {deals.data && options.data && p && (
+      {deals.data && options.data && p && !deals.data.length && (
+        <DealsStart view={view} stages={options.data.stages} onCreate={can('deals.manage') ? () => setAdding(true) : null} />
+      )}
+
+      {deals.data && options.data && p && deals.data.length > 0 && (
         <div className="space-y-4">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
+          <div className="kpi-grid">
             <Metric label="Total deals" icon={Layers} tint="bg-accent-soft text-accent" value={String(p.kpis.total.value)} change={<Change pct={p.kpis.total.change_pct} label="prior period" />} />
             <Metric label="Active pipeline" icon={Handshake} tint="bg-violet-soft text-violet" value={String(p.kpis.active.value)} sub={money.compact(Number(p.kpis.active.amount))} change={<Change pct={p.kpis.active.change_pct} label="prior period" />} />
             <Metric label="Closed and won" icon={CheckCircle2} tint="bg-positive-soft text-positive" value={String(p.kpis.won.value)} sub={money.compact(Number(p.kpis.won.amount))} change={<Change pct={p.kpis.won.change_pct} label="prior period" />} />
@@ -239,8 +244,8 @@ function DealsPageContent() {
               <Panel title="Deal Value Trend" icon={LineChart} info="At each month end: the value of open deals, and the value of deals won to date.">
                 <Chart labels={p.trend.map((t: any) => t.label)} height={200} summary="Pipeline value and won value by month end." format={money.compact}
                   series={[
-                    { name: 'Pipeline value', type: 'line', area: true, color: SERIES_COLORS[0], values: p.trend.map((t: any) => Number(t.pipeline_value)) },
-                    { name: 'Won value', type: 'line', color: SERIES_COLORS[1], dash: 'dashed', values: p.trend.map((t: any) => Number(t.won_value)) },
+                    { name: 'Pipeline value', type: 'line', area: true, color: SERIES_COLORS[0], values: p.trend.map((t: any) => chartValue(t.pipeline_value)) },
+                    { name: 'Won value', type: 'line', color: SERIES_COLORS[1], dash: 'dashed', values: p.trend.map((t: any) => chartValue(t.won_value)) },
                   ]}
                   tooltipValue={(s, i) => `${money.full(s === 0 ? p.trend[i].pipeline_value : p.trend[i].won_value)} ${p.currency}`} />
               </Panel>
@@ -255,7 +260,7 @@ function DealsPageContent() {
 
           <section>
             <h2 className="mb-2 flex items-center gap-1.5 text-[15px] font-semibold">Quick Actions</h2>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
+            <div className="kpi-grid">
               {can('deals.manage') && (
                 <button className="flex items-start gap-3 rounded-[14px] border border-line bg-surface p-4 text-start hover:border-accent" onClick={() => setAdding(true)}>
                   <span className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-violet-soft text-violet"><Plus size={18} aria-hidden /></span>
@@ -277,6 +282,55 @@ function DealsPageContent() {
       )}
       {adding && <NewDeal onClose={() => setAdding(false)} />}
     </>
+  );
+}
+
+/** What each view of the deal pages tracks, for the start screen. */
+const VIEW_TEXT: Record<string, { title: string; text: string }> = {
+  pipeline: { title: 'Build the deal pipeline', text: 'Every mandate, acquisition, divestment or capital raise is a deal. Each moves through the stages below; the board, conversion funnel, pipeline value and win rate are worked out from the deals and their stage history.' },
+  mna: { title: 'Track mergers and acquisitions', text: 'Acquisitions, mergers and divestments appear here with their target, indicative value and stage. Value each target with the DCF, comparable companies and precedent transaction tools, then model the combination in Merger Modelling.' },
+  closed: { title: 'Analyse completed transactions', text: 'Deals that close, win or lose, appear here with their final value, timeline and outcome, so win rates, time to close and realised values can be compared across transactions.' },
+};
+
+/**
+ * The deal pages with no deals yet: the stage flow every deal follows, what this view will show, and the first step. No
+ * empty chart or row of zeros stands in for figures that do not exist.
+ */
+function DealsStart({ view, stages, onCreate }: { view: string | null; stages: any[]; onCreate: (() => void) | null }) {
+  const text = VIEW_TEXT[view === 'mna' ? 'mna' : view === 'closed' ? 'closed' : 'pipeline'];
+  const ordered = [...stages].sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
+  return (
+    <div className="space-y-4">
+      <Card>
+        <div className="grid gap-6 p-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+          <div>
+            <h2 className="text-[17px] font-semibold text-ink">{text.title}</h2>
+            <p className="mt-1.5 max-w-2xl text-[13px] leading-relaxed text-ink-2">{text.text}</p>
+            <ol className="mt-5 flex flex-wrap items-center gap-2" aria-label="Deal stages">
+              {ordered.map((s, i) => (
+                <li key={s.code} className="flex items-center gap-2">
+                  <span className="rounded-full border border-line bg-subtle px-3 py-1 text-[12px] font-medium text-ink">{i + 1}. {s.label}</span>
+                  {i < ordered.length - 1 && <ArrowRight size={14} className="text-ink-3" aria-hidden />}
+                </li>
+              ))}
+            </ol>
+          </div>
+          <div className="rounded-[12px] border border-line bg-canvas p-4 text-[13px]">
+            <p className="font-semibold text-ink">First step</p>
+            {onCreate ? (
+              <>
+                <p className="mt-1 text-ink-2">Create the first deal: its name, client or target, type, indicative value and expected close.</p>
+                <button type="button" className="btn btn-primary mt-3" onClick={onCreate}><Plus size={15} aria-hidden /> Create deal</button>
+              </>
+            ) : (
+              <EmptyState title="No deals yet" requires="deals.manage">Deals are created by people with deal rights.</EmptyState>
+            )}
+            <p className="mt-4 border-t border-line pt-3 text-ink-2">Meanwhile, the company&apos;s own valuation baseline is ready from its posted figures.</p>
+            <Link href="/investment-banking/valuation" className="mt-2 inline-flex items-center gap-1 font-medium text-accent hover:underline">Open Valuation <ArrowRight size={13} aria-hidden /></Link>
+          </div>
+        </div>
+      </Card>
+    </div>
   );
 }
 

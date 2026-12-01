@@ -4,25 +4,41 @@ import { ArrowDownRight, ArrowUpRight, type LucideIcon, Minus } from 'lucide-rea
 import { type ReactNode, useCallback, useMemo } from 'react';
 import { Explain } from '@/components/ui';
 import { formatMoney } from '@/lib/api';
+import { compactAmount, headlineAmount, sparkScale } from '@/lib/chart-format';
 import { useWorkspace } from '@/lib/context';
 
 /** Building blocks shared by the overview pages: panels, KPI cards, change badges and money formatting. */
 
-export function Sparkline({ values, color = 'white' }: { values: (number | null)[]; color?: string }) {
+/**
+ * A small trend line under a KPI (FinancialSparkline): the shape of the figure over recent periods, with a soft fill and
+ * the figures' own range. A gap in the figures stays a gap; fewer than two figures draw nothing rather than a flat line.
+ */
+export function Sparkline({ values, color = 'white', height = 30 }: { values: (number | null)[]; color?: string; height?: number }) {
   const points = values.map((v, i) => [i, v] as const).filter(([, v]) => v !== null) as [number, number][];
   if (points.length < 2) return null;
   const ys = points.map(([, v]) => v);
-  const min = Math.min(...ys);
-  const span = Math.max(...ys) - min || 1;
+  const { lo: min, hi } = sparkScale(ys);
+  const span = hi - min;
   const w = 200;
-  const h = 30;
-  const d = points.map(([i, v], n) => `${n ? 'L' : 'M'}${((i / (values.length - 1)) * w).toFixed(1)},${(h - 3 - ((v - min) / span) * (h - 6)).toFixed(1)}`).join(' ');
+  const h = height;
+  const x = (i: number) => (i / Math.max(1, values.length - 1)) * w;
+  const y = (v: number) => h - 4 - ((v - min) / span) * (h - 8);
+  // Each run of figures without a gap is its own segment.
+  const runs: [number, number][][] = [];
+  values.forEach((v, i) => { if (v === null) return; if (i === 0 || values[i - 1] === null) runs.push([]); runs[runs.length - 1].push([i, v]); });
+  const line = runs.map((r) => r.map(([i, v], n) => `${n ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ')).join(' ');
+  const area = runs.filter((r) => r.length > 1).map((r) => `M${x(r[0][0]).toFixed(1)},${h} ${r.map(([i, v]) => `L${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ')} L${x(r[r.length - 1][0]).toFixed(1)},${h} Z`).join(' ');
   // Stretches to the card's width under the amount; the stroke keeps its thickness however wide it is drawn.
-  return <svg width="100%" height={h} viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" aria-hidden className="block"><path d={d} fill="none" stroke={color} strokeOpacity={0.9} strokeWidth={2} vectorEffect="non-scaling-stroke" strokeLinecap="round" strokeLinejoin="round" /></svg>;
+  return (
+    <svg width="100%" height={h} viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" aria-hidden className="block overflow-visible">
+      <path d={area} fill={color} fillOpacity={0.08} />
+      <path d={line} fill="none" stroke={color} strokeOpacity={0.9} strokeWidth={2} vectorEffect="non-scaling-stroke" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
 }
 
 /** Long amounts step down in size so they always fit on one line of a card. */
-export const amountSize = (text: string) => (text.length <= 12 ? 'text-[22px]' : text.length <= 16 ? 'text-[18px]' : 'text-[15px]');
+export const amountSize = (text: string) => (text.length <= 12 ? 'text-[26px]' : text.length <= 16 ? 'text-[22px]' : 'text-[18px]');
 
 /**
  * A percentage change against something named, as a badge. `goodWhenUp` false is for costs, where a rise is adverse,
@@ -79,16 +95,19 @@ export function useMenuItems(codes: string[]) {
     .filter((m) => m !== undefined);
 }
 
-/** Compact numbers for chart axes, full amounts in the company's minor units for everything read as a figure. */
+/**
+ * Short amounts for chart axes and headline figures in the company's currency (₹2.45Cr, ₹4.2L, $3.4M), and full amounts
+ * in its minor units for everything read as an exact figure.
+ */
 export function useMoney() {
   const { user, entity } = useWorkspace();
-  const compact = useMemo(() => new Intl.NumberFormat(user.locale, { notation: 'compact', maximumFractionDigits: 1 }), [user.locale]);
+  const opts = useMemo(() => ({ currency: entity.functional_currency, locale: user.locale }), [entity.functional_currency, user.locale]);
+  const compact = useCallback((v: number) => compactAmount(v, { ...opts, digits: 2 }), [opts]);
   const full = useCallback((v: string | null) => formatMoney(v, { locale: user.locale, minorUnits: entity.minor_units }), [user.locale, entity.minor_units]);
-  // A headline figure: exact below a million, compact above (391.04B), so large companies stay readable; the exact
-  // amount goes in the tooltip.
-  const headline = useMemo(() => new Intl.NumberFormat(user.locale, { notation: 'compact', maximumFractionDigits: 2 }), [user.locale]);
-  const kpi = useCallback((v: string | null) => (v === null ? 'Not available' : Math.abs(Number(v)) >= 1_000_000 ? headline.format(Number(v)) : full(v)), [headline, full]);
-  return { compact: (v: number) => compact.format(v), full, kpi };
+  // A headline figure as finance writes it (₹1,50,000, ₹15.50 L, ₹5.69 Cr, a negative as (₹5.69 Cr)); the exact amount
+  // goes in the tooltip.
+  const kpi = useCallback((v: string | null) => (v === null ? 'Not available' : headlineAmount(v, { ...opts, accounting: true })), [opts]);
+  return { compact, full, kpi };
 }
 
 /** A KPI card for any figure already formatted by the caller: a count, a multiple, a rate or a compact amount, with an optional chip and change. */
@@ -118,20 +137,18 @@ export function StatCard({ label, icon: Icon, tint, value, change, trend, explai
 }) {
   const { entity } = useWorkspace();
   const money = useMoney();
-  const text = value === null ? 'Not available' : `${money.full(value)}`;
-  // The currency is in the page's context line and in the title, so the amount keeps the whole width of the card.
+  // The headline is short (₹2.45Cr); the exact amount, its currency and how it is worked out are in the tooltip.
+  const text = money.kpi(value);
   return (
-    <div className="relative min-w-0 overflow-hidden rounded-[14px] border border-line bg-surface p-4 shadow-[0_1px_2px_rgba(23,43,77,0.04)]"
-      title={`${label}: ${value === null ? 'not available' : `${text} ${entity.functional_currency}`}${explain ? `. ${explain}` : ''}`}>
-      <div className="flex items-start gap-3">
-        <span className={`flex size-10 shrink-0 items-center justify-center rounded-[10px] ${tint}`}><Icon size={19} aria-hidden /></span>
-        <div className="min-w-0 flex-1">
-          <p className="text-[13px] font-medium text-ink-2">{label}</p>
-          <p className={`mt-0.5 whitespace-nowrap font-semibold tabular ${amountSize(text)}`}>{text}</p>
-          <div className="mt-1.5">{change}</div>
-        </div>
+    <div className="relative flex min-w-0 flex-col overflow-hidden rounded-[14px] border border-line bg-surface p-4 shadow-[0_1px_2px_rgba(23,43,77,0.04)]"
+      title={`${label}: ${value === null ? 'not available' : `${money.full(value)} ${entity.functional_currency}`}${explain ? `\n${explain}` : ''}`}>
+      <div className="flex items-start justify-between gap-3">
+        <p className="text-[13px] font-medium text-ink-2">{label}</p>
+        <span className={`flex size-8 shrink-0 items-center justify-center rounded-[9px] ${tint}`}><Icon size={16} aria-hidden /></span>
       </div>
-      {trend && <div className="mt-2 opacity-70"><Sparkline values={trend} color="var(--color-accent)" /></div>}
+      <p className={`mt-1 whitespace-nowrap font-semibold tracking-tight tabular text-ink ${amountSize(text)}`}>{text}</p>
+      <div className="mt-1.5">{change}</div>
+      {trend && trend.filter((v) => v !== null).length > 1 && <div className="mt-auto pt-3"><Sparkline values={trend} color="var(--color-accent)" height={48} /></div>}
     </div>
   );
 }

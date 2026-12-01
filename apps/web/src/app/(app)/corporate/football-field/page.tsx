@@ -1,5 +1,6 @@
 'use client';
 
+import { chartValue } from '@/lib/chart-format';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowDown, ArrowUp, BarChart3, Building2, Calculator, Check, Download, Gauge, HelpCircle, Info, Layers, Lightbulb, RotateCw, Ruler, Scale, SlidersHorizontal, Sparkles, Target, TrendingUp, Users, type LucideIcon,
@@ -11,6 +12,7 @@ import { Chart, SERIES_COLORS } from '@/components/chart';
 import { pct, RangeBar, Rows, signedPct, Takeaways, times } from '@/components/corporate/figures';
 import { Metric, Panel, useMoney } from '@/components/finance';
 import { Card, Drawer, EmptyState, ErrorState, Field, FormError, PageHeader, Skeleton, ToolbarSelect } from '@/components/ui';
+import { ValuationBaseline } from '@/components/corporate/valuation-baseline';
 import { api } from '@/lib/api';
 import { canonical } from '@/lib/routes';
 import { useWorkspace } from '@/lib/context';
@@ -124,14 +126,26 @@ function Summary() {
 
       {(summary.error || deals.error) && <Card><ErrorState error={summary.error ?? deals.error} onRetry={() => summary.refetch()} /></Card>}
       {!s && !summary.error && <Card><Skeleton rows={8} /></Card>}
+      {/* The company's own history first, so the page is never blank: the valuation methods below are read against it. */}
+      {!dealId && methods.length > 0 && <ValuationBaseline compact />}
       {s && !methods.length && (
-        <Card><EmptyState title="No valuation saved yet">Save a DCF, comparable companies or precedent transactions model{s.deal ? ' for this deal' : ''} and it appears here, weighted into one value.</EmptyState></Card>
+        <Card title="Blended valuation">
+          <EmptyState title="No valuation method saved yet">
+            The football field weights a DCF, comparable companies and precedent transactions into one range{s.deal ? ' for this deal' : ''}. Start with any one of them:
+          </EmptyState>
+          <div className="flex flex-wrap justify-center gap-2 pb-6">
+            {[['/investment-banking/dcf', 'DCF analysis'], ['/investment-banking/comparables', 'Comparable companies'], ['/investment-banking/precedents', 'Precedent transactions']].map(([href, label]) => (
+              <Link key={href} href={withDeal(href)} className="btn">{label}</Link>
+            ))}
+          </div>
+        </Card>
       )}
+      {s && !methods.length && !dealId && <div className="mt-5"><ValuationBaseline /></div>}
       {s?.blend_problem && <p role="alert" className="mb-4 rounded-card bg-warning-soft px-4 py-2 text-[13px] text-warning">{s.blend_problem} Set the weights again.</p>}
 
       {s && b && (
         <div className="space-y-4">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
+          <div className="kpi-grid">
             <Metric label="Enterprise Value (EV)" icon={Building2} tint="bg-blue-50 text-blue-600" value={money.compact(Number(b.blended.enterprise_value))} title={money.full(b.blended.enterprise_value)} />
             <Metric label="Equity Value" icon={Layers} tint="bg-purple-50 text-purple-600" value={money.compact(Number(b.blended.equity_value))} title={money.full(b.blended.equity_value)} />
             <Metric label="EV / EBITDA" icon={TrendingUp} tint="bg-emerald-50 text-emerald-600" value={times(b.implied_multiples.ebitda)} />
@@ -152,7 +166,7 @@ function Summary() {
             >
               <div className="overflow-x-auto">
                 <table className="fin-table">
-                  <thead><tr><th>Methodology</th><th className="num">Enterprise Value (USD M)</th><th className="num">Equity Value (USD M)</th><th className="num">Weight</th><th className="num">Weighted EV (USD M)</th></tr></thead>
+                  <thead><tr><th>Methodology</th><th className="num">Enterprise Value ({entity.functional_currency})</th><th className="num">Equity Value ({entity.functional_currency})</th><th className="num">Weight</th><th className="num">Weighted EV ({entity.functional_currency})</th></tr></thead>
                   <tbody>
                     {methods.map((m) => (
                       <tr key={m.id}>
@@ -205,11 +219,11 @@ function Summary() {
             </ul>
           </Panel>
 
-          <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
             <Panel title="EV/EBITDA Multiple Comparison" icon={BarChart3} info="The blended value over the target's EBITDA, against the medians and average of the saved peer and transaction sets.">
               {comparison.length ? (
                 <Chart labels={comparison.map(([l]) => l)} height={220} format={(v) => `${v.toFixed(1)}x`} summary="Implied EV/EBITDA against peer and transaction multiples."
-                  series={[{ name: 'EV / EBITDA', type: 'bar', color: CHART_TOKENS.accent, values: comparison.map(([, v]) => Number(v)) }]} tooltipValue={(_, i) => times(comparison[i]![1])} />
+                  series={[{ name: 'EV / EBITDA', type: 'bar', color: CHART_TOKENS.accent, values: comparison.map(([, v]) => chartValue(v)) }]} tooltipValue={(_, i) => times(comparison[i]![1])} />
               ) : <EmptyState title="No multiples to compare">Enter the target's EBITDA in a comparable companies model.</EmptyState>}
             </Panel>
 
@@ -259,7 +273,7 @@ function Summary() {
               </div>
             </Panel>
 
-            <Panel title="Sensitivity Analysis – Enterprise Value (USD M)" icon={SlidersHorizontal} info="From the saved DCF: WACC down the side, terminal growth across the top. The centre is the DCF's own assumption.">
+            <Panel title={`Sensitivity Analysis – Enterprise Value (${entity.functional_currency})`} className="xl:col-span-2" icon={SlidersHorizontal} info="From the saved DCF: WACC down the side, terminal growth across the top. The centre is the DCF's own assumption.">
               {sensitivity ? (
                 <div className="overflow-x-auto">
                   <table className="fin-table text-[12px]">

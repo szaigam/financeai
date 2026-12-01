@@ -9,7 +9,9 @@
     "migrate": "tsc -p tsconfig.json && node --env-file-if-exists=../../.env dist/src/db/migrate.js",
     "keys:rotate": "tsc -p tsconfig.json --outDir dist-operator && node --env-file-if-exists=../../.env dist-operator/src/modules/platform/rotate-data-key.js",
     "operator:create": "tsc -p tsconfig.json --outDir dist-operator && node --env-file-if-exists=../../.env dist-operator/src/modules/platform/bootstrap-operator.js",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "tsc -p tsconfig.test.json && node --env-file-if-exists=../../.env --test --test-concurrency=1 dist-test/test/e2e.test.js \"dist-test/test/modules/*.test.js\"",
+    "perf:ledger": "tsc -p tsconfig.test.json && node --env-file-if-exists=../../.env dist-test/test/perf/ledger-scale.js"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.10.0",

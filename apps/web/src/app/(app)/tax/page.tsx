@@ -271,7 +271,7 @@ function Codes() {
       <Card>
         {query.isPending && <Skeleton />}
         {query.error && <ErrorState error={query.error} onRetry={() => query.refetch()} />}
-        {query.data?.length === 0 && <EmptyState title="No tax codes yet">Install a country pack or create a code.</EmptyState>}
+        {query.data?.length === 0 && <EmptyState title="No tax codes yet" requires="tax.manage">Install a country pack or create a code.</EmptyState>}
         {Boolean(query.data?.length) && (
           <div className="overflow-auto">
             <table className="fin-table">

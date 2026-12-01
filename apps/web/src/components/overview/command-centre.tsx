@@ -6,12 +6,12 @@ import {
   FileText, Gauge, Landmark, type LucideIcon, Minus, PieChart, Receipt, Scale, Sparkles, TrendingUp, Wallet, Waves,
 } from 'lucide-react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { type ReactNode, useCallback, useMemo, useState } from 'react';
 import { Chart, type ChartSeries, SERIES_COLORS } from '@/components/chart';
 import { Segmented, Sparkline, amountSize, useMenuItems, useMoney } from '@/components/finance';
 import { EmptyState, ErrorState, Explain, Skeleton } from '@/components/ui';
 import { api, formatDate } from '@/lib/api';
-import { useCompare } from '@/lib/compare';
 import { useWorkspace } from '@/lib/context';
 import { CHART_TOKENS, SEQUENTIAL_BLUE } from '@/lib/chart-theme';
 
@@ -40,12 +40,14 @@ export function Tile({ title, icon: Icon, note, info, actions, children, classNa
   return (
     <section className={`flex min-w-0 flex-col rounded-[14px] border border-line bg-surface shadow-[0_1px_2px_rgba(23,43,77,0.05)] ${className}`}>
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
-        <h2 className="flex min-w-0 items-center gap-2 text-[14px] font-semibold text-ink">
+        {/* The title is never cut short; a note (the date it is at, the range it covers) goes on its own line under it. */}
+        <div className="flex min-w-0 items-start gap-2">
           <span className="flex size-7 shrink-0 items-center justify-center rounded-[8px] bg-accent-soft text-accent"><Icon size={15} aria-hidden /></span>
-          <span className="truncate">{title}</span>
-          {note && <span className="whitespace-nowrap text-[12px] font-normal text-ink-2">{note}</span>}
-          {info && <Explain label={title}>{info}</Explain>}
-        </h2>
+          <div className="min-w-0">
+            <h2 className="flex items-center gap-1.5 text-[14px] font-semibold leading-snug text-ink">{title}{info && <Explain label={title}>{info}</Explain>}</h2>
+            {note && <p className="text-[12px] text-ink-2">{note}</p>}
+          </div>
+        </div>
         {actions}
       </header>
       <div className={`min-w-0 flex-1 ${bodyClass}`}>{children}</div>
@@ -70,7 +72,7 @@ function Delta({ pct, goodWhenUp = true, suffix = '%', label }: { pct: string | 
 }
 
 function Kpi({ label, icon: Icon, tint, value, pct, goodWhenUp, trend, trendColor, href, previousLabel }: {
-  label: string; icon: LucideIcon; tint: string; value: Num; pct: string | null; goodWhenUp: boolean; trend: (number | null)[];
+  label: string; icon: LucideIcon; tint: string; value: Num; pct: string | null; goodWhenUp: boolean | null; trend: (number | null)[];
   trendColor: string; href?: string; previousLabel: string;
 }) {
   const money = useMoney();
@@ -84,7 +86,7 @@ function Kpi({ label, icon: Icon, tint, value, pct, goodWhenUp, trend, trendColo
       </div>
       <p className={`mt-2 whitespace-nowrap font-bold tracking-tight tabular text-ink ${amountSize(text)}`} title={value == null ? undefined : `${money.full(value)} ${entity.functional_currency}`}>{text}</p>
       <div className="mt-1"><Delta pct={pct} goodWhenUp={goodWhenUp} label={previousLabel} /></div>
-      <div className="mt-2 h-[30px]"><Sparkline values={trend} color={trendColor} /></div>
+      <div className="mt-2 h-[48px]"><Sparkline values={trend} color={trendColor} height={48} /></div>
     </>
   );
   const cls = 'block min-w-0 rounded-[14px] border border-line bg-surface p-4 shadow-[0_1px_2px_rgba(23,43,77,0.05)] transition';
@@ -95,7 +97,9 @@ function Kpi({ label, icon: Icon, tint, value, pct, goodWhenUp, trend, trendColo
 }
 
 function TrendTile({ trend }: { trend: any }) {
-  const { entity } = useWorkspace();
+  const { entity, periods, setPeriodId } = useWorkspace();
+  const router = useRouter();
+  const route = useRoute();
   const money = useMoney();
   // Annual statements put each year's figures in its last month, so such a company starts on years.
   const annual = (trend?.monthly ?? []).some((m: any) => m.data_basis === 'ANNUAL_LUMP_SUM');
@@ -107,6 +111,15 @@ function TrendTile({ trend }: { trend: any }) {
   })), [rows]); // eslint-disable-line react-hooks/exhaustive-deps
   const labels = useMemo(() => rows.map((r) => r.label as string), [rows]);
   const tooltip = useCallback((s: number, i: number) => `${money.full(rows[i]?.[keys[s][1]] ?? null)} ${entity.functional_currency}`, [rows, money, entity.functional_currency]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Drill-down: a click on a month (or the last month of a quarter or year) opens the income statement for that period.
+  const drill = useCallback((i: number) => {
+    const end = rows[i]?.end ? String(rows[i].end).slice(0, 10) : null;
+    const target = end && periods.find((p) => String(p.start_date).slice(0, 10) <= end && end <= String(p.end_date).slice(0, 10));
+    const href = route('fs-income-statement');
+    if (!target || !href) return;
+    setPeriodId(target.id);
+    router.push(href);
+  }, [rows, periods, setPeriodId, router, route]);
   return (
     <Tile
       title="Revenue vs Expenses Trend" icon={BarChart3} note={`(${entity.functional_currency})`}
@@ -116,7 +129,7 @@ function TrendTile({ trend }: { trend: any }) {
       {annual && grain !== 'yearly' && (
         <p role="note" className="mb-2 rounded-[8px] bg-warning-soft px-3 py-1.5 text-[12px] text-warning">These figures come from annual statements, so each year sits in its last month; the months between hold no separate activity. Years show the movement.</p>
       )}
-      {rows.length ? <Chart labels={labels} series={series} height={260} summary={`Revenue, expenses and gross profit by ${grain.replace('ly', '')}.`} format={money.compact} tooltipValue={tooltip} />
+      {rows.length ? <Chart labels={labels} series={series} height={260} summary={`Revenue, expenses and gross profit by ${grain.replace('ly', '')}.`} format={money.compact} tooltipValue={tooltip} onSelect={drill} title="Revenue vs expenses trend" />
         : <EmptyState title="No months with postings yet" />}
     </Tile>
   );
@@ -199,7 +212,7 @@ function PositionTile({ bs, asOf, href }: { bs: any; asOf: string; href?: string
         {heads.map(([label, v, Icon, tint]) => (
           <div key={label} className="min-w-0 rounded-[10px] border border-line p-2.5">
             <span className={`flex size-6 items-center justify-center rounded-[6px] ${tint}`}><Icon size={13} aria-hidden /></span>
-            <p className="mt-1 truncate text-[11px] text-ink-2">{label}</p>
+            <p className="mt-1 text-[11px] leading-tight text-ink-2">{label}</p>
             <p className="whitespace-nowrap text-[12px] font-bold tabular tracking-tight" title={money.full(v ?? null)}>{money.full(v ?? null)}</p>
           </div>
         ))}
@@ -366,7 +379,7 @@ function RatiosTile({ ratios, href }: { ratios: any[]; href?: string }) {
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
           {picked.map((r: any) => (
             <div key={r.key} className="min-w-0 rounded-[10px] border border-line p-2.5" title={r.label}>
-              <p className="truncate text-[11.5px] text-ink-2">{r.label}</p>
+              <p className="text-[11.5px] leading-tight text-ink-2">{r.label}</p>
               <p className="text-[18px] font-bold tabular text-ink">{r.value === null ? 'n/a' : `${Number(r.value).toFixed(2)}${r.suffix ?? ''}`}</p>
               <Delta pct={r.change === null || r.change === undefined ? null : Number(r.change).toFixed(2)} suffix={r.suffix ?? ''} goodWhenUp={!r.lower_is_better} />
             </div>
@@ -497,11 +510,13 @@ function InsightsTile({ observations, previousLabel }: { observations: any[]; pr
   );
 }
 
-export function CommandCentre({ o, ops, observations, range }: { o: any; ops: any; observations: any[]; range: string }) {
-  const { period } = useWorkspace();
+/**
+ * Layer 1 of the executive dashboard: the one scorecard, at most eight figures, each from the overview engine (kpis) for
+ * the range the dashboard filter chooses (MTD, QTD, YTD). Ratios and margins are not repeated here; they have their own
+ * tiles and the Ratios page. Nothing else on the dashboard shows these figures as cards again.
+ */
+export function ExecutiveScorecard({ o }: { o: any }) {
   const route = useRoute();
-  // The API gives expenses for both periods but no change; the engine works it out (never from a zero base).
-  const expenseChange = useCompare([{ key: 'expenses', current: o.current?.expenses, previous: o.previous?.expenses }]).get('expenses');
   const months: any[] = o.trend?.monthly ?? [];
   // Figures from annual statements sit in one month a year; the sparklines then show financial years, not empty months.
   const annual = months.some((m) => m.data_basis === 'ANNUAL_LUMP_SUM');
@@ -511,19 +526,31 @@ export function CommandCentre({ o, ops, observations, range }: { o: any; ops: an
   const k = o.kpis ?? {};
   const statements = route('statements');
   const kpis: Parameters<typeof Kpi>[0][] = [
-    { label: 'Total Revenue', icon: Landmark, tint: 'bg-accent-soft text-accent', value: k.net_revenue?.value, pct: k.net_revenue?.change_pct ?? null, goodWhenUp: true, trend: series('revenue'), trendColor: CHART_TOKENS.positive, href: statements, previousLabel: prev },
-    { label: 'Total Expenses', icon: Receipt, tint: 'bg-negative-soft text-negative', value: o.current?.expenses, pct: expenseChange?.change_pct ?? null, goodWhenUp: false, trend: series('expenses'), trendColor: CHART_TOKENS.negative, href: statements, previousLabel: prev },
-    { label: 'Operating Profit (EBIT)', icon: BarChart3, tint: 'bg-accent-soft text-accent', value: k.ebit?.value, pct: k.ebit?.change_pct ?? null, goodWhenUp: true, trend: series('ebit'), trendColor: CHART_TOKENS.positive, href: statements, previousLabel: prev },
-    { label: 'Net Profit (PAT)', icon: Wallet, tint: 'bg-positive-soft text-positive', value: k.net_income?.value, pct: k.net_income?.change_pct ?? null, goodWhenUp: true, trend: series('net_income'), trendColor: CHART_TOKENS.positive, href: statements, previousLabel: prev },
-    { label: 'EBITDA', icon: TrendingUp, tint: 'bg-accent-soft text-accent', value: k.ebitda?.value, pct: k.ebitda?.change_pct ?? null, goodWhenUp: true, trend: series('ebitda'), trendColor: CHART_TOKENS.positive, href: statements, previousLabel: prev },
-    { label: 'Cash & Bank Balance', icon: Landmark, tint: 'bg-positive-soft text-positive', value: k.cash?.value, pct: k.cash?.change_pct ?? null, goodWhenUp: true, trend: series('cash'), trendColor: CHART_TOKENS.accent, href: route('bank-rec'), previousLabel: prev },
+    { label: 'Revenue', icon: Landmark, tint: 'bg-accent-soft text-accent', value: k.net_revenue?.value, pct: k.net_revenue?.change_pct ?? null, goodWhenUp: true, trend: series('revenue'), trendColor: CHART_TOKENS.accent, href: statements, previousLabel: prev },
+    { label: 'Gross Profit', icon: BarChart3, tint: 'bg-accent-soft text-accent', value: k.gross_profit?.value, pct: k.gross_profit?.change_pct ?? null, goodWhenUp: true, trend: series('gross_profit'), trendColor: CHART_TOKENS.accent, href: statements, previousLabel: prev },
+    { label: 'EBITDA', icon: TrendingUp, tint: 'bg-accent-soft text-accent', value: k.ebitda?.value, pct: k.ebitda?.change_pct ?? null, goodWhenUp: true, trend: series('ebitda'), trendColor: CHART_TOKENS.accent, href: statements, previousLabel: prev },
+    { label: 'Net Profit (PAT)', icon: Wallet, tint: 'bg-positive-soft text-positive', value: k.net_income?.value, pct: k.net_income?.change_pct ?? null, goodWhenUp: true, trend: series('net_income'), trendColor: CHART_TOKENS.positiveFill, href: statements, previousLabel: prev },
+    { label: 'Total Assets', icon: Building2, tint: 'bg-accent-soft text-accent', value: k.total_assets?.value, pct: k.total_assets?.change_pct ?? null, goodWhenUp: true, trend: series('total_assets'), trendColor: CHART_TOKENS.accent, href: statements, previousLabel: prev },
+    // Neither direction of total liabilities is good or bad in itself, so its change is shown without a verdict.
+    { label: 'Total Liabilities', icon: Scale, tint: 'bg-subtle text-ink-2', value: k.total_liabilities?.value, pct: k.total_liabilities?.change_pct ?? null, goodWhenUp: null, trend: series('total_liabilities'), trendColor: CHART_TOKENS.inkMuted, href: statements, previousLabel: prev },
+    { label: 'Cash & Bank Balance', icon: Coins, tint: 'bg-positive-soft text-positive', value: k.cash?.value, pct: k.cash?.change_pct ?? null, goodWhenUp: true, trend: series('cash'), trendColor: CHART_TOKENS.teal, href: route('bank-rec'), previousLabel: prev },
+    { label: 'Working Capital', icon: Waves, tint: 'bg-accent-soft text-accent', value: k.working_capital?.value, pct: k.working_capital?.change_pct ?? null, goodWhenUp: true, trend: series('working_capital'), trendColor: CHART_TOKENS.accent, href: route('working-capital'), previousLabel: prev },
   ];
+  return (
+    <section aria-label="Executive scorecard" className="kpi-grid">
+      {kpis.map((kp) => <Kpi key={kp.label} {...kp} />)}
+    </section>
+  );
+}
+
+export function CommandCentre({ o, ops, observations, range }: { o: any; ops: any; observations: any[]; range: string }) {
+  const { period } = useWorkspace();
+  const route = useRoute();
+  const prev = o.previous?.label ?? 'previous period';
+  const statements = route('statements');
 
   return (
     <div className="space-y-4">
-      <section aria-label="Key figures" className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
-        {kpis.map((kp) => <Kpi key={kp.label} {...kp} />)}
-      </section>
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
         <div className="xl:col-span-7"><TrendTile trend={o.trend} /></div>

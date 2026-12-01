@@ -30,6 +30,8 @@ class RangeData(BaseModel):
     start: str
     end: str
     days_in_year: int | None = None
+    # The months of trading the movements cover (twelve for each annual statement posted into one month).
+    flow_months: int | None = None
     data_basis: str = "ACTUAL_MOVEMENT"
     movements: list[AccountAmount]
     closing: list[AccountAmount]
@@ -150,15 +152,21 @@ def _measures(r: RangeData) -> dict[str, Decimal | None]:
     liquid_assets = cash + short_term_investments
     liquid_ratio = ratio(liquid_assets, current_liabilities)
 
-    if r.days_in_year and r.days_in_year > 0:
+    # Days in the range the revenue and COGS cover: a month is ~30, a quarter ~91. The company's day-count convention
+    # (365 or 360) replaces the count only for a full-year range; applying it to one month's revenue inflated DSO 12x.
+    try:
+        days = Decimal((date.fromisoformat(r.end) - date.fromisoformat(r.start)).days + 1)
+    except Exception:
+        days = Decimal(30)
+    if r.days_in_year and r.days_in_year > 0 and days >= 360:
         days = Decimal(r.days_in_year)
-    else:
-        try:
-            d1 = date.fromisoformat(r.start)
-            d2 = date.fromisoformat(r.end)
-            days = Decimal((d2 - d1).days + 1)
-        except Exception:
-            days = Decimal(30)
+    # Returns and turnover set the range's flows against balances: put a month or a quarter on a yearly footing
+    # (twelve over the months covered; 1 for a twelve-month range), as the ratio report does.
+    try:
+        d1, d2 = date.fromisoformat(r.start), date.fromisoformat(r.end)
+        annual = Decimal(12) / Decimal(r.flow_months or max(1, (d2.year - d1.year) * 12 + d2.month - d1.month + 1))
+    except Exception:
+        annual = Decimal(1)
 
     dso = quantize(receivables * days / revenue, 1) if revenue > ZERO else None
     dio = quantize(inventory * days / cogs, 1) if cogs > ZERO else None
@@ -216,9 +224,9 @@ def _measures(r: RangeData) -> dict[str, Decimal | None]:
         "gross_margin": None if revenue == ZERO else quantize(gross_profit / revenue * HUNDRED, 2),
         "net_margin": None if revenue == ZERO else quantize(net_income / revenue * HUNDRED, 2),
         "ocf_margin": None if revenue == ZERO or r.opening_unknown else quantize(Decimal(flow["operating"]) / revenue * HUNDRED, 2),
-        "return_on_assets": None if total_assets == ZERO else quantize(net_income / total_assets * HUNDRED, 2),
-        "return_on_equity": None if total_equity == ZERO else quantize(net_income / total_equity * HUNDRED, 2),
-        "asset_turnover": ratio(revenue, total_assets),
+        "return_on_assets": None if total_assets == ZERO else quantize(net_income * annual / total_assets * HUNDRED, 2),
+        "return_on_equity": None if total_equity == ZERO else quantize(net_income * annual / total_equity * HUNDRED, 2),
+        "asset_turnover": ratio(revenue * annual, total_assets),
         "dso": dso,
         "dio": dio,
         "dpo": dpo,

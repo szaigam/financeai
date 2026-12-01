@@ -6,12 +6,17 @@ import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import type { ReactNode } from 'react';
 import { type ModelKind, ModelWorkspace } from '@/components/corporate/model-workspace';
+import { ValuationBaseline } from '@/components/corporate/valuation-baseline';
 import { Card, EmptyState, ErrorState, FormError, PageHeader, Skeleton, ToolbarSelect } from '@/components/ui';
 import { api, formatDate } from '@/lib/api';
 import { useWorkspace } from '@/lib/context';
 
 /** Models the engine can draw from the company's ledger and capital-market assumptions (POST /corporate/models/bootstrap). */
-const FROM_ACTUALS = new Set(['wacc', 'capital-structure', 'eva', 'dcf']);
+const FROM_ACTUALS = new Set(['wacc', 'capital-structure', 'eva', 'dcf', 'projection']);
+/** The forecast reads every driver from the company's completed financial years (POST /corporate/projection/from-actuals). */
+const fromActualsPath = (kind: string) => (kind === 'projection' ? '/corporate/projection/from-actuals' : '/corporate/models/bootstrap');
+/** Transaction models that are not valuations themselves but are read against the company's own history. */
+const BASELINE_KINDS = new Set(['lbo', 'merger']);
 
 /** What a dashboard tab draws from: the chosen model's latest saved version. */
 export interface ModelView {
@@ -58,10 +63,16 @@ export function ModelDashboard({ kind, icon: Icon, description, tabs, title, byD
   const error = deals.error ?? models.error ?? detail.error;
   const client = useQueryClient();
   const fromActuals = useMutation({
-    mutationFn: () => api<any>('/corporate/models/bootstrap', { method: 'POST', body: { entityId: entity.id, periodId: period?.id } }),
-    onSuccess: () => client.invalidateQueries({ queryKey: ['models'] }),
+    mutationFn: () => api<any>(fromActualsPath(kind.code), { method: 'POST', body: { entityId: entity.id, periodId: period?.id } }),
+    onSuccess: (res) => {
+      client.invalidateQueries({ queryKey: ['models'] });
+      client.invalidateQueries({ queryKey: ['model'] });
+      if (res?.model?.id) set({ model: res.model.id });
+    },
   });
   const built = fromActuals.data;
+  // Valuation and transaction models (DCF, comparables, precedents, sum of the parts, LBO, merger) open on the baseline.
+  const showBaseline = kind.is_valuation || BASELINE_KINDS.has(kind.code);
   const skippedHere = built?.skipped?.find((x: any) => x.kind === kind.code)?.reason as string | undefined;
 
   return (
@@ -82,6 +93,12 @@ export function ModelDashboard({ kind, icon: Icon, description, tabs, title, byD
               {!models.data?.length && <option value="">None saved</option>}
               {models.data?.map((m) => <option key={m.id} value={m.id}>{m.name}{m.deal_name && !dealId ? ` (${m.deal_name})` : ''}</option>)}
             </ToolbarSelect>
+            {can('corporate.edit') && kind.code === 'projection' && !dealId && view && period && (
+              <button className="btn" disabled={fromActuals.isPending} onClick={() => fromActuals.mutate()}
+                title={`Re-read every driver from the ledger to ${period.name}; saved as a new version`}>
+                <Database size={15} aria-hidden /> {fromActuals.isPending ? 'Reading the ledger…' : 'Refresh from actuals'}
+              </button>
+            )}
             {can('corporate.edit') && (
               <button className="btn btn-primary" onClick={() => set({ tab: 'model' })}>
                 <Pencil size={15} aria-hidden />
@@ -116,10 +133,20 @@ export function ModelDashboard({ kind, icon: Icon, description, tabs, title, byD
           </Link>
         ))}
       </nav>
+      {/* The company's own figures, before any model: a valuation of the company starts from its posted history. A model for
+          a deal values another business, so its page shows that deal's model alone. */}
+      {showBaseline && !dealId && tab !== 'model' && view && <ValuationBaseline compact />}
       {view && tab !== 'model' && (
         <p className="mb-3.5 text-[12px] font-medium text-slate-500">
-          {view.model.name}, version {detail.data.versions[0].version_no} saved {formatDate(view.savedAt, user.locale, user.timeZone)}. A model built on the assumptions entered, in {entity.functional_currency}; not actuals.
+          {view.model.name}, version {detail.data.versions[0].version_no} saved {formatDate(view.savedAt, user.locale, user.timeZone)}, in {entity.functional_currency}.{' '}
+          {kind.code === 'projection' ? 'Future years are projected from the saved drivers; how each was read from the ledger is under Basis & Accuracy.' : 'A model built on the assumptions entered; not actuals.'}
         </p>
+      )}
+      {view && tab !== 'model' && (built?.status === 'INCOMPLETE' || fromActuals.error) && (
+        <div className="mb-3.5">
+          {built?.status === 'INCOMPLETE' && <p role="status" className="text-[13px] text-warning">{built.reason}</p>}
+          <FormError error={fromActuals.error} />
+        </div>
       )}
 
       {error && <Card><ErrorState error={error} onRetry={() => { deals.refetch(); models.refetch(); detail.refetch(); }} /></Card>}
@@ -128,7 +155,7 @@ export function ModelDashboard({ kind, icon: Icon, description, tabs, title, byD
         !models.data || (modelId && !detail.data) ? <Card><Skeleton rows={8} /></Card>
           : !view ? (
             <Card>
-              <EmptyState title={dealId ? `No ${kind.label.toLowerCase()} saved for this deal` : `No ${kind.label.toLowerCase()} saved yet`}>
+              <EmptyState requires="corporate.edit" title={dealId ? `No ${kind.label.toLowerCase()} saved for this deal` : `No ${kind.label.toLowerCase()} saved yet`}>
                 {FROM_ACTUALS.has(kind.code) && !dealId
                   ? <>Start from {entity.name}'s ledger for {period?.name ?? 'the selected period'}, or build one by hand under Model & Assumptions. Every figure is calculated from the assumptions saved.</>
                   : <>Build one under Model & Assumptions. Every figure on this page is calculated from the assumptions you save.</>}
@@ -151,6 +178,8 @@ export function ModelDashboard({ kind, icon: Icon, description, tabs, title, byD
             </Card>
           ) : (tabs.find((t) => t.id === tab) ?? tabs[0]!).render(view)
       )}
+      {/* No model yet: the next step above, the company's history below it to build from. */}
+      {showBaseline && !dealId && tab !== 'model' && !error && models.data && !view && !(modelId && !detail.data) && <div className="mt-5"><ValuationBaseline /></div>}
     </>
   );
 }

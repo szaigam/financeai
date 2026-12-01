@@ -9,7 +9,7 @@ import { DB, type Db, type Queryable, timestamp } from '../db/db.js';
 import { InventoryService } from '../inventory/inventory.js';
 import { audit, canAccessEntity, controlAccount, loadEntity, nextSequence } from '../ledger/entities.js';
 import { amount, isoDate, JournalBody, type JournalHooks, JournalsService, rate } from '../ledger/journals.service.js';
-import { uncoveredBalances } from '../ledger/balances.js';
+import { IMPORTED_SOURCES, uncoveredBalances } from '../ledger/balances.js';
 
 const DocumentLine = z.object({
   accountId: z.string().min(1),
@@ -723,17 +723,43 @@ export class SubledgerService implements JournalHooks {
     const ledger = await this.ledger(code);
     const report = await this.aging(actor, ledger.code, entityId, asOf);
     const account = await controlAccount(this.db, actor.tenantId, ledger.control_role);
-    const [gl] = await this.db.query(
-      `SELECT COALESCE(SUM(l.base_debit), 0) AS debit, COALESCE(SUM(l.base_credit), 0) AS credit
-       FROM journal_lines l JOIN journals j ON j.id = l.journal_id
-       WHERE j.entity_id = ? AND l.account_id = ? AND j.status IN ('POSTED','REVERSED') AND j.journal_date <= ?`,
-      [entityId, account, asOf],
-    );
-    const result = await this.calc.call('/v1/subledger/reconcile', {
-      subledger_total: report.total, control_debit: gl.debit, control_credit: gl.credit, control_side: ledger.control_side,
-    });
+    const imported = IMPORTED_SOURCES.map(() => '?').join(',');
+    const [[gl], [docs]] = await Promise.all([
+      this.db.query(
+        // The control balance, and the part of it brought in by statement uploads or file imports rather than booked here.
+        `SELECT COALESCE(SUM(l.base_debit), 0) AS debit, COALESCE(SUM(l.base_credit), 0) AS credit,
+           COALESCE(SUM(CASE WHEN j.source IN (${imported}) THEN l.base_debit ELSE 0 END), 0) AS imported_debit,
+           COALESCE(SUM(CASE WHEN j.source IN (${imported}) THEN l.base_credit ELSE 0 END), 0) AS imported_credit
+         FROM journal_lines l JOIN journals j ON j.id = l.journal_id
+         WHERE j.entity_id = ? AND l.account_id = ? AND j.status IN ('POSTED','REVERSED') AND j.journal_date <= ?`,
+        [...IMPORTED_SOURCES, ...IMPORTED_SOURCES, entityId, account, asOf],
+      ),
+      this.db.query(
+        `SELECT COUNT(*) AS n FROM documents d JOIN document_types t ON t.code = d.type_code
+         WHERE t.ledger_code = ? AND d.entity_id = ? AND d.status IN ('POSTED','VOID') AND d.document_date <= ?`,
+        [ledger.code, entityId, asOf],
+      ),
+    ]);
+    const [result, importedBalance] = await Promise.all([
+      this.calc.call<any>('/v1/subledger/reconcile', {
+        subledger_total: report.total, control_debit: gl.debit, control_credit: gl.credit, control_side: ledger.control_side,
+      }),
+      // Signed on the control side by the same engine rule, so it reads in the same terms as the control balance.
+      this.calc.call<any>('/v1/subledger/reconcile', {
+        subledger_total: '0', control_debit: gl.imported_debit, control_credit: gl.imported_credit, control_side: ledger.control_side,
+      }),
+    ]);
     const kinds = ({ AP: ['PAYABLES'], AR: ['RECEIVABLES'] } as Record<string, string[]>)[ledger.code];
-    return { ...result, uncovered: kinds ? await uncoveredBalances(this.db, entityId, asOf, kinds, [account]) : [] };
+    const documentsPosted = Number(docs?.n ?? 0);
+    return {
+      ...result,
+      documents_posted: documentsPosted,
+      // No invoice or bill has ever been recorded in the sub-ledger: there is nothing to tie the control account to, so a
+      // difference is not a reconciling item. The balance then comes from journals, usually an uploaded statement.
+      in_use: documentsPosted > 0,
+      imported_balance: importedBalance.control_balance,
+      uncovered: kinds ? await uncoveredBalances(this.db, entityId, asOf, kinds, [account]) : [],
+    };
   }
 
   async statement(actor: Actor, partyId: string, q: { entityId: string; from: string; to: string }) {

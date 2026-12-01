@@ -169,11 +169,17 @@ def _checks(req: TrialBalanceRequest, rows: list[dict], totals: dict) -> list[di
             continue
         net = Decimal(r["closing_debit"]) - Decimal(r["closing_credit"])
         against = (src.normal_side == "DEBIT" and net < ZERO) or (src.normal_side == "CREDIT" and net > ZERO)
+        # A contra account (accumulated depreciation, a loss allowance) is meant to sit opposite its kind; it is flagged
+        # only when it does not.
+        if "CONTRA" in src.tags:
+            against = net != ZERO and not against
         if against:
             side = "credit" if net < ZERO else "debit"
+            contra = "CONTRA" in src.tags
             out.append(_check("BALANCE_SIDE", f"Balance against its kind: {r['code']} {r['name']}", "REVIEW", ZERO, net,
-                              f"A {src.normal_side.lower()}-side account carries a {side} balance of {to_storage(abs(net))}. Correct for a contra account (such as accumulated depreciation or an allowance); otherwise a posting is probably reversed.",
-                              "Confirm it is a contra account, or find the reversed posting in the General Ledger.",
+                              f"This contra account carries a {side} balance of {to_storage(abs(net))}, the side of the accounts it offsets; a posting is probably reversed." if contra
+                              else f"A {src.normal_side.lower()}-side account carries a {side} balance of {to_storage(abs(net))}. Correct for a contra account (such as accumulated depreciation or an allowance); otherwise a posting is probably reversed.",
+                              "Find the reversed posting in the General Ledger." if contra else "Confirm it is a contra account, or find the reversed posting in the General Ledger.",
                               {"account_id": r["account_id"], "code": r["code"], "name": r["name"]}))
     return out
 

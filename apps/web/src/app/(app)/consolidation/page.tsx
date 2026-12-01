@@ -87,7 +87,7 @@ function MemberForm({ group, onClose }: { group: Group; onClose: () => void }) {
 function Structure({ group }: { group: Group | undefined }) {
   const { user, can } = useWorkspace();
   const [adding, setAdding] = useState(false);
-  if (!group) return <EmptyState title="No group yet">Create a group, then add its holding company and subsidiaries.</EmptyState>;
+  if (!group) return <EmptyState title="No group yet" requires="consolidation.manage">Create a group, then add its holding company and subsidiaries.</EmptyState>;
   return (
     <>
       {can('consolidation.manage') && <div className="mb-3 flex justify-end"><button className="btn" onClick={() => setAdding(true)}>Add entity or stake</button></div>}

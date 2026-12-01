@@ -457,7 +457,11 @@ def _exec_plugin(plugin_ref: str, extract: str | None, env: dict[str, Decimal | 
             revenue_s0=str(s0), revenue_s1=str(s1), net_margin_s1=str(margin),
             payout_ratio=str(env["dividend_payout_ratio"]), planned_growth=str(g),
         ))
-        key = {"sgr": "sgr_pct", "igr": "igr_pct", "afn": "afn"}.get(extract or "afn", "afn")
+        # The registry names the result it wants either way (sgr or sgr_pct); an unknown name is an error, never AFN by
+        # default, which once made the growth rates read as the funding amount.
+        key = {"sgr": "sgr_pct", "sgr_pct": "sgr_pct", "igr": "igr_pct", "igr_pct": "igr_pct", "afn": "afn"}.get(extract or "afn")
+        if key is None:
+            return None, None, "INCOMPLETE", [f"unknown result '{extract}' for planning.afn_growth"], {}
         return Decimal(res[key]), None, "COMPLETE", [], res
 
     if plugin_ref == "planning.scenario_suite":
@@ -619,13 +623,43 @@ def _source_of(var: str, req: "ExecuteDagRequest") -> str:
     """Where a raw input comes from, in words, so a missing one says where to look."""
     if var.endswith("_open"):
         return "Opening balance: posted journals before the period (or the prior year's upload)"
+    if " or " in var:
+        var = var.split(" or ")[-1].strip()
     if var in req.assumptions:
         return "Company assumptions (company settings)"
     return "Posted journals (ledger measure)"
 
 
+def _action(missing: list[str], req: "ExecuteDagRequest", lead: str = "") -> str:
+    """What to do about missing inputs, naming each one and the place it is provided."""
+    settings = [_words(m) for m in missing if _source_of(m, req).startswith("Company assumptions")]
+    ledger = [_words(m) for m in missing if not _source_of(m, req).startswith("Company assumptions")]
+    parts = []
+    if settings:
+        parts.append(f"Set {', '.join(settings)} in the company's assumptions (Company settings).")
+    if ledger:
+        parts.append(f"Post or upload figures for {', '.join(ledger)}.")
+    return " ".join(([lead] if lead else []) + parts)
+
+
+_INPUT_WORDS = {
+    "revenue_growth_y1": "revenue growth for year 1", "growth_fade_pp": "growth fade (points a year)", "forecast_da_rate": "forecast depreciation rate",
+    "scheduled_ltd_repayment": "scheduled long-term debt repayment", "sti_market_yield": "short-term investment yield",
+    "min_operating_cash_days": "minimum operating cash (days)", "capex_pct_revenue": "capex as % of revenue", "audit_materiality_pct": "audit materiality %",
+}
+
+
+def _words(key: str) -> str:
+    """An input's name as people say it: share_price → share price, comparative.share_capital → share capital last period."""
+    if key.startswith("comparative."):
+        return f"{_words(key.split('.', 1)[1])} last period"
+    if " or " in key:  # "AUD-R07-MAT or audit_materiality_pct": the input a person can give is the last one
+        return _words(key.split(" or ")[-1])
+    return _INPUT_WORDS.get(key, key.replace("_pct", " %").replace("_", " ").strip())
+
+
 def _classify(d: FormulaDefinitionIn, status: str, value: Decimal | None, missing: list[str], by_id: dict, dag: dict,
-              req: "ExecuteDagRequest", env: dict[str, Decimal | None]) -> tuple[str, dict[str, Any] | None]:
+              req: "ExecuteDagRequest", env: dict[str, Decimal | None], roots: list[str] | None = None) -> tuple[str, dict[str, Any] | None]:
     """The brief's calculation status for one result, with what is missing, where it should come from, which other
     calculations it holds up, and what to do. Nothing unavailable is left unexplained."""
     metrics = {f.metric_key: fid for fid, f in by_id.items()}
@@ -647,15 +681,19 @@ def _classify(d: FormulaDefinitionIn, status: str, value: Decimal | None, missin
         upstream = [m for m in missing if m in by_id or m in metrics]
         raw = [m for m in missing if m not in upstream]
         if upstream and not raw:
-            names = sorted({metrics.get(m, m) for m in upstream})
-            return "BLOCKED", explain(names, [f"Formula {n}" for n in names], "Resolve the formulas it depends on first.")
+            ids = sorted({metrics.get(m, m) for m in upstream})
+            waiting_on = ", ".join(by_id[i].name for i in ids if i in by_id) or ", ".join(ids)
+            base = [r for r in (roots or []) if r not in by_id and r not in metrics]
+            if base:
+                # Named by what is missing at the root, with where to provide it.
+                return "BLOCKED", explain(base, [_source_of(r, req) for r in base], _action(base, req, f"It waits on {waiting_on}."))
+            return "BLOCKED", explain(ids, [f"Formula {n}" for n in ids], f"It waits on {waiting_on}, which cannot be worked out yet.")
         if raw:
             ledger = [m for m in raw if _source_of(m, req).startswith("Posted journals")]
             if ledger and req.unmapped_lines:
                 return "UNMAPPED", explain(raw, [_source_of(m, req) for m in raw],
                                            f"Map the {req.unmapped_lines} uploaded line(s) still without a confirmed account (Account Mapping).")
-            return "MISSING_INPUT", explain(raw, [_source_of(m, req) for m in raw],
-                                            "Record the missing figures (upload or post them, or set the company assumption).")
+            return "MISSING_INPUT", explain(raw, [_source_of(m, req) for m in raw], _action(raw, req))
         return "MISSING_INPUT", explain(missing, [], "Provide the missing inputs.")
     if status == "INCOMPLETE":
         return "PARTIAL", explain(missing, [_source_of(m, req) for m in missing], "Some parts could not be worked out; provide the inputs named.")
@@ -782,6 +820,8 @@ def execute_dag(req: ExecuteDagRequest) -> dict:
                         stack.append(uv)
         return collected
 
+    metric_fid = {f.metric_key: f_id for f_id, f in by_id.items()}
+    root_missing: dict[str, list[str]] = {}
     for fid in scope:
         d = by_id[fid]
         spec = d.expression_spec or {}
@@ -814,7 +854,15 @@ def execute_dag(req: ExecuteDagRequest) -> dict:
                 status = "NOT_AVAILABLE"
                 missing_deps = ["zero_denominator"]
 
-        calc_status, explanation = _classify(d, status, result_val, missing_deps, by_id, dag, req, env)
+        # What is missing at the root: a figure that waits on another formula waits on what that formula is missing, so a
+        # blocked result names the share price or the assumption a person can provide, not the formula in between.
+        if result_val is None and missing_deps:
+            roots: set[str] = set()
+            for m in missing_deps:
+                up = m if m in by_id else metric_fid.get(m)
+                roots.update(root_missing.get(up, [up]) if up else [m])
+            root_missing[fid] = sorted(roots)
+        calc_status, explanation = _classify(d, status, result_val, missing_deps, by_id, dag, req, env, root_missing.get(fid))
         if calc_status == "NOT_APPLICABLE" and result_val is not None:
             # A number that does not apply (a tax rate on a loss) is withheld rather than shown.
             result_val, status = None, "NOT_AVAILABLE"

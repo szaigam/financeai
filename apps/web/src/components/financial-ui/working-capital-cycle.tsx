@@ -116,9 +116,7 @@ export function WorkingCapitalCycle({
         </div>
         <FinancialSourceLineage
           metricId="CCC_TURNOVER_VELOCITY"
-          version="Ind AS / IFRS Validated"
           formula="DSO + DIO − DPO"
-          sourceAccounts={['1100', '1200', '2000', '4000', '5000']}
         />
       </div>
 

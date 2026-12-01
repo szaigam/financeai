@@ -240,7 +240,7 @@ function Shortcuts() {
   return (
     <section>
       <h2 className="mb-2 flex items-center gap-1.5 text-[15px] font-semibold"><Layers size={17} className="text-ink-2" aria-hidden />Planning & Analysis</h2>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
+      <div className="kpi-grid">
         {items.map((m) => {
           const s = SHORTCUTS[m.code];
           return (

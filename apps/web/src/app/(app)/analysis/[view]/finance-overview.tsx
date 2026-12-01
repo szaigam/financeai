@@ -162,7 +162,7 @@ export function FinanceOverview({ range = 'MTD', onRangeChange }: FinanceOvervie
     return (
       <div className="space-y-4">
         <div className="h-12 animate-pulse rounded-[10px] bg-subtle" />
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-6">
+        <div className="kpi-grid">
           {Array.from({ length: 12 }).map((_, i) => (
             <div key={i} className="h-[120px] animate-pulse rounded-[12px] bg-subtle" />
           ))}

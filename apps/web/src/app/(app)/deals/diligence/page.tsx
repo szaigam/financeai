@@ -163,12 +163,21 @@ function Diligence() {
       </nav>
 
       {(deals.error || dd.error) && <Card><ErrorState error={deals.error ?? dd.error} onRetry={() => { deals.refetch(); dd.refetch(); }} /></Card>}
-      {deals.data && !deals.data.length && <Card><EmptyState title="No deals yet">Create a deal under Deal Management, then track its diligence here.</EmptyState></Card>}
+      {deals.data && !deals.data.length && (
+        <Card>
+          <EmptyState title="Due diligence follows a deal" requires="deals.manage">
+            Each deal gets its own diligence: a checklist by area (financial, tax, legal, commercial, operational), findings rated by
+            severity, remediation actions with owners and dates, and a register of data-room documents. Readiness is scored from them.
+            Start by creating the deal.
+            <span className="mt-3 flex justify-center"><a href="/investment-banking/deals" className="btn btn-sm">Go to Deal Management</a></span>
+          </EmptyState>
+        </Card>
+      )}
       {dealId && !d && !dd.error && <Card><Skeleton rows={8} /></Card>}
 
       {d && (
         <div className="space-y-4">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
+          <div className="kpi-grid">
             <Metric label="Overall progress" icon={ClipboardList} tint="bg-blue-50 text-blue-600" value={t.progress_pct === null ? 'n/a' : `${t.progress_pct}%`} change={<Bar pct={t.progress_pct} />} />
             <Metric label="Completed items" icon={CheckCircle2} tint="bg-emerald-50 text-emerald-600" value={`${t.done} / ${t.items}`} />
             <Metric label="Open items" icon={Clock} tint="bg-purple-50 text-purple-600" value={String(t.open_items)} sub={`${t.in_progress} in progress`} />
@@ -188,7 +197,7 @@ function Diligence() {
                       ))}</tbody>
                     </table>
                   </div>
-                ) : <EmptyState title="No checklist yet">Add checklist items by area to track progress.</EmptyState>}
+                ) : <EmptyState title="No checklist yet" requires="deals.manage">Add checklist items by area to track progress.</EmptyState>}
               </Panel>
               <div className="space-y-4">
                 <Panel title="Due Diligence Progress" icon={CircleDot}>
@@ -428,7 +437,7 @@ function Diligence() {
                     })}</tbody>
                   </table>
                 </div>
-              ) : <EmptyState title="No actions yet">Create an action to remediate a finding.</EmptyState>}
+              ) : <EmptyState title="No actions yet" requires="deals.manage">Create an action to remediate a finding.</EmptyState>}
               <FormError error={patch.error} />
             </Panel>
           )}
@@ -624,7 +633,7 @@ function DocumentTable({ rows, areaLabel, statusLabel, statuses, manage, onStatu
   rows: any[]; areaLabel: (c: string) => string; statusLabel: (c: string) => string; statuses: any[]; manage: boolean; onStatus: (id: string, code: string) => void;
 }) {
   const { user } = useWorkspace();
-  if (!rows.length) return <EmptyState title="No documents yet">Add each document's data-room location to keep a register.</EmptyState>;
+  if (!rows.length) return <EmptyState title="No documents yet" requires="deals.manage">Add each document's data-room location to keep a register.</EmptyState>;
   return (
     <div className="overflow-x-auto">
       <table className="fin-table text-[13px]">
@@ -678,7 +687,7 @@ function QuickActions({ onAdd }: { onAdd: ((k: Form) => void) | null }) {
   ];
   return (
     <Panel title="Quick Actions" icon={Lightbulb}>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="kpi-grid">
         {items.map(([key, label, text, Icon, action]) => (
           <button
             key={key}

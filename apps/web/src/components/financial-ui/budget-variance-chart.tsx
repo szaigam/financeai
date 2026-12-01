@@ -1,5 +1,7 @@
 'use client';
 
+
+import { useChartAmount } from '@/lib/use-chart-amount';
 import React, { useMemo } from 'react';
 import type { EChartsOption } from 'echarts';
 import { EChartBase, FINAI_THEME } from '@/components/charts/echart-base';
@@ -33,6 +35,8 @@ export function BudgetVarianceChart({
 }: BudgetVarianceChartProps) {
   const { entity } = useWorkspace();
   const currency = currencyProp ?? entity.functional_currency;
+  // Axis and label amounts in the company's currency (₹4.2L, ₹2.5Cr).
+  const short = useChartAmount();
   const chartOption: EChartsOption = useMemo(() => {
     const labels = data.map((d) => d.periodLabel);
     const actuals = data.map((d) => (d.actual !== null ? Number(d.actual) : null));
@@ -105,12 +109,7 @@ export function BudgetVarianceChart({
         axisLabel: {
           fontSize: 11,
           color: FINAI_THEME.textMuted,
-          formatter: (v: number) => {
-            const abs = Math.abs(v);
-            if (abs >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`;
-            if (abs >= 1_000) return `${(v / 1_000).toFixed(0)}k`;
-            return String(v);
-          },
+          formatter: (v: number) => { const abs = Math.abs(v); return short(abs); },
         },
         splitLine: { lineStyle: { color: FINAI_THEME.gridLine } },
       },
@@ -131,7 +130,6 @@ export function BudgetVarianceChart({
         </div>
         <FinancialSourceLineage
           metricId={`FPNA_VARIANCE_${measureName.toUpperCase().replace(/\s+/g, '_')}`}
-          version="Approved Version Validated"
           formula="Actual − Budget (Favorable/Unfavorable)"
         />
       </div>

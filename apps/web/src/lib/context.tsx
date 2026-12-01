@@ -93,6 +93,11 @@ export function useWorkspace(): Workspace {
   return value;
 }
 
+/** The workspace where there is one, else null: for shared components (charts) that can also render outside it. */
+export function useOptionalWorkspace(): Workspace | null {
+  return useContext(WorkspaceContext);
+}
+
 const remembered = (key: string) => (typeof window === 'undefined' ? null : window.localStorage.getItem(key));
 
 export function WorkspaceProvider({ children, loading, failed }: {

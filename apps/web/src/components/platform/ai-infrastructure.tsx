@@ -5,13 +5,11 @@ import { useState } from 'react';
 import { Input, Loading, Problem, Section, op, useAct, useData } from './shared';
 
 export function AIInfrastructure() {
-  const [subTab, setSubTab] = useState<'providers' | 'models' | 'routing' | 'rag' | 'agents' | 'telemetry'>('providers');
+  const [subTab, setSubTab] = useState<'providers' | 'rag' | 'agents' | 'telemetry'>('providers');
   const qc = useQueryClient();
 
   // Queries
   const providers = useData<any[]>('ai-providers', '/ai/providers');
-  const models = useData<any[]>('ai-models', '/ai/models');
-  const routing = useData<any[]>('ai-routing', '/ai/routing');
   const telemetry = useData<any>('ai-telemetry', '/ai/telemetry');
   const agents = useData<any[]>('ai-agents', '/ai/agents');
   const tenantUsage = useData<any[]>('ai-tenant-usage', '/ai/tenant-usage');
@@ -58,34 +56,6 @@ export function AIInfrastructure() {
     await op(`/ai/providers/${code}`, 'PATCH', { isDefault: true });
   });
 
-  // Model form
-  const [showNewModel, setShowNewModel] = useState(false);
-  const [modelForm, setModelForm] = useState({
-    id: '',
-    name: '',
-    providerCode: 'pip',
-    contextWindow: 16384,
-    maxOutputTokens: 4096,
-    temperature: 0.10,
-    priorityTier: 'PRIMARY',
-    isActive: true,
-    costPer1kInput: 0,
-    costPer1kOutput: 0,
-  });
-
-  const createModel = useAct(async () => {
-    await op('/ai/models', 'POST', modelForm);
-    setShowNewModel(false);
-    setModelForm({
-      id: '', name: '', providerCode: 'pip', contextWindow: 16384, maxOutputTokens: 4096,
-      temperature: 0.10, priorityTier: 'PRIMARY', isActive: true, costPer1kInput: 0, costPer1kOutput: 0
-    });
-  });
-
-  const toggleModelActive = useAct(async ({ id, isActive }: { id: string; isActive: boolean }) => {
-    await op(`/ai/models/${id}`, 'PATCH', { isActive });
-  });
-
   // Knowledge RAG form & search
   const [docForm, setDocForm] = useState({
     title: '',
@@ -124,8 +94,6 @@ export function AIInfrastructure() {
       <div className="flex flex-wrap gap-2 border-b border-line p-3 bg-surface">
         {([
           ['providers', 'LLM Providers & Keys'],
-          ['models', 'Model Registry & Pricing'],
-          ['routing', 'Routing & Fallbacks'],
           ['rag', 'Knowledge Base (RAG)'],
           ['agents', 'Specialist Financial Agents'],
           ['telemetry', 'Telemetry & Usage'],
@@ -295,150 +263,6 @@ export function AIInfrastructure() {
       )}
 
       {/* 2. MODELS */}
-      {subTab === 'models' && (
-        <div className="p-4 space-y-4">
-          <div className="flex justify-between items-center">
-            <div>
-              <p className="font-semibold text-ink">Enterprise Model Registry</p>
-              <p className="text-xs text-ink-2">Configure models, context boundaries, token limits, and unit costs per 1,000 tokens.</p>
-            </div>
-            <button onClick={() => setShowNewModel(true)} className="btn btn-primary btn-sm">
-              + Register Model
-            </button>
-          </div>
-
-          <table className="fin-table">
-            <thead>
-              <tr>
-                <th>Model ID</th>
-                <th>Display Name</th>
-                <th>Provider</th>
-                <th>Context Window</th>
-                <th>Max Output</th>
-                <th>Input Cost / 1k</th>
-                <th>Output Cost / 1k</th>
-                <th>Tier</th>
-                <th>Status</th>
-                <th>Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {models.data?.map((m) => (
-                <tr key={m.id}>
-                  <td className="font-mono text-xs font-semibold">{m.id}</td>
-                  <td className="font-medium text-ink">{m.name}</td>
-                  <td className="uppercase text-[11px] font-mono text-ink-2">{m.provider_name || m.provider_code}</td>
-                  <td className="tabular text-xs">{Number(m.context_window).toLocaleString()}</td>
-                  <td className="tabular text-xs">{Number(m.max_output_tokens).toLocaleString()}</td>
-                  <td className="tabular text-xs">${Number(m.cost_per_1k_input).toFixed(4)}</td>
-                  <td className="tabular text-xs">${Number(m.cost_per_1k_output).toFixed(4)}</td>
-                  <td>
-                    <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                      m.priority_tier === 'PRIMARY' ? 'bg-accent-soft text-accent' :
-                      m.priority_tier === 'SECONDARY' ? 'bg-line text-ink' : 'bg-warning-soft text-warning'
-                    }`}>
-                      {m.priority_tier}
-                    </span>
-                  </td>
-                  <td>
-                    <span className={`inline-block rounded px-2 py-0.5 text-[11px] font-medium ${m.is_active ? 'bg-success-soft text-success' : 'bg-subtle text-ink-3'}`}>
-                      {m.is_active ? 'ACTIVE' : 'STANDBY'}
-                    </span>
-                  </td>
-                  <td>
-                    <button
-                      onClick={() => toggleModelActive.mutate({ id: m.id, isActive: !m.is_active })}
-                      className="text-xs text-accent hover:underline"
-                    >
-                      {m.is_active ? 'Deactivate' : 'Activate'}
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-
-          {showNewModel && (
-            <div className="rounded-card border border-line bg-surface p-4 space-y-3 max-w-xl">
-              <h3 className="text-sm font-semibold text-ink">Register New Financial LLM</h3>
-              <div className="grid grid-cols-2 gap-3">
-                <Input label="Model ID" value={modelForm.id} onChange={(e) => setModelForm({ ...modelForm, id: e.target.value })} placeholder="e.g. qwen2.5-32b-instruct" />
-                <Input label="Display Name" value={modelForm.name} onChange={(e) => setModelForm({ ...modelForm, name: e.target.value })} placeholder="e.g. Qwen 2.5 32B Instruct" />
-                <div>
-                  <label className="block text-[13px] font-medium text-ink">Provider</label>
-                  <select
-                    className="field mt-1 block w-full text-xs"
-                    value={modelForm.providerCode}
-                    onChange={(e) => setModelForm({ ...modelForm, providerCode: e.target.value })}
-                  >
-                    {providers.data?.map((p) => (
-                      <option key={p.code} value={p.code}>{p.label} ({p.code})</option>
-                    ))}
-                  </select>
-                </div>
-                <Input label="Context Window (tokens)" type="number" value={modelForm.contextWindow} onChange={(e) => setModelForm({ ...modelForm, contextWindow: Number(e.target.value) })} />
-                <Input label="Max Output Tokens" type="number" value={modelForm.maxOutputTokens} onChange={(e) => setModelForm({ ...modelForm, maxOutputTokens: Number(e.target.value) })} />
-                <Input label="Temperature" type="number" step="0.05" value={modelForm.temperature} onChange={(e) => setModelForm({ ...modelForm, temperature: Number(e.target.value) })} />
-                <Input label="Cost per 1k Input ($)" type="number" step="0.0001" value={modelForm.costPer1kInput} onChange={(e) => setModelForm({ ...modelForm, costPer1kInput: Number(e.target.value) })} />
-                <Input label="Cost per 1k Output ($)" type="number" step="0.0001" value={modelForm.costPer1kOutput} onChange={(e) => setModelForm({ ...modelForm, costPer1kOutput: Number(e.target.value) })} />
-              </div>
-              <div className="flex gap-2">
-                <button onClick={() => createModel.mutate(undefined)} disabled={!modelForm.id || !modelForm.name} className="btn btn-primary btn-sm">
-                  Save Model
-                </button>
-                <button onClick={() => setShowNewModel(false)} className="btn btn-sm">
-                  Cancel
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* 3. ROUTING & CIRCUIT BREAKER */}
-      {subTab === 'routing' && (
-        <div className="p-4 space-y-4">
-          <div className="rounded-card border border-line bg-subtle p-3 text-[13px]">
-            <p className="font-semibold text-ink">Intelligent Financial Model Routing & Circuit Breakers</p>
-            <p className="text-ink-2">
-              Route financial calculations and specialist agent prompts dynamically. When the primary local model experiences latency spikes or errors beyond the threshold, requests fail over to the secondary or tertiary model seamlessly.
-            </p>
-          </div>
-
-          <table className="fin-table">
-            <thead>
-              <tr>
-                <th>Policy Name</th>
-                <th>Primary Model</th>
-                <th>Fallback Model</th>
-                <th>Strategy</th>
-                <th>Circuit Breaker</th>
-                <th>Retries</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {routing.data?.map((r) => (
-                <tr key={r.id}>
-                  <td className="font-medium text-ink">{r.name}</td>
-                  <td className="font-mono text-xs text-accent font-semibold">{r.primary_model_name || r.primary_model_id}</td>
-                  <td className="font-mono text-xs text-ink-2">{r.fallback_model_name || r.fallback_model_id || 'None'}</td>
-                  <td><span className="rounded bg-line px-1.5 py-0.5 text-[11px] font-mono">{r.routing_strategy}</span></td>
-                  <td className="tabular text-xs">{r.circuit_breaker_threshold} consecutive errors</td>
-                  <td className="tabular text-xs">{r.retry_count} attempts</td>
-                  <td>
-                    <span className={`inline-block rounded px-2 py-0.5 text-[11px] font-medium ${r.is_active ? 'bg-success-soft text-success' : 'bg-subtle text-ink-3'}`}>
-                      {r.is_active ? 'ACTIVE' : 'INACTIVE'}
-                    </span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      {/* 4. KNOWLEDGE BASE & RAG */}
       {subTab === 'rag' && (
         <div className="p-4 space-y-4">
           <div className="rounded-card border border-line bg-subtle p-3 text-[13px]">

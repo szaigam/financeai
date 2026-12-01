@@ -4,9 +4,9 @@ import { type Actor, CurrentActor, RequirePermission } from '../auth/auth.js';
 import { CalcClient } from '../calc.js';
 import { DB, type Db, getSetting } from '../db/db.js';
 import { parse } from '../http.js';
-import { ledgerBalances } from '../ledger/balances.js';
+import { addLedgerRows, flowMonths, ledgerBalances } from '../ledger/balances.js';
 import { loadEntity } from '../ledger/entities.js';
-import { ranges as sharedRanges } from '../modules/treasury/analysis.js';
+import { nextDay, ranges as sharedRanges } from '../modules/treasury/analysis.js';
 
 const Base = z.object({ entityId: z.string().min(1), periodId: z.string().min(1) });
 const Statement = Base.extend({
@@ -112,13 +112,22 @@ export class ReportsService {
     put(ytd, 'year_to_open_debit', 'year_to_open_credit');
     put(current, 'period_debit', 'period_credit');
     // The side each account's kind normally carries and its tags, for the engine's checks (wrong-side and suspense balances).
-    const [sides, tags] = await Promise.all([
+    const [sides, tags, contra] = await Promise.all([
       this.db.query('SELECT a.id, s.normal_side FROM accounts a JOIN account_subtypes s ON s.code = a.subtype WHERE a.tenant_id = ?', [actor.tenantId]),
       this.db.query('SELECT account_id, view_code FROM plan_account_tags WHERE tenant_id = ?', [actor.tenantId]),
+      // Contra accounts, as the company's own set-up names them: each asset class's accumulated depreciation, and the
+      // expected-credit-loss allowance. Their balance sits opposite their kind by design.
+      this.db.query(
+        `SELECT depreciation_account_id AS account_id FROM asset_classes WHERE tenant_id = ? AND depreciation_account_id IS NOT NULL
+         UNION SELECT account_id FROM control_accounts WHERE tenant_id = ? AND role_code = 'ECL_ALLOWANCE'`,
+        [actor.tenantId, actor.tenantId],
+      ),
     ]);
     const sideOf = new Map(sides.map((r: any) => [r.id, r.normal_side]));
+    const contraIds = new Set(contra.map((r: any) => r.account_id));
     const rows = [...merged.values()].sort((a, b) => a.code.localeCompare(b.code)).map((r) => ({
-      ...r, normal_side: sideOf.get(r.account_id) ?? null, tags: tags.filter((t: any) => t.account_id === r.account_id).map((t: any) => t.view_code),
+      ...r, normal_side: sideOf.get(r.account_id) ?? null,
+      tags: [...tags.filter((t: any) => t.account_id === r.account_id).map((t: any) => t.view_code), ...(contraIds.has(r.account_id) ? ['CONTRA'] : [])],
     }));
     return {
       ...this.meta(entity, period),
@@ -286,15 +295,16 @@ export class ReportsService {
     const hasAnnualInRange = (r: { from: string; to: string }) => annualDates.some((d) => d >= r.from && d <= r.to);
 
     const load = async (r: { from: string; to: string }, label: string) => {
-      const [movements, closing, opening] = await Promise.all([
+      const [movements, closing, opening, months] = await Promise.all([
         this.balances(actor, q.entityId, r, q.dimensionId),
         this.balances(actor, q.entityId, { to: r.to }, q.dimensionId),
         this.balances(actor, q.entityId, { to: dayBefore(r.from) }, q.dimensionId),
+        flowMonths(this.db, q.entityId, r.from, r.to),
       ]);
       const dataBasis = hasAnnualInRange(r) && q.range !== 'YTD' ? 'ANNUAL_LUMP_SUM' : 'ACTUAL_MOVEMENT';
       // Nothing recorded before an uploaded statement in the range: its figures are balances, so no cash flow is derived.
       const openingUnknown = opening.length === 0 && hasAnnualInRange(r);
-      return { label, start: r.from, end: r.to, days_in_year: daysInYear, data_basis: dataBasis, movements, closing, opening, opening_unknown: openingUnknown };
+      return { label, start: r.from, end: r.to, days_in_year: daysInYear, flow_months: months, data_basis: dataBasis, movements, closing, opening, opening_unknown: openingUnknown };
     };
     const label = (r: { from: string; to: string }) => (r.from.slice(0, 7) === r.to.slice(0, 7) ? r.from.slice(0, 7) : `${r.from.slice(0, 7)} to ${r.to.slice(0, 7)}`);
     const count = await getSetting(this.db, 'dashboard_months');
@@ -304,21 +314,32 @@ export class ReportsService {
       `SELECT * FROM accounting_periods WHERE tenant_id = ? AND entity_id = ? AND start_date <= ? ORDER BY start_date DESC LIMIT ?`,
       [actor.tenantId, q.entityId, period.start_date, loadCount],
     )).reverse();
-    const [current, previous, months, rules, bands, summaryLines] = await Promise.all([
-      load(ranges.current, label(ranges.current)), load(ranges.previous, label(ranges.previous)),
-      Promise.all(periods.map(async (p) => {
-        const [movements, closing] = await Promise.all([
-          this.balances(actor, q.entityId, { from: p.start_date, to: p.end_date }, q.dimensionId),
-          this.balances(actor, q.entityId, { to: p.end_date }, q.dimensionId),
-        ]);
+    // Each month's movements are read for its own dates. Its closing balances are the previous month's plus those
+    // movements, so the whole ledger is summed once (to the first month's end) rather than once a month: at 100,000
+    // lines and 36 months that was 36 full scans. Months that do not follow on from each other are read in full.
+    const monthly = async () => {
+      const movements = await Promise.all(periods.map((p: any) => this.balances(actor, q.entityId, { from: p.start_date, to: p.end_date }, q.dimensionId)));
+      const consecutive = periods.every((p: any, i: number) => i === 0 || nextDay(String(periods[i - 1].end_date).slice(0, 10)) === String(p.start_date).slice(0, 10));
+      let closings: any[][];
+      if (consecutive && periods.length) {
+        closings = [await this.balances(actor, q.entityId, { to: periods[0].end_date }, q.dimensionId)];
+        for (let i = 1; i < periods.length; i++) closings.push(addLedgerRows(closings[i - 1], movements[i]));
+      } else {
+        closings = await Promise.all(periods.map((p: any) => this.balances(actor, q.entityId, { to: p.end_date }, q.dimensionId)));
+      }
+      return periods.map((p: any, i: number) => {
         const isAnnualLumpSum = annualPeriodIds.has(String(p.id)) || hasAnnualInRange({ from: p.start_date, to: p.end_date });
         return {
           label: p.name, start: p.start_date, end: p.end_date,
           period_days: isAnnualLumpSum ? daysInYear : null,
           data_basis: isAnnualLumpSum ? 'ANNUAL_LUMP_SUM' : 'ACTUAL_MONTHLY',
-          movements, closing,
+          movements: movements[i], closing: closings[i],
         };
-      })),
+      });
+    };
+    const [current, previous, months, rules, bands, summaryLines] = await Promise.all([
+      load(ranges.current, label(ranges.current)), load(ranges.previous, label(ranges.previous)),
+      monthly(),
       this.db.query('SELECT code AS `key`, label, metric, good_threshold AS good, weak_threshold AS weak, higher_is_better, weight FROM health_score_components WHERE is_active = 1 ORDER BY sort_order'),
       this.db.query('SELECT label, min_score, tone FROM health_score_bands ORDER BY min_score DESC'),
       this.db.query('SELECT measure, label, rise_is_good FROM finance_summary_lines ORDER BY sort_order'),

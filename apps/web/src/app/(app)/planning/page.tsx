@@ -97,7 +97,7 @@ export default function PlanningPage() {
             {isLoading && <Skeleton rows={6} />}
             {isError && <ErrorState error={budgetsQuery.error ?? forecastsQuery.error} onRetry={() => { budgetsQuery.refetch(); forecastsQuery.refetch(); }} />}
             {!isLoading && !isError && recent.length === 0 && (
-              <EmptyState title="No planning versions yet">
+              <EmptyState title="No planning versions yet" requires="planning.edit">
                 Create your first budget or forecast to get started.
               </EmptyState>
             )}

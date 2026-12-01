@@ -11,6 +11,7 @@ import { parse, patchOf, providerNotConfigured } from '../../http.js';
 import { audit } from '../../ledger/entities.js';
 import { operatorAudit } from './billing-rules.js';
 import { seal, sha256, unseal } from './crypto.js';
+import { sendEmail } from './mailer.js';
 import { type Operator, OperatorArea, OperatorGuard } from './operator.js';
 
 const RevokeAllBody = z.object({ tenantId: z.string().uuid().optional() });
@@ -301,41 +302,14 @@ export class PlatformGovernanceService {
     if (!tpl) throw new NotFoundException(`Template '${input.templateCode}' not found.`);
     const [provider] = await this.db.query('SELECT * FROM platform_email_providers WHERE id = ? AND is_enabled = 1', [input.providerCode]);
     if (!provider) throw new NotFoundException('No enabled email provider with that id.');
-    const key = provider.password_enc ? unseal(provider.password_enc) : '';
-    const endpoints: Record<string, (subject: string, html: string) => Promise<Response>> = {
-      sendgrid: (subject, html) => fetch('https://api.sendgrid.com/v3/mail/send', {
-        method: 'POST', signal: AbortSignal.timeout(15_000), headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
-        body: JSON.stringify({ personalizations: [{ to: [{ email: input.recipientEmail }] }], from: { email: provider.from_address, name: provider.from_name }, subject, content: [{ type: 'text/html', value: html }] }),
-      }),
-      resend: (subject, html) => fetch('https://api.resend.com/emails', {
-        method: 'POST', signal: AbortSignal.timeout(15_000), headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
-        body: JSON.stringify({ from: `${provider.from_name} <${provider.from_address}>`, to: [input.recipientEmail], subject, html }),
-      }),
-    };
-    const send = endpoints[provider.adapter];
-    if (!send) providerNotConfigured(`Email through ${provider.adapter}`, 'Use a SendGrid or Resend provider; SMTP and SES are not available in this build.');
-    if (!key) providerNotConfigured(`Email provider ${provider.label}`, 'Save the provider API key as its password.');
     // Placeholders are filled with labelled test values, never with invented customer data.
-    const fill = (text: string) => text.replace(/{{(w+)}}/g, (_m: string, name: string) => `[test ${name}]`);
+    const fill = (text: string) => text.replace(/{{(\w+)}}/g, (_m: string, name: string) => `[test ${name}]`);
     const subject = `[Test] ${fill(tpl.subject)}`;
-    let status = 'FAILED';
-    let detail: string | null = null;
-    try {
-      const res = await send(subject, fill(tpl.html_body));
-      status = res.ok ? 'SENT' : 'FAILED';
-      if (!res.ok) detail = `${provider.adapter} answered ${res.status}`;
-    } catch (e: any) {
-      detail = String(e?.message ?? e).slice(0, 200);
-    }
-    const logId = randomUUID();
-    await this.db.tx(async (tx) => {
-      await tx.run(
-        `INSERT INTO email_delivery_logs (id, tenant_id, recipient_email, template_code, subject, status, provider_code, sent_at) VALUES (?, NULL, ?, ?, ?, ?, ?, ?)`,
-        [logId, input.recipientEmail, input.templateCode, subject.slice(0, 255), status, provider.id, timestamp()],
-      );
-      await operatorAudit(tx, operator, 'email.test_' + status.toLowerCase(), 'email_delivery_log', logId, { recipient: input.recipientEmail, template: input.templateCode, provider: provider.id, detail });
-    });
-    return { ok: status === 'SENT', log_id: logId, recipient: input.recipientEmail, status, detail };
+    const result = await sendEmail(this.db, { to: [input.recipientEmail], subject, html: fill(tpl.html_body), templateCode: input.templateCode, providerId: provider.id });
+    if (result.status === 'NOT_CONFIGURED') providerNotConfigured(`Email provider ${provider.label}`, result.detail ?? 'Not configured.');
+    const logId = result.logIds[0]!;
+    await operatorAudit(this.db, operator, 'email.test_' + result.status.toLowerCase(), 'email_delivery_log', logId, { recipient: input.recipientEmail, template: input.templateCode, provider: provider.id, detail: result.detail });
+    return { ok: result.status === 'SENT', log_id: logId, recipient: input.recipientEmail, status: result.status, detail: result.detail };
   }
 
   async emailDeliveryLogs() {

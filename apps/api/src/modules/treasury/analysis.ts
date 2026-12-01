@@ -6,7 +6,7 @@ import { type Actor, CurrentActor, RequirePermission } from '../../auth/auth.js'
 import { CalcClient } from '../../calc.js';
 import { DB, type Db, getSetting, timestamp } from '../../db/db.js';
 import { parse } from '../../http.js';
-import { ledgerBalances } from '../../ledger/balances.js';
+import { flowMonths, ledgerBalances } from '../../ledger/balances.js';
 import { audit, canAccessEntity, loadEntity } from '../../ledger/entities.js';
 import { SubledgerService } from '../../subledger/subledger.service.js';
 
@@ -105,7 +105,7 @@ export class AnalysisService {
   }
 
   private async rangeData(actor: Actor, entityId: string, range: Range, label = '') {
-    const [movements, closing, opening, repaid, uploaded] = await Promise.all([
+    const [movements, closing, opening, repaid, uploaded, months] = await Promise.all([
       this.balances(actor, entityId, range.to, range.from),
       this.balances(actor, entityId, range.to),
       this.balances(actor, entityId, dayBefore(range.from)),
@@ -121,11 +121,12 @@ export class AnalysisService {
         `SELECT COUNT(*) AS n FROM journals WHERE entity_id = ? AND source = 'STATEMENT_IMPORT' AND status = 'POSTED' AND journal_date BETWEEN ? AND ?`,
         [entityId, range.from, range.to],
       ),
+      flowMonths(this.db, entityId, range.from, range.to),
     ]);
     const extras: Record<string, string> = {};
     if (Number(repaid[0].records)) extras.principal_repaid = repaid[0].total;
     if (opening.length === 0 && Number(uploaded[0].n)) extras.opening_unknown = '1';
-    return { label, start: range.from, end: range.to, movements, closing, opening, has_opening: opening.length > 0, extras };
+    return { label, start: range.from, end: range.to, flow_months: months, movements, closing, opening, has_opening: opening.length > 0, extras };
   }
 
   /**
@@ -231,11 +232,20 @@ export class AnalysisService {
   async ledgerSections(actor: Actor, q: z.infer<typeof Analysis>) {
     const { entity, period } = await this.scope(actor, q.entityId, q.periodId);
     const { current, comparative } = ranges(entity, period, q.view, q.compare);
-    const [cur, cmp, assumptions] = await Promise.all([
-      this.rangeData(actor, entity.id, current), this.rangeData(actor, entity.id, comparative), this.loadAssumptions(entity.id),
+    // The range before the comparative one, stepped back the same way, so the comparative column's growth can be read.
+    const earlier = q.compare === 'previous' && q.view === 'period'
+      ? { from: `${dayBefore(comparative.from).slice(0, 7)}-01`, to: dayBefore(comparative.from) }
+      : { from: shiftYear(comparative.from, -1), to: shiftYear(comparative.to, -1) };
+    const [cur, cmp, before, assumptions, [first]] = await Promise.all([
+      this.rangeData(actor, entity.id, current), this.rangeData(actor, entity.id, comparative), this.rangeData(actor, entity.id, earlier),
+      this.loadAssumptions(entity.id),
+      this.db.query("SELECT MIN(journal_date) AS d FROM journals WHERE entity_id = ? AND status = 'POSTED'", [entity.id]),
     ]);
+    // Only when the earlier range lies wholly inside the posted history; a part range would give a false growth rate.
+    const earlierKnown = Boolean(first?.d) && String(first.d).slice(0, 7) <= earlier.from.slice(0, 7);
     const result = await this.calc.call('/v1/analysis/ledger-sections', {
-      current: cur, comparative: cmp, days_in_year: assumptions?.days_in_year != null ? Number(assumptions.days_in_year) : null,
+      current: cur, comparative: cmp, earlier: earlierKnown ? before : null,
+      days_in_year: assumptions?.days_in_year != null ? Number(assumptions.days_in_year) : null,
     });
     return { ...this.meta(entity, period, current, comparative), ...result };
   }

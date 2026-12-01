@@ -17,3 +17,6 @@ backups/
 
 # Written by next dev on every start; not part of the project.
 apps/web/AGENTS.md
+audit-report.json
+apps/api/perf-ledger.json
+apps/api/dist-test/

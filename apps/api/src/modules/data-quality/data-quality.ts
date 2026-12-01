@@ -59,14 +59,20 @@ export class DataQualityService {
   private fromReconcile(area: string, label: string, r: any, sub: string, link: string): Result[] {
     const out: Result[] = [];
     const empty = isZero(r.subledger_total) && isZero(r.control_balance);
+    // Only the receivables and payables reconciliations report in_use; elsewhere a sub-ledger is assumed to be in use.
+    const unused = !empty && r.in_use === false;
+    const imported = r.imported_balance !== undefined && !isZero(r.imported_balance);
     out.push({
-      area, label, status: empty ? 'NO_DATA' : r.reconciled ? 'PASS' : 'FAIL',
+      area, label, status: empty || unused ? 'NO_DATA' : r.reconciled ? 'PASS' : 'FAIL',
       expected: r.subledger_total, actual: r.control_balance, difference: r.difference,
       source: `${sub} against the control account in posted journals`,
       explanation: empty ? `Neither the ${sub.toLowerCase()} nor its control account holds a balance.`
-        : r.reconciled ? `The ${sub.toLowerCase()} agrees to the control account.`
-          : `The control account differs from the ${sub.toLowerCase()} by ${r.difference}.`,
-      action: empty || r.reconciled ? 'None.' : `Find postings made straight to the control account, or ${sub.toLowerCase()} items not posted, and correct them.`,
+        : unused ? `No document has been recorded in the ${sub.toLowerCase()}, so there is nothing to tie the control account to. Its balance of ${r.control_balance} comes from journals${imported ? `, ${r.imported_balance} of it from uploaded statements or imports` : ''}.`
+          : r.reconciled ? `The ${sub.toLowerCase()} agrees to the control account.`
+            : `The control account differs from the ${sub.toLowerCase()} by ${r.difference}.`,
+      action: empty || r.reconciled ? 'None.'
+        : unused ? `To reconcile at item level, record open items in the ${sub.toLowerCase()}; otherwise none.`
+          : `Find postings made straight to the control account, or ${sub.toLowerCase()} items not posted, and correct them.`,
       link,
     });
     for (const u of r.uncovered ?? []) {

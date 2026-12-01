@@ -2,8 +2,10 @@ import {
   Body, ConflictException, Controller, Delete, Get, HttpCode, Inject, Injectable, NotFoundException, Param, Patch, Post, Query, Res, UnprocessableEntityException,
 } from '@nestjs/common';
 import { z } from 'zod';
-import { type Actor, CurrentActor, RequirePermission } from '../../auth/auth.js';
+import { type Actor, CurrentActor, loadActor, RequirePermission } from '../../auth/auth.js';
 import { DB, type Db, timestamp } from '../../db/db.js';
+import { AutomationService } from '../intelligence/automation.js';
+import { sendEmail } from './mailer.js';
 import { parse } from '../../http.js';
 import { audit, loadEntity } from '../../ledger/entities.js';
 import { isoDate } from '../../ledger/journals.service.js';
@@ -40,7 +42,66 @@ const flatten = (rows: any[]) => rows.flatMap((row) => (row.kind === 'section'
 
 @Injectable()
 export class ReportBuilderService {
-  constructor(@Inject(DB) private db: Db, @Inject(ReportsService) private reports: ReportsService) {}
+  constructor(
+    @Inject(DB) private db: Db,
+    @Inject(ReportsService) private reports: ReportsService,
+    @Inject(AutomationService) automation: AutomationService,
+  ) {
+    automation.registerJob('RUN_REPORT_SCHEDULES', async () => { await this.runDueSchedules(); });
+  }
+
+  /**
+   * Sends every schedule that is due: its report for the latest period that has ended, as an Excel file, to its
+   * recipients. It runs as the person who set the schedule, with their current permissions, so a schedule cannot show
+   * someone what its author may no longer see. The next run date moves on only when the provider accepted the email;
+   * a failure is recorded on the schedule and retried a day later, never shown as sent.
+   */
+  async runDueSchedules(today = new Date().toISOString().slice(0, 10)) {
+    const due = await this.db.query(
+      `SELECT s.*, f.months, f.days FROM report_schedules s JOIN report_schedule_frequencies f ON f.code = s.frequency_code
+       WHERE s.is_active = 1 AND s.next_run_on <= ?
+         AND (s.last_status IS NULL OR s.last_status = 'SENT' OR s.last_run_at < DATE_SUB(NOW(3), INTERVAL 1 DAY))`,
+      [today],
+    );
+    const results: { id: string; status: string; detail: string | null }[] = [];
+    for (const s of due) {
+      let status = 'FAILED';
+      let detail: string | null = null;
+      try {
+        const actor = await loadActor(this.db, s.created_by);
+        if (!actor || !actor.permissions.includes('reports.read')) throw new Error('The person who set this schedule can no longer read reports.');
+        const [period] = await this.db.query(
+          'SELECT id, name FROM accounting_periods WHERE entity_id = ? AND end_date < ? ORDER BY end_date DESC LIMIT 1', [s.entity_id, today],
+        );
+        if (!period) throw new Error('The company has no period that has ended.');
+        const q = { entityId: s.entity_id, periodId: period.id };
+        const report = await this.run(actor, s.definition_id, q);
+        const file = toXlsx([await this.about(actor, report.name, q), { name: report.name, rows: this.asTable(report.columns, report.rows) }]);
+        const recipients = String(s.recipients).split(/[,;\s]+/).map((r) => r.trim()).filter(Boolean);
+        if (!recipients.length) throw new Error('The schedule has no recipients.');
+        const sent = await sendEmail(this.db, {
+          to: recipients, tenantId: s.tenant_id, templateCode: 'REPORT_SCHEDULE',
+          subject: `${report.name}: ${period.name}`,
+          html: `<p>${report.name} for ${period.name} is attached.</p><p>Sent by a schedule in FinAI Suite; figures are as posted when it ran.</p>`,
+          attachments: [{ filename: `${report.name.replace(/[^\w.-]+/g, '-').slice(0, 80) || 'report'}-${period.name.replace(/\s+/g, '-')}.xlsx`, contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', content: Buffer.from(file) }],
+        });
+        status = sent.status;
+        detail = sent.detail;
+      } catch (e: any) {
+        detail = String(e?.message ?? e).slice(0, 500);
+      }
+      await this.db.tx(async (tx) => {
+        await tx.run(
+          `UPDATE report_schedules SET last_run_at = NOW(3), last_status = ?, last_detail = ?,
+             next_run_on = CASE WHEN ? = 'SENT' THEN DATE_ADD(DATE_ADD(next_run_on, INTERVAL ? MONTH), INTERVAL ? DAY) ELSE next_run_on END WHERE id = ?`,
+          [status, detail, status, Number(s.months), Number(s.days), s.id],
+        );
+        await audit(tx, { id: s.created_by, tenantId: s.tenant_id, name: 'Report scheduler' }, `report_schedule.${status.toLowerCase()}`, 'report_schedule', s.id, { detail });
+      });
+      results.push({ id: s.id, status, detail });
+    }
+    return results;
+  }
 
   async sources() {
     const [sources, frequencies] = await Promise.all([
@@ -292,7 +353,7 @@ export class ReportBuilderService {
 
   schedules(actor: Actor) {
     return this.db.query(
-      `SELECT s.id, s.frequency_code, s.recipients, s.next_run_on, s.is_active, s.created_at, d.name AS report_name, e.name AS entity_name, f.label AS frequency_label
+      `SELECT s.id, s.frequency_code, s.recipients, s.next_run_on, s.is_active, s.created_at, s.last_run_at, s.last_status, s.last_detail, d.name AS report_name, e.name AS entity_name, f.label AS frequency_label
        FROM report_schedules s JOIN report_definitions d ON d.id = s.definition_id JOIN legal_entities e ON e.id = s.entity_id
        JOIN report_schedule_frequencies f ON f.code = s.frequency_code WHERE s.tenant_id = ? ORDER BY s.next_run_on`, [actor.tenantId],
     );

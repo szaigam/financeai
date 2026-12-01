@@ -30,30 +30,6 @@ const ProviderBody = z.object({
 });
 const ProviderPatch = patchOf(ProviderBody.omit({ code: true }));
 
-const ModelBody = z.object({
-  id: z.string().regex(/^[a-z0-9._-]{2,64}$/),
-  name: z.string().min(1).max(128),
-  providerCode: z.string().min(1).max(32),
-  contextWindow: z.number().int().min(512).max(4000000).default(8192),
-  maxOutputTokens: z.number().int().min(256).max(128000).default(2048),
-  temperature: z.number().min(0).max(2).default(0.10),
-  priorityTier: z.enum(['PRIMARY', 'SECONDARY', 'FALLBACK']).default('PRIMARY'),
-  isActive: z.boolean().default(true),
-  costPer1kInput: z.number().min(0).default(0),
-  costPer1kOutput: z.number().min(0).default(0),
-});
-const ModelPatch = patchOf(ModelBody.omit({ id: true }));
-
-const RoutingPolicyBody = z.object({
-  name: z.string().min(1).max(128),
-  primaryModelId: z.string().min(1).max(64),
-  fallbackModelId: z.string().max(64).nullable().optional(),
-  routingStrategy: z.enum(['PRIORITY', 'COST_AWARE', 'LATENCY_AWARE']).default('PRIORITY'),
-  circuitBreakerThreshold: z.number().int().min(1).max(100).default(5),
-  retryCount: z.number().int().min(0).max(10).default(3),
-  isActive: z.boolean().default(true),
-});
-
 const IngestDocBody = z.object({
   tenantId: z.string().nullable().optional(),
   entityId: z.string().nullable().optional(),
@@ -201,118 +177,6 @@ export class PlatformAIService {
     } finally {
       await operatorAudit(this.db, operator, 'ai.provider_tested', 'ai_provider', code, {}).catch(() => undefined);
     }
-  }
-
-  // --- MODELS ---
-
-  async models() {
-    const rows = await this.db.query(
-      `SELECT m.*, p.label AS provider_name
-       FROM ai_models m
-       LEFT JOIN ai_providers p ON p.code = m.provider_code
-       ORDER BY m.priority_tier ASC, m.is_active DESC, m.name ASC`
-    );
-    return rows.map((r) => ({
-      ...r,
-      is_active: Boolean(r.is_active),
-      cost_per_1k_input: Number(r.cost_per_1k_input),
-      cost_per_1k_output: Number(r.cost_per_1k_output),
-      temperature: Number(r.temperature)
-    }));
-  }
-
-  async createModel(operator: Operator, input: z.infer<typeof ModelBody>) {
-    const [existing] = await this.db.query('SELECT id FROM ai_models WHERE id = ?', [input.id]);
-    if (existing) throw new ConflictException(`Model with ID '${input.id}' already exists.`);
-
-    const now = timestamp();
-    await this.db.tx(async (tx) => {
-      await tx.run(
-        `INSERT INTO ai_models (id, name, provider_code, context_window, max_output_tokens, temperature, priority_tier, is_active, cost_per_1k_input, cost_per_1k_output, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          input.id, input.name, input.providerCode, input.contextWindow, input.maxOutputTokens,
-          input.temperature, input.priorityTier, input.isActive ? 1 : 0,
-          input.costPer1kInput, input.costPer1kOutput, now, now
-        ]
-      );
-      await operatorAudit(tx, operator, 'ai.model_created', 'ai_model', input.id, input);
-    });
-    return { ok: true, id: input.id };
-  }
-
-  async updateModel(operator: Operator, id: string, input: z.infer<typeof ModelPatch>) {
-    const [model] = await this.db.query('SELECT * FROM ai_models WHERE id = ?', [id]);
-    if (!model) throw new NotFoundException(`Model '${id}' not found.`);
-
-    const now = timestamp();
-    await this.db.tx(async (tx) => {
-      await tx.run(
-        `UPDATE ai_models
-         SET name = ?, provider_code = ?, context_window = ?, max_output_tokens = ?,
-             temperature = ?, priority_tier = ?, is_active = ?, cost_per_1k_input = ?, cost_per_1k_output = ?, updated_at = ?
-         WHERE id = ?`,
-        [
-          input.name ?? model.name,
-          input.providerCode ?? model.provider_code,
-          input.contextWindow ?? model.context_window,
-          input.maxOutputTokens ?? model.max_output_tokens,
-          input.temperature ?? model.temperature,
-          input.priorityTier ?? model.priority_tier,
-          input.isActive !== undefined ? (input.isActive ? 1 : 0) : model.is_active,
-          input.costPer1kInput ?? model.cost_per_1k_input,
-          input.costPer1kOutput ?? model.cost_per_1k_output,
-          now,
-          id
-        ]
-      );
-      await operatorAudit(tx, operator, 'ai.model_updated', 'ai_model', id, input);
-    });
-    return { ok: true };
-  }
-
-  async deleteModel(operator: Operator, id: string) {
-    const [model] = await this.db.query('SELECT * FROM ai_models WHERE id = ?', [id]);
-    if (!model) throw new NotFoundException(`Model '${id}' not found.`);
-
-    await this.db.tx(async (tx) => {
-      await tx.run('DELETE FROM ai_models WHERE id = ?', [id]);
-      await operatorAudit(tx, operator, 'ai.model_deleted', 'ai_model', id, { name: model.name });
-    });
-    return { ok: true };
-  }
-
-  // --- ROUTING POLICIES ---
-
-  async routingPolicies() {
-    const rows = await this.db.query(
-      `SELECT r.*, pm.name AS primary_model_name, fm.name AS fallback_model_name
-       FROM ai_routing_policies r
-       LEFT JOIN ai_models pm ON pm.id = r.primary_model_id
-       LEFT JOIN ai_models fm ON fm.id = r.fallback_model_id
-       ORDER BY r.is_active DESC, r.created_at DESC`
-    );
-    return rows.map((r) => ({ ...r, is_active: Boolean(r.is_active) }));
-  }
-
-  async saveRoutingPolicy(operator: Operator, id: string, input: z.infer<typeof RoutingPolicyBody>) {
-    const now = timestamp();
-    await this.db.tx(async (tx) => {
-      await tx.run(
-        `INSERT INTO ai_routing_policies (id, name, primary_model_id, fallback_model_id, routing_strategy, circuit_breaker_threshold, retry_count, is_active, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON DUPLICATE KEY UPDATE
-           name = VALUES(name), primary_model_id = VALUES(primary_model_id), fallback_model_id = VALUES(fallback_model_id),
-           routing_strategy = VALUES(routing_strategy), circuit_breaker_threshold = VALUES(circuit_breaker_threshold),
-           retry_count = VALUES(retry_count), is_active = VALUES(is_active)`,
-        [
-          id, input.name, input.primaryModelId, input.fallbackModelId ?? null,
-          input.routingStrategy, input.circuitBreakerThreshold, input.retryCount, input.isActive ? 1 : 0, now
-        ]
-      );
-      await operatorAudit(tx, operator, 'ai.routing_policy_saved', 'ai_routing_policy', id, input);
-    });
-    return { ok: true, id };
   }
 
   // --- TELEMETRY & SPECIALIST AGENTS ---
@@ -569,14 +433,6 @@ export class PlatformAIController {
   @OperatorArea('ai_infrastructure') @Post('ai/providers') createProvider(@Req() r: any, @Body() b: unknown) { return this.ai.createProvider(r.operator, parse(ProviderBody, b)); }
   @OperatorArea('ai_infrastructure') @Patch('ai/providers/:code') updateProvider(@Req() r: any, @Param('code') c: string, @Body() b: unknown) { return this.ai.updateProvider(r.operator, c, parse(ProviderPatch, b)); }
   @OperatorArea('ai_infrastructure') @Post('ai/providers/:code/test') @HttpCode(200) testProvider(@Req() r: any, @Param('code') c: string) { return this.ai.testProvider(r.operator, c); }
-
-  @OperatorArea('ai_infrastructure') @Get('ai/models') models() { return this.ai.models(); }
-  @OperatorArea('ai_infrastructure') @Post('ai/models') createModel(@Req() r: any, @Body() b: unknown) { return this.ai.createModel(r.operator, parse(ModelBody, b)); }
-  @OperatorArea('ai_infrastructure') @Patch('ai/models/:id') updateModel(@Req() r: any, @Param('id') id: string, @Body() b: unknown) { return this.ai.updateModel(r.operator, id, parse(ModelPatch, b)); }
-  @OperatorArea('ai_infrastructure') @Delete('ai/models/:id') deleteModel(@Req() r: any, @Param('id') id: string) { return this.ai.deleteModel(r.operator, id); }
-
-  @OperatorArea('ai_infrastructure') @Get('ai/routing') routingPolicies() { return this.ai.routingPolicies(); }
-  @OperatorArea('ai_infrastructure') @Post('ai/routing/:id') saveRoutingPolicy(@Req() r: any, @Param('id') id: string, @Body() b: unknown) { return this.ai.saveRoutingPolicy(r.operator, id, parse(RoutingPolicyBody, b)); }
 
   @OperatorArea('ai_infrastructure') @Get('ai/telemetry') telemetry() { return this.ai.telemetry(); }
   @OperatorArea('ai_infrastructure') @Get('ai/agents') specialistAgents() { return this.ai.specialistAgents(); }

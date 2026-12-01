@@ -45,7 +45,11 @@ export class CollectionsService {
       const report = await this.analysis.ratioReport(actor, entity, period, 'ltm', 'year');
       dso = report.ratios.find((r: any) => r.ratio_key === 'dso') ?? null;
     }
-    return { as_of: q.asOf, currency: entity.functional_currency, totals: aging.totals, buckets: aging.buckets, total: aging.total, customers, levels, write_offs: writeOffs, dso };
+    // The receivables control account beside the invoices: with no invoices recorded (balances uploaded from statements),
+    // the ledger still holds what customers owe, and the page must say so rather than show nothing owed.
+    const control = await this.subledger.reconciliation(actor, 'AR', q.entityId, q.asOf);
+    const ledger = { balance: control.control_balance, in_use: control.in_use, imported_balance: control.imported_balance, reconciled: control.reconciled };
+    return { as_of: q.asOf, currency: entity.functional_currency, totals: aging.totals, buckets: aging.buckets, total: aging.total, customers, levels, write_offs: writeOffs, dso, ledger };
   }
 
   private async writeOffs(actor: Actor, entityId: string) {

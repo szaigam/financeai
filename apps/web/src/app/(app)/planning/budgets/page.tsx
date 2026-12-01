@@ -318,7 +318,7 @@ export default function BudgetsPage() {
         {query.isPending && <Skeleton rows={8} />}
         {query.error && <ErrorState error={query.error} onRetry={() => query.refetch()} />}
         {query.data?.length === 0 && (
-          <EmptyState title="No budgets yet">
+          <EmptyState title="No budgets yet" requires="planning.edit">
             Create your first budget version to start planning.
           </EmptyState>
         )}

@@ -113,6 +113,8 @@ class RatioDefinition(BaseModel):
     multiplier: Amount = Decimal(1)
     times_days: bool = False
     use_average: bool = False
+    # NUMERATOR or DENOMINATOR: the side that is a flow, annualised by 12 / months in the range when set against a balance.
+    annualise: str | None = None
     positive_denominator: bool = False
     unit_code: str = "TIMES"
     suffix: str = ""
@@ -142,6 +144,8 @@ class DupontStep(BaseModel):
     formula: str
     numerator_key: str
     denominator_key: str
+    # NUMERATOR or DENOMINATOR: the flow side, annualised as the ratio report annualises it (dupont_steps.annualise).
+    annualise: str | None = None
 
 
 class DupontModel(BaseModel):
@@ -165,6 +169,9 @@ class RangeData(BaseModel):
     start: str
     end: str
     days_in_year: int | None = None
+    # The months of trading the movements cover (twelve for each annual statement posted into one month); the range's
+    # calendar months when not given.
+    flow_months: int | None = None
     movements: list[Row]
     closing: list[Row]
     opening: list[Row] = []
@@ -189,10 +196,14 @@ def _context(data: RangeData, days_in_year: int | None = None) -> dict:
         debt_service_basis = "UNAVAILABLE" if positions["total_debt"] != ZERO else "NO_DEBT"
     effective_days = days_in_year or data.days_in_year
     calc_days = int(effective_days) if effective_days and effective_days > 0 else (date.fromisoformat(data.end) - date.fromisoformat(data.start)).days + 1
+    # Calendar months the range covers, so a month's or a quarter's flows can be put on a yearly footing.
+    d1, d2 = date.fromisoformat(data.start), date.fromisoformat(data.end)
+    months = data.flow_months or max(1, (d2.year - d1.year) * 12 + d2.month - d1.month + 1)
     return {
         "flows": flows, "positions": positions,
         "opening": opening_pos,
         "days": calc_days,
+        "months": months,
         "unavailable": _unavailable(flows, positions, data.extras),
         "purchases_basis": purchases_basis,
         "debt_service_basis": debt_service_basis,
@@ -222,6 +233,11 @@ def _ratio_value(d: RatioDefinition, ctx: dict, basis: str = "default") -> dict:
     if d.positive_denominator and denominator < ZERO:
         return {**base, "value": None, "reason": "The denominator is negative, so this ratio has no meaning."}
     value = numerator / denominator * d.multiplier
+    # A flow against a balance is a yearly rate: twelve over the months the range covers (1 for a twelve-month range).
+    if d.annualise == "NUMERATOR":
+        value *= Decimal(12) / Decimal(ctx["months"])
+    elif d.annualise == "DENOMINATOR":
+        value /= Decimal(12) / Decimal(ctx["months"])
     if d.times_days:
         value *= ctx["days"]
     # The unrounded value is kept for ratios composed of others (the cash conversion cycle), so they round once.
@@ -261,6 +277,9 @@ def _dupont(models: list[DupontModel], ctx: dict) -> list[dict]:
             n, _ = _measure(ctx, step.numerator_key, False)
             d, _ = _measure(ctx, step.denominator_key, False)
             factor = None if d == ZERO else n / d
+            if factor is not None and step.annualise:
+                yearly = Decimal(12) / Decimal(ctx.get("months") or 12)
+                factor = factor * yearly if step.annualise == "NUMERATOR" else factor / yearly
             if factor is None:
                 product, reason = None, f"{step.label} is not available because its denominator is zero."
             elif product is not None:

@@ -47,6 +47,8 @@ export interface KpiMeta {
   statement: 'Income Statement' | 'Balance Sheet' | 'Cash Flow Statement' | 'Ratio Engine';
   drillDownHref: string;
   lowerIsBetter?: boolean;
+  /** What a negative figure means, shown under it (net debt below zero is a net cash position). */
+  negativeLabel?: string;
   isRatio?: boolean;
   unitSuffix?: string;
   defaultSelected: boolean;
@@ -296,6 +298,7 @@ export const KPI_REGISTRY: KpiMeta[] = [
     statement: 'Balance Sheet',
     drillDownHref: '/corporate-finance/capital-structure',
     lowerIsBetter: true,
+    negativeLabel: 'Net cash position: cash exceeds borrowings',
     defaultSelected: false,
   },
 
@@ -488,7 +491,7 @@ export function KpiCardGrid({ kpis, trendMonths, previousLabel, rangeLabel }: Pr
       )}
 
       {/* Grid of Dynamic KPI Cards Matching Executive Design (Max 5 per row on desktop) */}
-      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
+      <div className="kpi-grid">
         {activeKpis.map((kpi, idx) => {
           const data = kpis[kpi.key];
           const hasValue = data && data.value !== null && data.value !== undefined;
@@ -520,6 +523,7 @@ export function KpiCardGrid({ kpis, trendMonths, previousLabel, rangeLabel }: Pr
               comparativeLabel={`vs. ${previousLabel}`}
               formula={kpi.formula}
               isLowerBetter={kpi.lowerIsBetter}
+              negativeLabel={kpi.negativeLabel}
               accentTheme={themeName}
               onShowFormula={() => {
                 setFormulaModalData({

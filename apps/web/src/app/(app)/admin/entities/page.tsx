@@ -68,7 +68,78 @@ function EntityForm({ entity, onClose }: { entity: Entity | null; onClose: () =>
   );
 }
 
+/** Labels for the assumptions the ledger can suggest, shown beside each value and how it was read. */
+const SUGGESTION_LABELS: Record<string, string> = {
+  revenue_growth_y1: 'Year-1 revenue growth', growth_fade_pp: 'Annual growth fade', capex_pct_revenue: 'CapEx % of revenue',
+  forecast_da_rate: 'D&A % of depreciable PP&E', scheduled_ltd_repayment: 'Scheduled annual debt repayment', dividend_payout_ratio: 'Dividend payout ratio',
+};
+
+/**
+ * Assumptions the company's own completed years can support (GET /corporate/projection/history), offered for review:
+ * applying them fills the form and marks the source as the ledger; nothing is saved until the person saves.
+ */
+function LedgerSuggestions({ entity, onApply }: { entity: Entity; onApply: (values: Record<string, string>) => void }) {
+  const { entity: current, period, user } = useWorkspace();
+  const usable = Boolean(period) && current.id === entity.id;
+  const q = useQuery<any>({
+    queryKey: ['projection-history', entity.id, period?.id],
+    enabled: usable,
+    queryFn: () => api(`/corporate/projection/history?entityId=${entity.id}&periodId=${period!.id}`),
+  });
+  if (!usable) return null;
+  const list: { key: string; value: string; method: string }[] = q.data?.suggested_assumptions ?? [];
+  const show = (key: string, v: string) => (key === 'scheduled_ltd_repayment'
+    ? Number(v).toLocaleString(user.locale, { maximumFractionDigits: 2 })
+    : `${(Number(v) * 100).toLocaleString(user.locale, { maximumFractionDigits: 2 })}%`);
+  return (
+    <div className="rounded-lg border border-accent/30 bg-accent-soft/40 p-3 text-[12px]">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="font-semibold text-ink">Suggested from the ledger to {period!.name}</p>
+        {list.length > 0 && (
+          <button type="button" className="btn" onClick={() => onApply(Object.fromEntries(list.map((s) => [s.key, s.value])))}>Fill these fields</button>
+        )}
+      </div>
+      {q.isPending ? <p className="mt-1 text-ink-2">Reading completed financial years…</p>
+        : !list.length ? <p className="mt-1 text-ink-2">{q.data?.reason ?? 'The ledger has too little history to suggest assumptions.'}</p>
+          : (
+            <ul className="mt-2 space-y-1">
+              {list.map((s) => (
+                <li key={s.key} className="flex flex-wrap justify-between gap-x-3">
+                  <span><span className="font-medium">{SUGGESTION_LABELS[s.key] ?? s.key}</span> <span className="text-ink-2">· {s.method}</span></span>
+                  <span className="font-mono tabular">{show(s.key, s.value)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+      <p className="mt-2 text-[11px] text-ink-2">Share price, beta, risk-free rate, terminal growth, materiality and cash policy are market data or judgement, so they are not suggested.</p>
+    </div>
+  );
+}
+
+/**
+ * The formulas an assumption feeds, directly or through others (POST /formulas/impact), so the effect of a change is
+ * visible before it is saved. Saving recalculates exactly these.
+ */
+function Affects({ assumption, names }: { assumption: string; names: Map<string, string> }) {
+  const q = useQuery<any>({
+    queryKey: ['formula-impact', assumption],
+    queryFn: () => api('/formulas/impact', { method: 'POST', body: { changedKeys: [assumption] } }),
+    staleTime: 5 * 60_000,
+  });
+  const ids: string[] = q.data?.affected_formula_ids ?? [];
+  if (!q.data) return null;
+  if (!ids.length) return <span className="text-[11px] text-ink-3">Feeds no formula</span>;
+  const list = ids.map((id) => names.get(id) ?? id);
+  return (
+    <span className="text-[11px] text-ink-2" title={list.join(', ')}>
+      Feeds {ids.length} formula{ids.length > 1 ? 's' : ''}: {list.slice(0, 3).join(', ')}{ids.length > 3 ? ` +${ids.length - 3}` : ''}
+    </span>
+  );
+}
+
 function AssumptionsDrawer({ entity, onClose }: { entity: Entity; onClose: () => void }) {
+  const formulaList = useQuery<any>({ queryKey: ['formulas', 'names'], queryFn: () => api('/formulas?activeOnly=true'), staleTime: 5 * 60_000 });
+  const formulaNames = new Map<string, string>((formulaList.data?.formulas ?? []).map((f: any) => [f.formula_id, f.name]));
   const { currencies, reportingScales } = useWorkspace();
   const client = useQueryClient();
   const query = useQuery<any>({
@@ -138,7 +209,7 @@ function AssumptionsDrawer({ entity, onClose }: { entity: Entity; onClose: () =>
         score_convention: (form.score_convention || 'strict') as 'strict' | 'workbook',
         reporting_currency: form.reporting_currency || entity.functional_currency,
         reporting_scale: form.reporting_scale || 'UNITS',
-        assumption_source: (form.assumption_source || 'USER') as 'USER' | 'WORKBOOK_IMPORT' | 'SYSTEM_DEFAULT' | 'API',
+        assumption_source: (form.assumption_source || 'USER') as 'USER' | 'WORKBOOK_IMPORT' | 'SYSTEM_DEFAULT' | 'API' | 'LEDGER',
         validation_status: (form.validation_status || 'VALID') as 'VALID' | 'PENDING_REVIEW' | 'STALE',
       },
     }),
@@ -164,6 +235,7 @@ function AssumptionsDrawer({ entity, onClose }: { entity: Entity; onClose: () =>
         value={form[key] ?? ''}
         onChange={(e) => setForm({ ...form, [key]: e.target.value })}
       />
+      <Affects assumption={key} names={formulaNames} />
     </Field>
   );
 
@@ -176,6 +248,7 @@ function AssumptionsDrawer({ entity, onClose }: { entity: Entity; onClose: () =>
           <p className="text-[12px] text-ink-2">
             Rates use decimal form (e.g. <span className="font-mono">0.04</span> = 4%). Leave blank where unknown so dependent models explicitly report missing inputs instead of guessing zero.
           </p>
+          <LedgerSuggestions entity={entity} onApply={(values) => setForm((f) => ({ ...f, ...values, assumption_source: 'LEDGER' }))} />
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {numField('share_price', `Share price (${entity.functional_currency})`)}
             {numField('shares_outstanding', 'Shares outstanding')}
@@ -251,6 +324,7 @@ function AssumptionsDrawer({ entity, onClose }: { entity: Entity; onClose: () =>
                 <option value="WORKBOOK_IMPORT">Workbook / model import</option>
                 <option value="SYSTEM_DEFAULT">System default</option>
                 <option value="API">API integration</option>
+                <option value="LEDGER">Derived from the ledger</option>
               </select>
             </Field>
             <Field label="Validation status">

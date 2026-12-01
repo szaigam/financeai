@@ -179,7 +179,7 @@ function Schedules() {
   const toggle = useMutation({ mutationFn: (s: any) => api(`/report-builder/schedules/${s.id}`, { method: 'PATCH', body: { isActive: !s.is_active } }), onSuccess: refresh });
   return (
     <div className="grid gap-4">
-      <Card><p className="p-4 text-[13px]">These are records of what should run. No scheduler is running and email is not connected, so nothing is generated or sent automatically.</p></Card>
+      <Card><p className="p-4 text-[13px]">Each hour, schedules that are due are sent as Excel files to their recipients, for the latest period that has ended, through the email provider set up in Super Admin. The next run date moves on only when the provider accepts the email; otherwise the reason shows under Last run and it is tried again a day later.</p></Card>
       {can('reports.build') && (
         <Card title="New schedule">
           <form className="flex flex-wrap items-end gap-3 p-4" onSubmit={(e) => { e.preventDefault(); create.mutate(); }}>
@@ -202,11 +202,17 @@ function Schedules() {
         {list.data?.length === 0 && <EmptyState title="No schedules yet" />}
         {Boolean(list.data?.length) && (
           <table className="fin-table">
-            <thead><tr><th>Report</th><th>Entity</th><th>Frequency</th><th>Recipients</th><th>Next run</th><th>Status</th><th><span className="sr-only">Action</span></th></tr></thead>
+            <thead><tr><th>Report</th><th>Entity</th><th>Frequency</th><th>Recipients</th><th>Next run</th><th>Status</th><th>Last run</th><th><span className="sr-only">Action</span></th></tr></thead>
             <tbody>
               {list.data!.map((s) => (
                 <tr key={s.id}>
                   <td>{s.report_name}</td><td>{s.entity_name}</td><td>{s.frequency_label}</td><td>{s.recipients}</td><td className="tabular">{s.next_run_on}</td><td>{s.is_active ? 'Active' : 'Paused'}</td>
+                  <td className="text-[12px]">{s.last_status ? (
+                    <span title={s.last_detail ?? undefined} className={s.last_status === 'SENT' ? 'text-positive' : 'text-warning'}>
+                      {s.last_status === 'SENT' ? 'Sent' : s.last_status === 'NOT_CONFIGURED' ? 'Not sent: email not set up' : 'Failed'}
+                      {s.last_run_at ? ` · ${String(s.last_run_at).slice(0, 16)}` : ''}{s.last_status !== 'SENT' && s.last_detail ? ` · ${s.last_detail}` : ''}
+                    </span>
+                  ) : <span className="text-ink-3">Not run yet</span>}</td>
                   <td className="text-end">{can('reports.build') && <button className="text-accent hover:underline" onClick={() => toggle.mutate(s)}>{s.is_active ? 'Pause' : 'Resume'}</button>}</td>
                 </tr>
               ))}

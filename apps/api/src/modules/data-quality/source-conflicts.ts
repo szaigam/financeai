@@ -4,14 +4,13 @@ import { type Actor, CurrentActor, RequirePermission } from '../../auth/auth.js'
 import { DB, type Db, timestamp } from '../../db/db.js';
 import { parse } from '../../http.js';
 import { audit, loadEntity } from '../../ledger/entities.js';
+import { IMPORTED_SOURCES } from '../../ledger/balances.js';
 import { JournalsService } from '../../ledger/journals.service.js';
 import { CalculationOrchestratorService } from '../formulas/formulas.service.js';
 
 const Scope = z.object({ entityId: z.string().min(1), periodId: z.string().min(1) });
 const ResolveBody = Scope.extend({ authoritativeSource: z.string().min(1).max(160), reason: z.string().trim().min(1).max(500) });
 
-/** Journal sources that bring figures in from outside: a statement upload, or a file import or connector sync. */
-const IMPORTED = ['STATEMENT_IMPORT', 'IMPORT'];
 
 interface Source { key: string; label: string; kind: 'STATEMENT_UPLOAD' | 'FILE_IMPORT' | 'SYNC'; journals: string[]; accounts: number; posted: string }
 
@@ -49,8 +48,8 @@ export class SourceConflictService {
        LEFT JOIN import_journals ij ON ij.journal_id = j.id LEFT JOIN import_batches ib ON ib.id = ij.batch_id
        LEFT JOIN sync_runs sr ON sr.import_batch_id = ib.id LEFT JOIN connections c ON c.id = sr.connection_id
        WHERE j.tenant_id = ? AND j.entity_id = ? AND j.status = 'POSTED' AND j.reversal_of_id IS NULL
-         AND j.source IN (${IMPORTED.map(() => '?').join(',')}) AND j.journal_date BETWEEN ? AND ?`,
-      [actor.tenantId, entity.id, ...IMPORTED, period.start_date, period.end_date],
+         AND j.source IN (${IMPORTED_SOURCES.map(() => '?').join(',')}) AND j.journal_date BETWEEN ? AND ?`,
+      [actor.tenantId, entity.id, ...IMPORTED_SOURCES, period.start_date, period.end_date],
     );
     const keyOf = (j: any): { key: string; label: string; kind: Source['kind'] } => j.upload_id ? { key: `UPLOAD:${j.upload_id}`, label: `Statement upload "${j.upload_title}"`, kind: 'STATEMENT_UPLOAD' }
       : j.connection_id ? { key: `SYNC:${j.connection_id}`, label: `Sync from ${j.connection_name}`, kind: 'SYNC' }

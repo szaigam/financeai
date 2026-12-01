@@ -1,5 +1,30 @@
 import type { Queryable } from '../db/db.js';
 
+/** Journal sources that bring figures in from outside: a statement upload, or a file import or connector sync. */
+export const IMPORTED_SOURCES = ['STATEMENT_IMPORT', 'IMPORT'];
+
+/**
+ * The months of trading a range's income and expense movements cover, for putting flows on a yearly footing. Normally
+ * the range's calendar months; but an annual statement upload posts a whole year's income statement into the year's last
+ * month, so a range holding such a posting covers twelve months for each one. Without this a December holding a year's
+ * revenue was multiplied by twelve again (payables turnover 240x instead of 20x).
+ */
+export async function flowMonths(db: Queryable, entityId: string, from: string, to: string): Promise<number> {
+  const [y1, m1] = from.slice(0, 7).split('-').map(Number);
+  const [y2, m2] = to.slice(0, 7).split('-').map(Number);
+  const calendar = Math.max(1, (y2 - y1) * 12 + (m2 - m1) + 1);
+  const [row] = await db.query(
+    `SELECT COUNT(DISTINCT j.id) AS n FROM journals j
+     JOIN statement_import_journals sj ON sj.journal_id = j.id JOIN statement_imports si ON si.id = sj.import_id
+     WHERE j.entity_id = ? AND j.status IN ('POSTED','REVERSED') AND j.source = 'STATEMENT_IMPORT' AND si.frequency_code = 'ANNUAL'
+       AND j.journal_date BETWEEN ? AND ?
+       AND EXISTS (SELECT 1 FROM journal_lines jl JOIN accounts a ON a.id = jl.account_id JOIN account_subtypes s ON s.code = a.subtype
+                   WHERE jl.journal_id = j.id AND s.statement = 'PL')`,
+    [entityId, from.slice(0, 10), to.slice(0, 10)],
+  );
+  return Math.max(calendar, 12 * Number(row?.n ?? 0));
+}
+
 /**
  * Posted amounts per account between two dates, as the calculation engine reads them. A REVERSED journal stays in
  * the ledger, offset by its reversal.
@@ -126,6 +151,21 @@ export async function ledgerBalances(
   }
 
   return mapped;
+}
+
+/**
+ * Adds one range's ledgerBalances rows to another's, account by account, in exact decimals: a closing balance is the
+ * previous closing plus the movements since. Lets a run of months be rolled forward from one full-history query instead
+ * of summing the whole ledger again for every month. The non-cash parts are added too; tags and kinds are the account's.
+ */
+export function addLedgerRows(base: any[], add: any[]): any[] {
+  const out = new Map<string, any>(base.map((r) => [r.account_id, { ...r }]));
+  for (const r of add) {
+    const cur = out.get(r.account_id);
+    if (!cur) { out.set(r.account_id, { ...r }); continue; }
+    for (const k of ['debit', 'credit', 'non_cash_debit', 'non_cash_credit']) cur[k] = fromScaled(toScaled(cur[k]) + toScaled(r[k]));
+  }
+  return [...out.values()].sort((a, b) => String(a.code).localeCompare(String(b.code)));
 }
 
 /**

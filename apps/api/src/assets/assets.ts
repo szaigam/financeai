@@ -298,8 +298,13 @@ export class AssetsService implements JournalHooks {
     const check = (total: string, row: any, side: string) => this.calc.call('/v1/subledger/reconcile', {
       subledger_total: total, control_debit: row.debit, control_credit: row.credit, control_side: side,
     });
+    // No asset has ever been registered for the company: the ledger's asset balances came from elsewhere (an uploaded
+    // statement, say), and a difference against an empty register is not a reconciling item.
+    const [registered] = await this.db.query('SELECT COUNT(*) AS n FROM fixed_assets WHERE entity_id = ?', [entityId]);
+    const inUse = Number(registered?.n ?? 0) > 0;
     return {
-      cost: await check(totals.cost, cost, 'DEBIT'), accumulated: await check(totals.accumulated, accumulated, 'CREDIT'),
+      cost: { ...(await check(totals.cost, cost, 'DEBIT')), in_use: inUse },
+      accumulated: { ...(await check(totals.accumulated, accumulated, 'CREDIT')), in_use: inUse },
       uncovered,
     };
   }

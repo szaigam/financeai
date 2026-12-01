@@ -1,3 +1,4 @@
+import { compactAmount } from '@/lib/chart-format';
 export interface WorkingCapitalRatio {
   ratio_key: string;
   category_code: string;
@@ -138,7 +139,7 @@ export function splitCurrencyAmount(
   return { currency: code, numberStr, isNegative };
 }
 
-/** Compact currency string for donut holes and constrained visual widgets (e.g. "INR 2.21M"). */
+/** Compact currency string for donut holes and constrained visual widgets: ₹2.21Cr, $3.4M, negatives in brackets. */
 export function formatShortCurrency(
   val: string | number | null | undefined,
   currency?: string
@@ -146,19 +147,8 @@ export function formatShortCurrency(
   if (val === null || val === undefined || val === '') return '—';
   const n = typeof val === 'number' ? val : Number(String(val).replace(/,/g, ''));
   if (isNaN(n)) return '—';
-  const prefix = currency ? `${currency} ` : '';
-  const abs = Math.abs(n);
-  let formatted = '';
-  if (abs >= 1_000_000_000) {
-    formatted = `${(abs / 1_000_000_000).toFixed(2)}B`;
-  } else if (abs >= 1_000_000) {
-    formatted = `${(abs / 1_000_000).toFixed(2)}M`;
-  } else if (abs >= 1_000) {
-    formatted = `${(abs / 1_000).toFixed(1)}k`;
-  } else {
-    formatted = abs.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  }
-  return n < 0 ? `(${prefix}${formatted})` : `${prefix}${formatted}`;
+  const text = compactAmount(Math.abs(n), { currency, digits: 2 });
+  return n < 0 ? `(${text})` : text;
 }
 
 /** Formats a raw number or string with strict 2-decimal precision. */

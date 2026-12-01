@@ -45,7 +45,7 @@ function Runs() {
       <Card>
         {query.isPending && <Skeleton />}
         {query.error && <ErrorState error={query.error} onRetry={() => query.refetch()} />}
-        {query.data?.length === 0 && <EmptyState title="No payroll runs yet">Set up a salary structure and employees, then start a run.</EmptyState>}
+        {query.data?.length === 0 && <EmptyState title="No payroll runs yet" requires="payroll.manage">Set up a salary structure and employees, then start a run.</EmptyState>}
         {Boolean(query.data?.length) && (
           <div className="overflow-auto">
             <table className="fin-table">

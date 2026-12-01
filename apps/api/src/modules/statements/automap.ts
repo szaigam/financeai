@@ -1,6 +1,7 @@
 import type { Actor } from '../../auth/auth.js';
 import { type Queryable, timestamp } from '../../db/db.js';
 import { audit } from '../../ledger/entities.js';
+import { accountClassifier } from './classify.js';
 import { methodsNeedingReview, saveMapping } from './mapping-store.js';
 import { meaningReader } from './meanings.js';
 import { lineKey } from './spreadsheet.js';
@@ -31,7 +32,8 @@ export interface AutoMapResult {
 /**
  * Maps each unmapped line of an upload to an account, in this order: an account of the same name; the account holding the
  * role a rule names (retained earnings); an account with the same code, the same kind and a word of its name in common; otherwise a
- * new account with the file's own code and name. Lines no rule recognises are left for a person. Every choice is saved as
+ * new account with the file's own code and name. The account type a trial balance states limits each step to accounts of
+ * that class (accountClassifier). Lines neither the wording nor the type recognises are left for a person. Every choice is saved as
  * the company's mapping with the method that found it. A method marked needs_review (mapping_methods) leaves the mapping
  * waiting for a person, so an uncertain match is never posted unseen; confirmed mappings serve the next upload.
  */
@@ -39,15 +41,15 @@ export async function autoMap(db: Queryable, actor: Actor, upload: { id: string;
   const [kind] = await db.query('SELECT code, statement FROM statement_kinds WHERE code = ?', [kindCode]);
   const result: AutoMapResult = { mapped: 0, created: [], unmatched: [], to_review: 0 };
   if (!kind?.statement) return result;
-  const [lines, saved, rules, patterns, accounts, controls] = await Promise.all([
-    db.query('SELECT line_key, label FROM statement_import_lines WHERE import_id = ? AND kind_code = ? ORDER BY line_no', [upload.id, kindCode]),
+  const [lines, saved, patterns, accounts, controls] = await Promise.all([
+    db.query('SELECT line_key, label, source_type FROM statement_import_lines WHERE import_id = ? AND kind_code = ? ORDER BY line_no', [upload.id, kindCode]),
     db.query('SELECT line_key, account_id FROM statement_line_maps WHERE entity_id = ? AND kind_code = ?', [upload.entity_id, kindCode]),
-    db.query('SELECT phrase, subtype_code, control_role FROM statement_line_rules ORDER BY priority, LENGTH(phrase) DESC'),
     db.query('SELECT pattern FROM statement_total_patterns'),
     db.query(`SELECT a.id, a.code, a.name, a.subtype, s.statement, a.cash_flow_tag, s.default_cash_flow_tag FROM accounts a JOIN account_subtypes s ON s.code = a.subtype WHERE a.tenant_id = ? AND a.is_active = 1 ORDER BY a.code`, [actor.tenantId]),
     db.query(`SELECT c.account_id, c.role_code, r.subledger_only FROM control_accounts c JOIN control_account_roles r ON r.code = c.role_code WHERE c.tenant_id = ?`, [actor.tenantId]),
   ]);
   const readMeaning = await meaningReader(db);
+  const classifier = await accountClassifier(db);
   const subtypes = new Map((await db.query('SELECT code, statement, default_cash_flow_tag, code_start FROM account_subtypes')).map((s) => [s.code, s]));
   const done = new Set(saved.map((m) => m.line_key));
   const fits = (statement: string) => kind.statement === 'TB' || statement === kind.statement;
@@ -76,33 +78,36 @@ export async function autoMap(db: Queryable, actor: Actor, upload: { id: string;
       // A total or result line (profit before tax, total assets) is checked against, never posted.
       || Boolean(readMeaning(kindCode, line.line_key)?.is_total);
     if (isMemoOrRatio) { await save(line.line_key, 'IGNORE', null, 'TOTAL_OR_MEMO'); continue; }
-    const same = accounts.find((a) => norm(a.name) === plain && fits(a.statement));
+    // The account type the file states (a trial balance's "Account Type" column) narrows what the line can be, so an
+    // account of the same name but of another class is not taken, and the wording chooses only within the class.
+    const classCode = classifier.classOf(line.source_type);
+    const within = classifier.subtypesOf(classCode);
+    const same = accounts.find((a) => norm(a.name) === plain && fits(a.statement) && (!within || within.has(a.subtype)));
     if (same) { await save(line.line_key, 'ACCOUNT', same.id, 'EXACT_NAME'); continue; }
-    const rule = rules.find((r) => {
-      const st = subtypes.get(r.subtype_code);
-      return Boolean(st && fits(st.statement) && plain.includes(norm(r.phrase)));
-    });
-    const subtype = rule ? subtypes.get(rule.subtype_code) : null;
-    if (!rule || !subtype || !fits(subtype.statement)) { result.unmatched.push(line.label); continue; }
-    if (rule.control_role) {
-      const role = controls.find((c) => c.role_code === rule.control_role);
+    const found = classifier.classify(name, line.source_type, kind.statement);
+    const subtype = found ? subtypes.get(found.subtype) : null;
+    if (!found || !subtype || !fits(subtype.statement)) { result.unmatched.push(line.label); continue; }
+    if (found.controlRole) {
+      const role = controls.find((c) => c.role_code === found.controlRole);
       if (role) { await save(line.line_key, 'ACCOUNT', role.account_id, 'CONTROL_ROLE'); continue; }
     }
-    const byCode = code ? accounts.find((a) => a.code === code && a.subtype === rule.subtype_code && !controlled.has(a.id) && shareWord(a.name, name)) : null;
+    const byCode = code ? accounts.find((a) => a.code === code && a.subtype === found.subtype && !controlled.has(a.id) && shareWord(a.name, name)) : null;
     if (byCode) { await save(line.line_key, 'ACCOUNT', byCode.id, 'CODE_AND_WORD'); continue; }
     if (!canCreate) { result.unmatched.push(line.label); continue; }
     // The file's own code where it is free, else the same code with a suffix. A line without a code takes the next number
     // after the highest code of its kind, so a new revenue account sits beside the other revenue accounts.
-    let newCode = code ?? nextCodeFor(rule.subtype_code, accounts, codes, subtype.code_start ?? null);
+    let newCode = code ?? nextCodeFor(found.subtype, accounts, codes, subtype.code_start ?? null);
     for (let n = 1; codes.has(newCode); n++) newCode = `${code ?? newCode.replace(/-\d+$/, '')}-${n}`;
     const id = crypto.randomUUID();
     await db.run('INSERT INTO accounts (id, tenant_id, code, name, subtype, cash_flow_tag, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)', [
-      id, actor.tenantId, newCode.slice(0, 32), name.slice(0, 160), rule.subtype_code, subtype.default_cash_flow_tag, timestamp(),
+      id, actor.tenantId, newCode.slice(0, 32), name.slice(0, 160), found.subtype, subtype.default_cash_flow_tag, timestamp(),
     ]);
     codes.add(newCode);
-    accounts.push({ id, code: newCode, name, subtype: rule.subtype_code, statement: subtype.statement, default_cash_flow_tag: subtype.default_cash_flow_tag });
-    result.created.push({ code: newCode, name, subtype: rule.subtype_code });
-    await save(line.line_key, 'ACCOUNT', id, 'NEW_ACCOUNT');
+    accounts.push({ id, code: newCode, name, subtype: found.subtype, statement: subtype.statement, default_cash_flow_tag: subtype.default_cash_flow_tag });
+    result.created.push({ code: newCode, name, subtype: found.subtype });
+    // Where the file's account type and the wording agree on the kind, the new account is as sure as a matching name;
+    // a kind taken from one of them alone waits for a person.
+    await save(line.line_key, 'ACCOUNT', id, found.agreed && found.phrase ? 'TYPE_AND_WORDING' : 'NEW_ACCOUNT');
   }
   if (result.mapped || result.created.length) {
     await audit(db, actor, 'statements.auto_mapped', 'statement_import', upload.id, { kind: kindCode, mapped: result.mapped, created: result.created.map((c) => c.code), unmatched: result.unmatched.length, to_review: result.to_review });

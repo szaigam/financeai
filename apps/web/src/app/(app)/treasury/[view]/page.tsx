@@ -1,5 +1,6 @@
 'use client';
 
+import { chartValue } from '@/lib/chart-format';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { notFound } from 'next/navigation';
 import { use, useMemo, useState } from 'react';
@@ -111,7 +112,7 @@ function Position() {
 
       return (
         <>
-          <div className="mb-4 grid gap-3.5 sm:grid-cols-2 lg:grid-cols-5">
+          <div className="mb-4 kpi-grid">
             <ExecutiveTile
               label="Total Cash & Equivalents"
               value={<Money value={d.total} />}
@@ -133,20 +134,33 @@ function Position() {
               theme="amber"
               subtitle="Set under Treasury policy"
             />
-            <ExecutiveTile
-              label="Period Inflows"
-              value={<Money value={d.movements?.total_inflows ?? null} />}
-              icon={ArrowDownRight}
-              theme="purple"
-              subtitle="Receipts & customer collections"
-            />
-            <ExecutiveTile
-              label="Period Outflows"
-              value={<Money value={d.movements?.total_outflows ?? null} />}
-              icon={ArrowUpRight}
-              theme="orange"
-              subtitle="Vendor disbursements & debt service"
-            />
+            {/* Uploaded statements carry each month's cash change as one net line: show that, not a gross split. */}
+            {d.movements_basis === 'NET_FROM_STATEMENTS' ? (
+              <ExecutiveTile
+                label="Net cash movement (period)"
+                value={<Money value={d.movements ? String(Number(d.movements.total_inflows) - Number(d.movements.total_outflows)) : null} />}
+                icon={ArrowDownRight}
+                theme="purple"
+                subtitle="From uploaded statements, which give the net change only"
+              />
+            ) : (
+              <>
+                <ExecutiveTile
+                  label="Period Inflows"
+                  value={<Money value={d.movements?.total_inflows ?? null} />}
+                  icon={ArrowDownRight}
+                  theme="purple"
+                  subtitle="Receipts & customer collections"
+                />
+                <ExecutiveTile
+                  label="Period Outflows"
+                  value={<Money value={d.movements?.total_outflows ?? null} />}
+                  icon={ArrowUpRight}
+                  theme="orange"
+                  subtitle="Vendor disbursements & debt service"
+                />
+              </>
+            )}
           </div>
 
           <Card title={`Bank Accounts as of ${formatDate(asOf, user.locale)}`}>
@@ -225,7 +239,9 @@ function Position() {
                 </table>
               </div>
             ) : (
-              <EmptyState title="No bank accounts configured">Add mapped bank accounts under Banking settings.</EmptyState>
+              <EmptyState title="No bank accounts configured" requires="bank.manage">
+                {Number(d.other_cash) ? <>The ledger holds <strong className="text-ink"><Money value={d.other_cash} /></strong> of cash in its cash accounts, counted in the total above. Add each bank account under Banking and link it to its ledger account to see the split by bank and reconcile statements.</> : 'Add bank accounts under Banking and link each to its ledger account to see cash by bank.'}
+              </EmptyState>
             )}
           </Card>
 
@@ -422,7 +438,7 @@ function Forecast() {
 
         return (
           <>
-            <div className="mb-4 grid gap-3.5 sm:grid-cols-2 lg:grid-cols-5">
+            <div className="mb-4 kpi-grid">
               <ExecutiveTile
                 label="Opening Cash"
                 value={<Money value={d.opening_cash} />}
@@ -494,8 +510,8 @@ function Forecast() {
                 <Chart
                   labels={d.weeks.map((w: any) => formatDate(w.start, user.locale))}
                   series={[
-                    { name: 'Weekly Net', values: d.weeks.map((w: any) => Number(w.net)), type: 'bar', polarity: true, color: CHART_TOKENS.accent },
-                    { name: 'Closing Cash', values: d.weeks.map((w: any) => Number(w.closing)), type: 'line', color: CHART_TOKENS.teal },
+                    { name: 'Weekly Net', values: d.weeks.map((w: any) => chartValue(w.net)), type: 'bar', polarity: true, color: CHART_TOKENS.accent },
+                    { name: 'Closing Cash', values: d.weeks.map((w: any) => chartValue(w.closing)), type: 'line', color: CHART_TOKENS.teal },
                   ]}
                   summary={`Weekly cash forecast for ${entity.name}, closing at ${d.closing_cash}.`}
                   format={(v) => compact.format(v)}
@@ -700,14 +716,14 @@ function Stress() {
           name: 'Base Forecast',
           type: 'line',
           color: seriesColors[0],
-          values: d.base.weeks.map((w: any) => Number(w.closing)),
+          values: d.base.weeks.map((w: any) => chartValue(w.closing)),
         },
         ...cases.map((c, idx) => ({
           name: c.name,
           type: 'line',
           color: seriesColors[(idx + 1) % seriesColors.length],
           dash: 'dashed',
-          values: c.weeks.map((w: any) => Number(w.closing)),
+          values: c.weeks.map((w: any) => chartValue(w.closing)),
         })),
       ];
 

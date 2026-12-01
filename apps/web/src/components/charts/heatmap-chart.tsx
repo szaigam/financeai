@@ -1,5 +1,7 @@
 'use client';
 
+
+import { useChartAmount } from '@/lib/use-chart-amount';
 import React, { useMemo } from 'react';
 import type { EChartsOption } from 'echarts';
 import { EChartBase, FINAI_THEME } from './echart-base';
@@ -26,6 +28,8 @@ export function HeatmapChart({
 }: HeatmapChartProps) {
   const { user, entity } = useWorkspace();
 
+  // Axis and label amounts in the company's currency (₹4.2L, ₹2.5Cr).
+  const short = useChartAmount();
   const chartOption: EChartsOption = useMemo(() => {
     if (!data || !data.length) {
       return {
@@ -94,12 +98,7 @@ export function HeatmapChart({
           data: data,
           label: {
             show: true,
-            formatter: (p: any) => {
-              const v = p.value[2];
-              if (Math.abs(v) >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`;
-              if (Math.abs(v) >= 1_000) return `${(v / 1_000).toFixed(0)}k`;
-              return String(v);
-            },
+            formatter: (p: any) => { const v = p.value[2]; return short(v); },
             fontSize: 10,
           },
           emphasis: {

@@ -365,25 +365,81 @@ export class CorporateService {
       forecast_years: Math.trunc(await getSetting(this.db, 'dcf_bootstrap_years')),
     });
 
-    const saveOrVersion = async (kind: string, name: string, assumptions: Record<string, any>) => {
-      const [existing] = await this.db.query(
-        // Matched by kind and period, so a model refreshed before keeps its name and gains a version.
-        "SELECT id FROM finance_models WHERE tenant_id = ? AND entity_id = ? AND kind_code = ? AND name LIKE CONCAT('% — ', ?) ORDER BY created_at LIMIT 1",
-        [actor.tenantId, entity.id, kind, period.name],
-      );
-      if (existing) {
-        const res = await this.addVersion(actor, existing.id, { assumptions, note: `Refreshed from ${period.name} actuals` });
-        return { id: existing.id, kind, name, version: res.version, summary: res.result.summary };
-      }
-      const res = await this.create(actor, { entityId: entity.id, kind, name, assumptions });
-      return { id: res.id, kind, name, version: 1, summary: res.result.summary };
-    };
     const kindNames = new Map((await this.db.query('SELECT code, label FROM model_kinds')).map((k: any) => [k.code, k.label]));
     const modelsOut: any[] = [];
     for (const model of plan.models) {
-      modelsOut.push(await saveOrVersion(model.kind, `${kindNames.get(model.kind) ?? model.kind} — ${period.name}`, model.assumptions));
+      modelsOut.push(await this.saveOrVersion(actor, entity, period, model.kind, `${kindNames.get(model.kind) ?? model.kind} — ${period.name}`, model.assumptions));
     }
     return { status: plan.skipped.length ? 'PARTIAL' : 'COMPLETE', entity: entity.name, period: period.name, currency: entity.functional_currency, models: modelsOut, skipped: plan.skipped };
+  }
+
+  /** A model built from actuals: a new version of the one built for the same kind and period before, or a new model. */
+  private async saveOrVersion(actor: Actor, entity: any, period: any, kind: string, name: string, assumptions: Record<string, any>) {
+    const [existing] = await this.db.query(
+      // Matched by kind and period, so a model refreshed before keeps its name and gains a version.
+      "SELECT id FROM finance_models WHERE tenant_id = ? AND entity_id = ? AND kind_code = ? AND deal_id IS NULL AND name LIKE CONCAT('% — ', ?) ORDER BY created_at LIMIT 1",
+      [actor.tenantId, entity.id, kind, period.name],
+    );
+    if (existing) {
+      const res = await this.addVersion(actor, existing.id, { assumptions, note: `Refreshed from ${period.name} actuals` });
+      return { id: existing.id, kind, name, version: res.version, summary: res.result.summary };
+    }
+    const res = await this.create(actor, { entityId: entity.id, kind, name, assumptions });
+    return { id: res.id, kind, name, version: 1, summary: res.result.summary };
+  }
+
+  /**
+   * The company's completed financial years read from the ledger, and the projection drivers the engine derives from
+   * them, with the method behind each and a walk-forward accuracy test. Each year is the twelve months ending in the same
+   * month as the selected period; a year is used only when every one of its months falls after the first posting, so a
+   * part year never passes for a full one. Live on every call: nothing here is stored.
+   */
+  async projectionHistory(actor: Actor, input: z.infer<typeof BootstrapModelsBody>) {
+    const { entity, period } = await this.analysis.scope(actor, input.entityId, input.periodId);
+    const [historyYears, forecastYears, rateWindow, [first], [assump]] = await Promise.all([
+      getSetting(this.db, 'forecast_history_years'), getSetting(this.db, 'fpa_forecast_years'), getSetting(this.db, 'forecast_rate_window_years'),
+      this.db.query("SELECT DATE_FORMAT(MIN(journal_date), '%Y-%m-01') AS first_month FROM journals WHERE tenant_id = ? AND entity_id = ? AND status = 'POSTED'", [actor.tenantId, entity.id]),
+      this.db.query('SELECT dividend_payout_ratio, shares_outstanding FROM entity_financial_assumptions WHERE entity_id = ?', [entity.id]),
+    ]);
+    if (!first?.first_month) return { status: 'INCOMPLETE', reason: 'Nothing is posted to the ledger yet.', entity: entity.name, period: period.name };
+    const ymd = (d: unknown) => String(d).slice(0, 10);
+    const end = ymd(period.end_date);
+    // Year-ends in the selected period's month, newest first, as far back as the setting allows.
+    const ends = await this.db.query(
+      `SELECT * FROM accounting_periods WHERE entity_id = ? AND end_date <= ? AND MONTH(end_date) = MONTH(?) ORDER BY end_date DESC LIMIT ?`,
+      [entity.id, end, end, Math.trunc(historyYears)],
+    );
+    const fyEndMonth = ((Number(entity.fiscal_year_start_month) + 10) % 12) + 1;
+    const isYearEnd = Number(end.slice(5, 7)) === fyEndMonth;
+    const label = (p: any) => (isYearEnd ? `FY${ymd(p.end_date).slice(0, 4)}` : `12m to ${p.name}`);
+    const full = ends.filter((p: any) => {
+      const to = ymd(p.end_date);
+      const from = `${Number(to.slice(0, 4)) - 1}-${to.slice(5, 7)}-01`;
+      // The twelve months start the month after the same month a year earlier.
+      const start = new Date(`${from}T00:00:00Z`);
+      start.setUTCMonth(start.getUTCMonth() + 1);
+      return start.toISOString().slice(0, 10) >= first.first_month;
+    }).reverse();
+    const reports = await Promise.all(full.map((p: any) => this.analysis.ratioReport(actor, entity, p, 'ltm', 'year')));
+    const decimal = (v: unknown) => (v === null || v === undefined || v === '' ? null : String(v));
+    const out = await this.calc.call<any>('/v1/corporate/projection-from-history', {
+      years: full.map((p: any, k: number) => ({ label: label(p), measures: Object.fromEntries(Object.entries(reports[k].measures ?? {}).map(([key, v]) => [key, decimal(v)])) })),
+      assumptions: { dividend_payout_ratio: decimal(assump?.dividend_payout_ratio), shares_outstanding: decimal(assump?.shares_outstanding) },
+      forecast_years: Math.trunc(forecastYears),
+      rate_window: Math.trunc(rateWindow),
+      first_year: isYearEnd ? Number(end.slice(0, 4)) + 1 : null,
+    });
+    return { ...out, entity: entity.name, period: period.name, currency: entity.functional_currency, first_posting: first.first_month, history_years_setting: historyYears };
+  }
+
+  /** Builds (or refreshes, as a new version) the company's forecast with every driver read from its ledger history. */
+  async projectionFromActuals(actor: Actor, input: z.infer<typeof BootstrapModelsBody>) {
+    const { entity, period } = await this.analysis.scope(actor, input.entityId, input.periodId);
+    const built = await this.projectionHistory(actor, input);
+    if (built.status !== 'COMPLETE') return built;
+    const [kind] = await this.db.query("SELECT label FROM model_kinds WHERE code = 'projection'");
+    const model = await this.saveOrVersion(actor, entity, period, 'projection', `${kind?.label ?? 'Forecast'} from actuals — ${period.name}`, built.assumptions);
+    return { ...built, model };
   }
 
   // ---- Deals ----
@@ -604,6 +660,8 @@ export class CorporateController {
   @Get('models') @RequirePermission('corporate.read') list(@CurrentActor() a: Actor, @Query() q: unknown) { return this.corporate.list(a, parse(ListQuery, q)); }
   @Post('models/prefill') @HttpCode(200) @RequirePermission('corporate.read') prefill(@CurrentActor() a: Actor, @Body() b: unknown) { return this.corporate.prefill(a, parse(PrefillBody, b)); }
   @Post('models/bootstrap') @HttpCode(200) @RequirePermission('corporate.edit') bootstrap(@CurrentActor() a: Actor, @Body() b: unknown) { return this.corporate.bootstrapModels(a, parse(BootstrapModelsBody, b)); }
+  @Get('projection/history') @RequirePermission('corporate.read') projectionHistory(@CurrentActor() a: Actor, @Query() q: unknown) { return this.corporate.projectionHistory(a, parse(BootstrapModelsBody, q)); }
+  @Post('projection/from-actuals') @HttpCode(200) @RequirePermission('corporate.edit') projectionFromActuals(@CurrentActor() a: Actor, @Body() b: unknown) { return this.corporate.projectionFromActuals(a, parse(BootstrapModelsBody, b)); }
   @Post('models') @RequirePermission('corporate.edit') create(@CurrentActor() a: Actor, @Body() b: unknown) { return this.corporate.create(a, parse(ModelBody, b)); }
   @Get('models/:id') @RequirePermission('corporate.read') get(@CurrentActor() a: Actor, @Param('id') id: string) { return this.corporate.get(a, id); }
   @Post('models/:id/versions') @RequirePermission('corporate.edit') version(@CurrentActor() a: Actor, @Param('id') id: string, @Body() b: unknown) { return this.corporate.addVersion(a, id, parse(VersionBody, b)); }

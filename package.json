@@ -12,6 +12,15 @@
     "operator:create": "npm run operator:create -w apps/api",
     "keys:rotate": "npm run keys:rotate -w apps/api",
     "build": "npm run build --workspaces",
-    "typecheck": "npm run typecheck --workspaces"
+    "typecheck": "npm run typecheck --workspaces",
+    "audit": "node scripts/audit.mjs",
+    "verify:finance": "node scripts/verify-finance.mjs",
+    "verify:security": "node scripts/verify-security.mjs",
+    "verify:pages": "node scripts/verify-pages.mjs",
+    "verify": "npm run audit && npm run verify:finance && npm run verify:security && npm run verify:pages",
+    "test": "npm run test:calc && npm run test:ai && npm run test:api",
+    "test:calc": "node scripts/calc.mjs -m pytest -q",
+    "test:ai": "node scripts/ai.mjs -m pytest -q",
+    "test:api": "npm test -w apps/api"
   }
 }

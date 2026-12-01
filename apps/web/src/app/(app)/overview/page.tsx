@@ -23,7 +23,7 @@ import { Chart, type ChartSeries, SERIES_COLORS } from '@/components/chart';
 import { DashboardFilters, type DashboardFilterState } from '@/components/dashboard-filters';
 import { DashboardActions, DashboardCustomiser, DashboardGrid, useDashboardLayout } from '@/components/dashboard-layout';
 import { Change, Panel, Segmented, useMenuItems, useMoney } from '@/components/finance';
-import { CommandCentre } from '@/components/overview/command-centre';
+import { CommandCentre, ExecutiveScorecard } from '@/components/overview/command-centre';
 import { AiCopilotPanel } from '@/components/overview/ai-copilot-panel';
 import { BalanceSheetAndCashFlow } from '@/components/overview/balance-sheet-cash-flow';
 import { BudgetForecastVariance } from '@/components/overview/budget-forecast-variance';
@@ -425,7 +425,7 @@ function AgingPanel({ cur }: { cur: any }) {
   return (
     <Panel title="A/R & A/P Aging" info={`Open invoices and bills by days overdue at ${asOf}.`}>
       {ar.error || ap.error ? <ErrorState error={ar.error ?? ap.error} /> : !ar.data || !ap.data ? <Skeleton rows={4} /> : hasItems ? (
-        <Chart labels={buckets} series={series} height={190} summary="Receivables and payables by age." format={money.compact} tooltipValue={(s, i) => `${money.full(series[s].raw[i])} ${entity.functional_currency}`} />
+        <Chart horizontal noPeriodCompare labels={buckets} series={series} height={190} summary="Receivables and payables by age." format={money.compact} tooltipValue={(s, i) => `${money.full(series[s].raw[i])} ${entity.functional_currency}`} />
       ) : (
         <div className="space-y-2 text-[13px]">
           <p className="text-ink-2">No open invoices or bills to age. Balances from the ledger:</p>
@@ -534,12 +534,6 @@ function Overview() {
     enabled: Boolean(period) && allowed,
   });
 
-  const dashboard = useQuery<any>({
-    queryKey: ['dashboard', entity.id, period?.id],
-    queryFn: () => api(`/reports/dashboard?${qBase}`),
-    enabled: Boolean(period) && allowed,
-  });
-
   const ops = useQuery<any>({
     queryKey: ['workspace-overview', entity.id],
     queryFn: () => api(`/workspace/overview?entityId=${entity.id}`),
@@ -616,7 +610,7 @@ function Overview() {
       <>
         {header}
         <div className="mb-4 h-12 animate-pulse rounded-[10px] bg-subtle" />
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-6">
+        <div className="kpi-grid">
           {Array.from({ length: 12 }).map((_, i) => (
             <div key={i} className="h-[120px] animate-pulse rounded-[12px] bg-subtle" />
           ))}
@@ -672,6 +666,9 @@ function Overview() {
         conversionInfo={o.conversion}
       />
 
+      {/* Layer 1: the one executive scorecard, in every layout; the focused dashboards keep their own figures. */}
+      {!focus && <ExecutiveScorecard o={o} />}
+
       {viewMode === 'command' ? (
         <CommandCentre o={o} ops={ops.data} observations={o.observations ?? []} range={filters.range} />
       ) : viewMode === 'detailed' ? (
@@ -722,7 +719,7 @@ function Overview() {
 
           {/* Section 7: AI Financial Copilot Strategic Intelligence */}
           {shown.has('insights') && <section aria-label="Business Insights">
-            <AiCopilotPanel observations={dashboard.data?.observations ?? []} opsData={ops.data} />
+            <AiCopilotPanel observations={o.observations ?? []} opsData={ops.data} />
           </section>}
         </div>
       ) : (
@@ -741,7 +738,7 @@ function Overview() {
               panels={{
                 trend: <TrendPanel trend={o.trend} />,
                 margins: <MarginDonut margins={o.margins} previousLabel={prevLabel} />,
-                insights: <Insights observations={dashboard.data?.observations ?? []} ops={ops.data} />,
+                insights: <Insights observations={o.observations ?? []} ops={ops.data} />,
                 cash_bridge: <CashBridgePanel bridge={o.cash_bridge} label={o.current?.label || 'Current'} />,
                 cash_runway: <CashRunwayPanel trend={o.trend} runway={o.runway} />,
                 health: <HealthPanel health={o.health} />,

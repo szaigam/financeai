@@ -1357,6 +1357,226 @@ def bootstrap(req: BootstrapRequest) -> dict:
     return {"models": models, "skipped": skipped}
 
 
+class HistoryYear(BaseModel):
+    label: str
+    # Twelve-month ledger measures ending at this year's last month (revenue, cogs, opex, cash, receivables, ...).
+    measures: dict[str, Decimal | None]
+
+
+class ProjectionHistoryRequest(BaseModel):
+    # Completed financial years, oldest first; each is twelve posted months.
+    years: list[HistoryYear]
+    # Company assumptions as stored (fractions): dividend_payout_ratio, shares_outstanding.
+    assumptions: dict[str, Decimal | None]
+    forecast_years: int
+    # How many of the most recent years the cost, tax and capital-spending ratios are averaged over.
+    rate_window: int
+    # The first forecast financial year's label number (2027 for FY2027), when the base is a year end.
+    first_year: int | None = None
+
+
+@router.post("/v1/corporate/projection-from-history")
+def projection_from_history(req: ProjectionHistoryRequest) -> dict:
+    """Assumptions for the three-statement projection, each read from the company's completed financial years, with the
+    method and the yearly figures behind it. Ratios are revenue-weighted over the most recent years (a sum over a sum, so
+    one unusual year does not dominate); growth is the compound rate across the whole history; working-capital days are
+    the latest year's, since they describe current terms. The method is tested walk-forward: each past year is forecast
+    from the years before it alone and compared with what was posted, against a naive no-growth forecast. Nothing missing
+    is set to zero: a driver the ledger cannot give is reported as missing."""
+    days = Decimal(365)  # The projection engine works on a 365-day year; the days here are read on the same basis.
+    ys = [y for y in req.years if (y.measures.get("revenue") or ZERO) > ZERO]
+    if len(ys) < 2:
+        return {"status": "INCOMPLETE", "reason": f"At least two completed financial years with revenue are needed to read a growth trend; the ledger has {len(ys)}."}
+
+    def m(y: HistoryYear, key: str) -> Decimal | None:
+        v = y.measures.get(key)
+        return None if v is None else Decimal(v)
+
+    n = len(ys)
+    rev = [m(y, "revenue") for y in ys]
+    window = ys[-min(max(req.rate_window, 1), n):]
+    w_labels = f"{window[0].label}–{window[-1].label}" if len(window) > 1 else window[0].label
+    missing: list[str] = []
+    basis: list[dict] = []
+
+    def per_year(fn) -> list[str | None]:
+        out = []
+        for k, y in enumerate(ys):
+            try:
+                v = fn(k, y)
+            except (TypeError, DivisionByZero, InvalidOperation):
+                v = None
+            out.append(None if v is None else plain(v * HUNDRED if isinstance(v, Decimal) else v))
+        return out
+
+    def weighted(num: str, den: str, rows: list[HistoryYear]) -> Decimal | None:
+        pairs = [(m(y, num), m(y, den)) for y in rows]
+        pairs = [(a, b) for a, b in pairs if a is not None and b is not None]
+        total = sum((b for _, b in pairs), ZERO)
+        return sum((a for a, _ in pairs), ZERO) / total if pairs and total > ZERO else None
+
+    def add(key: str, label: str, value: Decimal | None, unit: str, method: str, history: list[str | None] | None = None) -> None:
+        basis.append({"key": key, "label": label, "value": None if value is None else plain(value), "unit": unit, "method": method, "history": history})
+        if value is None:
+            missing.append(label)
+
+    # Revenue growth: compound annual rate first year to last; the weakest and strongest single years bound the scenarios.
+    yoy = [rev[k] / rev[k - 1] - ONE for k in range(1, n)]
+    cagr = (rev[-1] / rev[0]) ** (ONE / Decimal(n - 1)) - ONE
+    add("revenue_growth", "Revenue growth", cagr * HUNDRED, "%",
+        f"Compound annual growth of revenue from {ys[0].label} to {ys[-1].label} ({n - 1} year{'s' if n > 2 else ''})",
+        [None] + [plain(g * HUNDRED) for g in yoy])
+
+    cogs_rate = weighted("cogs", "revenue", window)
+    add("cost_of_sales_rate", "Cost of sales % of revenue", None if cogs_rate is None else cogs_rate * HUNDRED, "%",
+        f"Cost of sales ÷ revenue, {w_labels}, revenue-weighted", per_year(lambda k, y: m(y, "cogs") / m(y, "revenue")))
+    opex_rate = weighted("opex", "revenue", window)
+    add("operating_cost_rate", "Operating costs % of revenue", None if opex_rate is None else opex_rate * HUNDRED, "%",
+        f"Operating expenses (before depreciation) ÷ revenue, {w_labels}, revenue-weighted", per_year(lambda k, y: m(y, "opex") / m(y, "revenue")))
+
+    taxed = [y for y in window if (m(y, "profit_before_tax") or ZERO) > ZERO and m(y, "tax") is not None]
+    tax_rate = weighted("tax", "profit_before_tax", taxed) if taxed else None
+    add("tax_rate", "Tax rate %", None if tax_rate is None else tax_rate * HUNDRED, "%",
+        f"Tax charge ÷ profit before tax, {w_labels} (profitable years only)",
+        per_year(lambda k, y: m(y, "tax") / m(y, "profit_before_tax") if (m(y, "profit_before_tax") or ZERO) > ZERO else None))
+
+    # Capital spending is the cash invested: operating cash flow less free cash flow (which is after investing).
+    def capex_of(y: HistoryYear) -> Decimal | None:
+        ocf, fcf = m(y, "operating_cash_flow"), m(y, "free_cash_flow")
+        return None if ocf is None or fcf is None else max(ocf - fcf, ZERO)
+    spent = [(capex_of(y), m(y, "revenue")) for y in window]
+    spent = [(c, r) for c, r in spent if c is not None]
+    capex_rate = sum((c for c, _ in spent), ZERO) / sum((r for _, r in spent), ZERO) if spent else None
+    add("capex_rate", "Capital spending % of revenue", None if capex_rate is None else capex_rate * HUNDRED, "%",
+        f"Net investing outflow (operating cash flow − free cash flow) ÷ revenue, {w_labels}",
+        per_year(lambda k, y: capex_of(y) / m(y, "revenue") if capex_of(y) is not None else None))
+
+    # Depreciation and interest are charged on the opening balance, as the engine charges them.
+    def on_opening(charge: str, balance: str, rows: range) -> Decimal | None:
+        pairs = [(m(ys[k], charge), m(ys[k - 1], balance)) for k in rows]
+        pairs = [(c, b) for c, b in pairs if c is not None and b is not None and b > ZERO]
+        total = sum((b for _, b in pairs), ZERO)
+        return sum((c for c, _ in pairs), ZERO) / total if pairs and total > ZERO else None
+    recent = range(max(1, n - len(window)), n)
+    dep_rate = on_opening("depreciation", "non_current_assets", recent)
+    add("depreciation_rate", "Depreciation % of opening fixed assets", None if dep_rate is None else dep_rate * HUNDRED, "%",
+        "Depreciation ÷ fixed assets at the start of the year, recent years",
+        per_year(lambda k, y: m(y, "depreciation") / m(ys[k - 1], "non_current_assets") if k and (m(ys[k - 1], "non_current_assets") or ZERO) > ZERO else None))
+    debts = [m(y, "total_debt") for y in ys]
+    if all(d is not None and d == ZERO for d in debts):
+        int_rate, int_method = ZERO, "No debt in any year, so no interest cost"
+    else:
+        int_rate, int_method = on_opening("finance_cost", "total_debt", recent), "Finance costs ÷ debt at the start of the year, recent years"
+    add("interest_rate", "Interest rate % on opening debt", None if int_rate is None else int_rate * HUNDRED, "%", int_method,
+        per_year(lambda k, y: m(y, "finance_cost") / m(ys[k - 1], "total_debt") if k and (m(ys[k - 1], "total_debt") or ZERO) > ZERO else None))
+
+    last = ys[-1]
+
+    def days_of(balance: str, base: str) -> Decimal | None:
+        b, d = m(last, balance), m(last, base)
+        return b / d * days if b is not None and d is not None and d > ZERO else None
+    for key, label, bal, base, word in (("receivable_days", "Receivable days", "receivables", "revenue", "revenue"),
+                                        ("inventory_days", "Inventory days", "inventory", "cogs", "cost of sales"),
+                                        ("payable_days", "Payable days", "payables", "cogs", "cost of sales")):
+        add(key, label, days_of(bal, base), "days", f"{last.label} closing {bal} ÷ {word} × 365 (current terms)",
+            [None if m(y, bal) is None or not m(y, base) else plain(m(y, bal) / m(y, base) * days) for y in ys])
+
+    # Debt repayment: the average yearly fall in debt over the history; none when debt has not fallen.
+    first_debt, last_debt = debts[0], debts[-1]
+    repay = (first_debt - last_debt) / Decimal(n - 1) if first_debt is not None and last_debt is not None and first_debt > last_debt else ZERO
+    add("annual_debt_repayment", "Annual debt repayment", repay, "amount",
+        f"Average yearly reduction in debt, {ys[0].label}–{last.label}" if repay > ZERO else "Debt has not fallen over the history, so no scheduled repayment is assumed")
+
+    openings = {"opening_cash": ("cash", "Opening cash"), "opening_receivables": ("receivables", "Opening receivables"),
+                "opening_inventory": ("inventory", "Opening inventory"), "opening_fixed_assets": ("non_current_assets", "Opening fixed assets"),
+                "opening_payables": ("payables", "Opening payables"), "opening_debt": ("total_debt", "Opening debt")}
+    for key, (measure, label) in openings.items():
+        add(key, label, m(last, measure), "amount", f"Closing balance at the end of {last.label}")
+    add("base_revenue", "Base-year revenue", rev[-1], "amount", f"Revenue for {last.label}")
+
+    payout = req.assumptions.get("dividend_payout_ratio")
+    shares = req.assumptions.get("shares_outstanding")
+    basis.append({"key": "dividend_payout", "label": "Dividend payout %", "value": None if payout is None else plain(Decimal(payout) * HUNDRED), "unit": "%",
+                  "method": "Company setting" if payout is not None else "Not set in Company Settings, so no dividends are assumed", "history": None})
+
+    # Walk-forward test: each year from the third is forecast from the years before it only.
+    tests = []
+    for k in range(2, n):
+        g = (rev[k - 1] / rev[0]) ** (ONE / Decimal(k - 1)) - ONE
+        predicted = rev[k - 1] * (ONE + g)
+        tests.append({"label": ys[k].label, "actual": money(rev[k]), "forecast": money(predicted), "naive": money(rev[k - 1]),
+                      "error_pct": percent((predicted - rev[k]) / rev[k]), "naive_error_pct": percent((rev[k - 1] - rev[k]) / rev[k])})
+    mape = sum((abs(Decimal(t["error_pct"])) for t in tests), ZERO) / len(tests) if tests else None
+    naive_mape = sum((abs(Decimal(t["naive_error_pct"])) for t in tests), ZERO) / len(tests) if tests else None
+
+    history = [{
+        "label": y.label, "revenue": money(m(y, "revenue")),
+        **{k: (money(m(y, k)) if m(y, k) is not None else None) for k in ("gross_profit", "ebitda", "net_income", "operating_cash_flow", "free_cash_flow", "cash", "total_debt")},
+        "growth": None if not k else percent(yoy[k - 1]),
+        "net_margin": percent(m(y, "net_income") / m(y, "revenue")) if m(y, "net_income") is not None else None,
+        "ebitda_margin": percent(m(y, "ebitda") / m(y, "revenue")) if m(y, "ebitda") is not None else None,
+    } for k, y in enumerate(ys)]
+
+    # Company assumptions the ledger can support, stored as the company settings store them (fractions: 0.15 is 15%).
+    # Market and judgement inputs (share price, beta, risk-free rate, terminal growth, materiality, cash policy) are
+    # not suggested: the ledger cannot speak for them.
+    suggested: list[dict] = []
+
+    def suggest(key: str, value: Decimal | None, method: str, places: int = 6) -> None:
+        if value is not None:
+            suggested.append({"key": key, "value": plain(value, places), "method": method})
+
+    suggest("revenue_growth_y1", cagr, f"Compound annual revenue growth, {ys[0].label}–{last.label}")
+    if len(yoy) >= 2:
+        steps = [yoy[k] - yoy[k - 1] for k in range(1, len(yoy))]
+        fade = -sum(steps, ZERO) / Decimal(len(steps))
+        suggest("growth_fade_pp", max(fade, ZERO), "Average yearly slowdown in revenue growth (none when growth is not slowing)")
+    suggest("capex_pct_revenue", capex_rate, f"Net investing outflow ÷ revenue, {w_labels}")
+    dep, dnca = m(last, "depreciation"), m(last, "depreciable_non_current_assets")
+    suggest("forecast_da_rate", dep / dnca if dep is not None and dnca and dnca > ZERO else None, f"{last.label} depreciation ÷ depreciable fixed assets")
+    suggest("scheduled_ltd_repayment", repay, "Average yearly reduction in debt" if repay > ZERO else "Debt has not fallen over the history", 2)
+    # Dividends implied by the equity roll-forward: opening equity + profit − closing equity − new share capital.
+    paid, earned = ZERO, ZERO
+    for k in range(max(1, n - len(window)), n):
+        e0, e1, ni = m(ys[k - 1], "total_equity"), m(ys[k], "total_equity"), m(ys[k], "net_income")
+        s0, s1 = m(ys[k - 1], "share_capital") or ZERO, m(ys[k], "share_capital") or ZERO
+        if None in (e0, e1, ni):
+            continue
+        paid += e0 + ni - e1 - (s1 - s0)
+        earned += ni
+    if earned > ZERO:
+        suggest("dividend_payout_ratio", max(paid, ZERO) / earned, "Dividends implied by the equity roll-forward ÷ profit, recent years")
+
+    out = {"history": history, "basis": basis, "suggested_assumptions": suggested,
+           "accuracy": {"tests": tests, "mape": None if mape is None else plain(mape), "naive_mape": None if naive_mape is None else plain(naive_mape),
+                        "method": "Each year is forecast from the years before it alone (compound growth), then compared with posted revenue"}}
+    if missing:
+        return {**out, "status": "INCOMPLETE", "reason": "The ledger cannot give: " + ", ".join(missing) + "."}
+
+    value = {b["key"]: b["value"] for b in basis}
+    assumptions: dict[str, Any] = {k: value[k] for k in (
+        "base_revenue", "cost_of_sales_rate", "operating_cost_rate", "tax_rate", "capex_rate", "depreciation_rate", "interest_rate",
+        "receivable_days", "inventory_days", "payable_days", "opening_cash", "opening_receivables", "opening_inventory",
+        "opening_fixed_assets", "opening_payables", "opening_debt", "annual_debt_repayment")}
+    assumptions["years"] = str(req.forecast_years)
+    assumptions["revenue_growth"] = value["revenue_growth"]
+    if req.first_year:
+        assumptions["first_year"] = str(req.first_year)
+    if payout is not None:
+        assumptions["dividend_payout"] = value["dividend_payout"]
+    if shares is not None:
+        assumptions["shares_outstanding"] = plain(Decimal(shares))
+    # Scenarios from the company's own range of outcomes: its weakest and strongest single years of growth.
+    # Only when the years differ: identical growth every year leaves no range, and copies of the base case would mislead.
+    if len(yoy) >= 2 and quantize(max(yoy) - min(yoy), 4) > ZERO:
+        lo, hi = min(range(len(yoy)), key=lambda k: yoy[k]), max(range(len(yoy)), key=lambda k: yoy[k])
+        assumptions["scenarios"] = [
+            {"name": f"Downside: weakest year ({ys[lo + 1].label})", "revenue_growth": plain(yoy[lo] * HUNDRED), "operating_cost_rate": ""},
+            {"name": f"Upside: strongest year ({ys[hi + 1].label})", "revenue_growth": plain(yoy[hi] * HUNDRED), "operating_cost_rate": ""},
+        ]
+    return {**out, "status": "COMPLETE", "assumptions": assumptions}
+
+
 @router.post("/v1/corporate/model")
 def run_model(req: ModelRequest) -> dict:
     model = MODELS.get(req.engine)

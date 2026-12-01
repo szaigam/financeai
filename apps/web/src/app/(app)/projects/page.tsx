@@ -107,7 +107,7 @@ function Projects({ options }: { options: any }) {
       <Card>
         {query.isPending && <Skeleton />}
         {query.error && <ErrorState error={query.error} onRetry={() => query.refetch()} />}
-        {data?.rows.length === 0 && <EmptyState title="No projects yet">Create a project, then tag costs and invoices to it.</EmptyState>}
+        {data?.rows.length === 0 && <EmptyState title="No projects yet" requires="projects.manage">Create a project, then tag costs and invoices to it.</EmptyState>}
         {data?.rows.length > 0 && (
           <div className="overflow-auto">
             <table className="fin-table">

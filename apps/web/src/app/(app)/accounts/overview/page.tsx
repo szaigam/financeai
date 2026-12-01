@@ -1,5 +1,6 @@
 'use client';
 
+import { chartValue } from '@/lib/chart-format';
 import { useQueries, useQuery } from '@tanstack/react-query';
 import {
   AlertTriangle,
@@ -51,6 +52,9 @@ export default function AccountingOverviewPage() {
     })),
   });
   const open = periods.filter((p) => p.status === 'OPEN');
+  // Periods that have ended but are still open are the close backlog; future periods are open by nature.
+  const asOf = period?.end_date ?? new Date().toISOString().slice(0, 10);
+  const openEnded = open.filter((p) => p.end_date <= asOf);
   const f = figures.data?.current;
   const prev = figures.data?.previous;
   const unmatched = ops.data?.banks.reduce((n: number, b: any) => n + b.unmatched, 0) ?? 0;
@@ -82,18 +86,26 @@ export default function AccountingOverviewPage() {
       </>
     );
 
+  // The change against the previous period: the engine's own percentage where it gives one (kpis), else worked out from
+  // the engine's current and previous figures. Nothing is shown when either figure is missing.
+  const variance = (key: string) => {
+    const cur = chartValue(f?.[key]);
+    const before = chartValue(prev?.[key]);
+    const engine = chartValue(figures.data?.kpis?.[key]?.change_pct);
+    if (cur === null || before === null) return { diff: null, pct: engine };
+    return { diff: cur - before, pct: engine ?? (before !== 0 ? ((cur - before) / Math.abs(before)) * 100 : null) };
+  };
+
   const balanceCards = f
     ? [
         {
           id: 'revenue',
           title: `Revenue, ${period.name}`,
           icon: BarChart3,
-          value: f.revenue !== undefined ? Number(f.revenue) : null,
-          previousValue: prev?.revenue !== undefined ? Number(prev.revenue) : null,
-          changePct:
-            figures.data?.variance?.revenue !== undefined
-              ? Number(figures.data.variance.revenue)
-              : null,
+          value: chartValue(f.revenue),
+          previousValue: chartValue(prev?.revenue),
+          changePct: variance('revenue').pct,
+          change: variance('revenue').diff,
           sparkline: getSpark('revenue'),
           href: '/accounts/statements',
           accentTheme: 'blue' as const,
@@ -102,12 +114,10 @@ export default function AccountingOverviewPage() {
           id: 'expenses',
           title: `Expenses, ${period.name}`,
           icon: Layers,
-          value: f.expenses !== undefined ? Number(f.expenses) : null,
-          previousValue: prev?.expenses !== undefined ? Number(prev.expenses) : null,
-          changePct:
-            figures.data?.variance?.expenses !== undefined
-              ? Number(figures.data.variance.expenses)
-              : null,
+          value: chartValue(f.expenses),
+          previousValue: chartValue(prev?.expenses),
+          changePct: variance('expenses').pct,
+          change: variance('expenses').diff,
           sparkline: getSpark('expenses'),
           href: '/accounts/statements',
           isLowerBetter: true,
@@ -117,12 +127,10 @@ export default function AccountingOverviewPage() {
           id: 'net_income',
           title: `Net Profit, ${period.name}`,
           icon: Coins,
-          value: f.net_income !== undefined ? Number(f.net_income) : null,
-          previousValue: prev?.net_income !== undefined ? Number(prev.net_income) : null,
-          changePct:
-            figures.data?.variance?.net_income !== undefined
-              ? Number(figures.data.variance.net_income)
-              : null,
+          value: chartValue(f.net_income),
+          previousValue: chartValue(prev?.net_income),
+          changePct: variance('net_income').pct,
+          change: variance('net_income').diff,
           sparkline: getSpark('net_income'),
           href: '/accounts/statements',
           accentTheme: 'emerald' as const,
@@ -131,12 +139,10 @@ export default function AccountingOverviewPage() {
           id: 'cash',
           title: 'Cash & Equivalents',
           icon: Wallet,
-          value: f.cash !== undefined ? Number(f.cash) : null,
-          previousValue: prev?.cash !== undefined ? Number(prev.cash) : null,
-          changePct:
-            figures.data?.variance?.cash !== undefined
-              ? Number(figures.data.variance.cash)
-              : null,
+          value: chartValue(f.cash),
+          previousValue: chartValue(prev?.cash),
+          changePct: variance('cash').pct,
+          change: variance('cash').diff,
           sparkline: getSpark('cash'),
           href: '/accounts/banking',
           accentTheme: 'purple' as const,
@@ -145,12 +151,10 @@ export default function AccountingOverviewPage() {
           id: 'receivables',
           title: 'Trade Receivables',
           icon: CreditCard,
-          value: f.receivables !== undefined ? Number(f.receivables) : null,
-          previousValue: prev?.receivables !== undefined ? Number(prev.receivables) : null,
-          changePct:
-            figures.data?.variance?.receivables !== undefined
-              ? Number(figures.data.variance.receivables)
-              : null,
+          value: chartValue(f.receivables),
+          previousValue: chartValue(prev?.receivables),
+          changePct: variance('receivables').pct,
+          change: variance('receivables').diff,
           sparkline: getSpark('receivables'),
           href: '/accounts/receivables',
           isLowerBetter: true,
@@ -160,12 +164,10 @@ export default function AccountingOverviewPage() {
           id: 'payables',
           title: 'Trade Payables',
           icon: Coins,
-          value: f.payables !== undefined ? Number(f.payables) : null,
-          previousValue: prev?.payables !== undefined ? Number(prev.payables) : null,
-          changePct:
-            figures.data?.variance?.payables !== undefined
-              ? Number(figures.data.variance.payables)
-              : null,
+          value: chartValue(f.payables),
+          previousValue: chartValue(prev?.payables),
+          changePct: variance('payables').pct,
+          change: variance('payables').diff,
           sparkline: getSpark('payables'),
           href: '/accounts/payables',
           accentTheme: 'orange' as const,
@@ -174,12 +176,10 @@ export default function AccountingOverviewPage() {
           id: 'total_assets',
           title: 'Total Assets',
           icon: Scale,
-          value: f.total_assets !== undefined ? Number(f.total_assets) : null,
-          previousValue: prev?.total_assets !== undefined ? Number(prev.total_assets) : null,
-          changePct:
-            figures.data?.variance?.total_assets !== undefined
-              ? Number(figures.data.variance.total_assets)
-              : null,
+          value: chartValue(f.total_assets),
+          previousValue: chartValue(prev?.total_assets),
+          changePct: variance('total_assets').pct,
+          change: variance('total_assets').diff,
           sparkline: getSpark('total_assets'),
           href: '/accounts/statements',
           accentTheme: 'blue' as const,
@@ -188,13 +188,11 @@ export default function AccountingOverviewPage() {
           id: 'total_liabilities',
           title: 'Total Liabilities',
           icon: Layers,
-          value: f.total_liabilities !== undefined ? Number(f.total_liabilities) : null,
+          value: chartValue(f.total_liabilities),
           previousValue:
             prev?.total_liabilities !== undefined ? Number(prev.total_liabilities) : null,
-          changePct:
-            figures.data?.variance?.total_liabilities !== undefined
-              ? Number(figures.data.variance.total_liabilities)
-              : null,
+          changePct: variance('total_liabilities').pct,
+          change: variance('total_liabilities').diff,
           sparkline: getSpark('total_liabilities'),
           href: '/accounts/statements',
           isLowerBetter: true,
@@ -234,12 +232,13 @@ export default function AccountingOverviewPage() {
       ) : (
         <section aria-label="Accounting Balances" className="mt-4">
           <KeyMetricsHeader
-            title="Book Balances & Activity"
-            subtitle="Current ledger position and multi-period trend from posted journal entries"
+            title="Control Account Balances"
+            subtitle="The balances the books reconcile to: bank, receivables and payables ledgers. Revenue, profit and the balance sheet totals are on the Executive Overview and the statements."
             periodLabel={trendMonthly.length >= 2 ? `Last ${trendMonthly.length} Months` : period.name}
           />
-          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            {balanceCards.map((card) => (
+          <div className="kpi-grid">
+            {/* Only the control accounts: the other figures have one owner each (metric_owners) and are not repeated here. */}
+            {balanceCards.filter((card) => ['cash', 'receivables', 'payables'].includes(card.id)).map((card) => (
               <FinancialKpiCard
                 key={card.id}
                 id={card.id}
@@ -249,6 +248,7 @@ export default function AccountingOverviewPage() {
                 value={card.value}
                 previousValue={card.previousValue}
                 changePct={card.changePct}
+                change={card.change}
                 sparkline={card.sparkline}
                 sparklineLabels={monthLabels}
                 comparativeLabel="vs. prior period"
@@ -335,7 +335,8 @@ export default function AccountingOverviewPage() {
                     unmatched ? 'text-warning' : ''
                   }`}
                 >
-                  {ops.data ? unmatched : '…'}
+                  {/* With no bank account there is nothing to reconcile: say so rather than show a clean zero. */}
+                  {!ops.data ? '…' : ops.data.banks.length ? unmatched : 'No bank account'}
                 </span>
               </Link>
             </li>
@@ -344,8 +345,8 @@ export default function AccountingOverviewPage() {
                 href="/accounts/close"
                 className="flex justify-between gap-2 px-4 py-2 hover:bg-subtle"
               >
-                <span>Open periods</span>
-                <span className="tabular font-semibold">{open.length}</span>
+                <span>Ended periods not yet closed</span>
+                <span className={`tabular font-semibold ${openEnded.length > 1 ? 'text-warning' : ''}`}>{openEnded.length}</span>
               </Link>
             </li>
             <li>
@@ -358,7 +359,8 @@ export default function AccountingOverviewPage() {
               </Link>
             </li>
             <li className="px-4 py-2 text-ink-2">
-              Earliest open period: {open.length ? open[open.length - 1].name : 'none'}
+              Earliest open period: {openEnded.length ? openEnded[openEnded.length - 1].name : 'none'}
+              {open.length > openEnded.length ? ` · ${open.length - openEnded.length} future period${open.length - openEnded.length > 1 ? 's' : ''} open` : ''}
             </li>
           </ul>
         </Card>

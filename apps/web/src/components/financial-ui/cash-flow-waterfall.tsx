@@ -63,9 +63,7 @@ export function CashFlowWaterfall({
           </span>
           <FinancialSourceLineage
             metricId="CF_BRIDGE_NET"
-            version="Direct/Indirect Validated"
             formula="Opening + Operating + Investing + Financing = Closing"
-            sourceAccounts={['1000', '1001']}
           />
         </div>
       </div>

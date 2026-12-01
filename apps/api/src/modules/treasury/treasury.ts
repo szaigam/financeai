@@ -1,5 +1,5 @@
 import {
-  Body, ConflictException, Controller, Delete, Get, HttpCode, Inject, Injectable, NotFoundException, Param, Patch, Post, Query, UnprocessableEntityException,
+  Body, ConflictException, Controller, Delete, ForbiddenException, Get, HttpCode, Inject, Injectable, NotFoundException, Param, Patch, Post, Query, UnprocessableEntityException,
 } from '@nestjs/common';
 import { z } from 'zod';
 import { type Actor, CurrentActor, RequirePermission } from '../../auth/auth.js';
@@ -65,6 +65,12 @@ const ItemBody = z.object({
   frequencyCode: z.string().optional().nullable(),
   repeatUntil: isoDate.optional().nullable(),
 });
+const VersionBody = z.object({
+  entityId: z.string().min(1), name: z.string().trim().min(1).max(120), asOf: isoDate.optional(), scenarioCode: z.string().max(32).optional().nullable(),
+});
+const DecisionBody = z.object({ note: z.string().trim().max(500).optional().nullable() });
+const RejectBody = z.object({ note: z.string().trim().min(1, 'Say why the forecast is rejected.').max(500) });
+const CompareQuery = z.object({ base: z.string().min(1), other: z.string().min(1) });
 const PolicyBody = z.object({ entityId: z.string().min(1), minimumCash: amount, note: z.string().max(255).optional().nullable() });
 const ScenarioFields = z.object({
   name: z.string().min(1).max(96),
@@ -565,10 +571,170 @@ export class TreasuryService implements JournalHooks {
     const [result, runway, sources, [policy]] = await Promise.all([
       this.calc.call('/v1/treasury/forecast', inputs),
       this.runway(actor, q.entityId, asOf, inputs.opening_cash),
-      this.db.query('SELECT code, label, flow, basis_code, note FROM forecast_sources ORDER BY sort_order'),
+      this.db.query("SELECT code, label, flow, basis_code, note FROM forecast_sources WHERE basis_code <> 'MEASURED' ORDER BY sort_order"),
       this.db.query('SELECT minimum_cash, note FROM treasury_policies WHERE entity_id = ?', [q.entityId]),
     ]);
     return { as_of: asOf, currency: entity.functional_currency, ...result, runway, sources, policy: policy ?? null };
+  }
+
+  // ---------------------------------------------------------------------------------------------- forecast versions
+
+  /** Saves the forecast as it stands now (or under a liquidity scenario) as a named version with its exact inputs. */
+  async createVersion(actor: Actor, input: z.infer<typeof VersionBody>) {
+    const entity = await loadEntity(this.db, actor, input.entityId);
+    const asOf = input.asOf ?? today();
+    const [taken] = await this.db.query('SELECT id FROM cash_forecast_versions WHERE entity_id = ? AND name = ?', [entity.id, input.name]);
+    if (taken) throw new ConflictException(`A forecast named ${input.name} already exists.`);
+    let scenario: Record<string, unknown> | null = null;
+    if (input.scenarioCode) {
+      const [row] = await this.db.query('SELECT * FROM liquidity_scenarios WHERE tenant_id = ? AND code = ?', [actor.tenantId, input.scenarioCode]);
+      if (!row) throw new NotFoundException('Scenario not found.');
+      scenario = {
+        ar_delay_days: row.ar_delay_days, ar_haircut_pct: row.ar_haircut_pct, ap_accelerate_days: row.ap_accelerate_days, inflow_haircut_pct: row.inflow_haircut_pct,
+        outflow_uplift_pct: row.outflow_uplift_pct, facility_drawable_pct: row.facility_drawable_pct,
+      };
+    }
+    const inputs = await this.cashInputs(actor, entity.id, asOf);
+    const result = await this.calc.call<any>('/v1/treasury/forecast', { ...inputs, scenario });
+    const id = crypto.randomUUID();
+    await this.db.tx(async (tx) => {
+      await tx.run(
+        `INSERT INTO cash_forecast_versions (id, tenant_id, entity_id, name, as_of, weeks, scenario_code, scenario_json, opening_cash, closing_cash, items_json, result_json,
+           status, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'DRAFT', ?, ?)`,
+        [id, actor.tenantId, entity.id, input.name, asOf, inputs.weeks, input.scenarioCode ?? null, scenario ? JSON.stringify(scenario) : null,
+          result.opening_cash, result.closing_cash, JSON.stringify(inputs), JSON.stringify(result), actor.id, timestamp()],
+      );
+      await audit(tx, actor, 'treasury.forecast_saved', 'cash_forecast_version', id, { name: input.name, as_of: asOf, scenario: input.scenarioCode ?? null });
+    });
+    return { id };
+  }
+
+  async versions(actor: Actor, entityId: string) {
+    await loadEntity(this.db, actor, entityId);
+    return this.db.query(
+      `SELECT v.id, v.name, v.as_of, v.weeks, v.scenario_code, v.opening_cash, v.closing_cash, v.status, v.created_at, v.submitted_at, v.decided_at, v.decision_note,
+              c.name AS created_by_name, d.name AS decided_by_name
+       FROM cash_forecast_versions v JOIN users c ON c.id = v.created_by LEFT JOIN users d ON d.id = v.decided_by
+       WHERE v.tenant_id = ? AND v.entity_id = ? ORDER BY v.as_of DESC, v.created_at DESC`,
+      [actor.tenantId, entityId],
+    );
+  }
+
+  private async loadVersion(actor: Actor, id: string): Promise<any> {
+    const [v] = await this.db.query('SELECT * FROM cash_forecast_versions WHERE id = ? AND tenant_id = ?', [id, actor.tenantId]);
+    if (!v || !canAccessEntity(actor, v.entity_id)) throw new NotFoundException('Forecast not found.');
+    const json = (x: unknown) => (typeof x === 'string' ? JSON.parse(x) : x);
+    return { ...v, items_json: json(v.items_json), result_json: json(v.result_json), scenario_json: json(v.scenario_json) };
+  }
+
+  /** How much of the forecast rests on documents and contracts, on figures typed in, or on the ledger's run-rate. */
+  private evidence(items: any[]) {
+    const basis: Record<string, string> = { AR_OPEN: 'CONTRACTUAL', AP_OPEN: 'CONTRACTUAL', DEBT_SERVICE: 'CONTRACTUAL', SCHEDULED_IN: 'ENTERED', SCHEDULED_OUT: 'ENTERED', RUN_RATE_IN: 'RUN_RATE', RUN_RATE_OUT: 'RUN_RATE' };
+    const totals: Record<string, bigint> = { CONTRACTUAL: 0n, ENTERED: 0n, RUN_RATE: 0n };
+    for (const i of items) totals[basis[i.source] ?? 'ENTERED'] += fixed(String(i.amount)) < 0n ? -fixed(String(i.amount)) : fixed(String(i.amount));
+    const all = totals.CONTRACTUAL + totals.ENTERED + totals.RUN_RATE;
+    const pct = (n: bigint) => (all === 0n ? null : (Number((n * 10000n) / all) / 100).toFixed(2));
+    return { gross: money(all), contractual_pct: pct(totals.CONTRACTUAL), entered_pct: pct(totals.ENTERED), run_rate_pct: pct(totals.RUN_RATE) };
+  }
+
+  async version(actor: Actor, id: string) {
+    const v = await this.loadVersion(actor, id);
+    const [creator] = await this.db.query('SELECT name FROM users WHERE id = ?', [v.created_by]);
+    const [decider] = v.decided_by ? await this.db.query('SELECT name FROM users WHERE id = ?', [v.decided_by]) : [null];
+    return {
+      id: v.id, entity_id: v.entity_id, name: v.name, as_of: v.as_of, weeks: v.weeks, status: v.status, scenario_code: v.scenario_code, scenario: v.scenario_json,
+      created_by: v.created_by, created_by_name: creator?.name ?? null, created_at: v.created_at, submitted_at: v.submitted_at,
+      decided_by_name: decider?.name ?? null, decided_at: v.decided_at, decision_note: v.decision_note, superseded_at: v.superseded_at,
+      evidence: this.evidence(v.items_json.items ?? []), forecast: v.result_json,
+    };
+  }
+
+  async submitVersion(actor: Actor, id: string) {
+    const v = await this.loadVersion(actor, id);
+    if (v.status !== 'DRAFT') throw new ConflictException('Only a draft forecast can be submitted.');
+    if (v.created_by !== actor.id) throw new ForbiddenException('Only the person who saved the forecast can submit it.');
+    await this.db.tx(async (tx) => {
+      await tx.run(`UPDATE cash_forecast_versions SET status = 'SUBMITTED', submitted_by = ?, submitted_at = ? WHERE id = ? AND status = 'DRAFT'`, [actor.id, timestamp(), id]);
+      await audit(tx, actor, 'treasury.forecast_submitted', 'cash_forecast_version', id, {});
+    });
+    return { ok: true };
+  }
+
+  async withdrawVersion(actor: Actor, id: string) {
+    const v = await this.loadVersion(actor, id);
+    if (v.status !== 'SUBMITTED') throw new ConflictException('Only a submitted forecast can be withdrawn.');
+    if (v.created_by !== actor.id) throw new ForbiddenException('Only the person who submitted the forecast can withdraw it.');
+    await this.db.tx(async (tx) => {
+      await tx.run(`UPDATE cash_forecast_versions SET status = 'DRAFT', submitted_by = NULL, submitted_at = NULL WHERE id = ? AND status = 'SUBMITTED'`, [id]);
+      await audit(tx, actor, 'treasury.forecast_withdrawn', 'cash_forecast_version', id, {});
+    });
+    return { ok: true };
+  }
+
+  async decideVersion(actor: Actor, id: string, approve: boolean, note: string | null) {
+    const v = await this.loadVersion(actor, id);
+    if (v.status !== 'SUBMITTED') throw new ConflictException('Only a submitted forecast can be approved or rejected.');
+    if (v.created_by === actor.id) throw new ForbiddenException('The person who prepared a forecast cannot approve or reject it.');
+    const now = timestamp();
+    await this.db.tx(async (tx) => {
+      if (approve) {
+        await tx.run(`UPDATE cash_forecast_versions SET status = 'SUPERSEDED', superseded_at = ? WHERE entity_id = ? AND status = 'APPROVED'`, [now, v.entity_id]);
+      }
+      await tx.run(
+        `UPDATE cash_forecast_versions SET status = ?, decided_by = ?, decided_at = ?, decision_note = ? WHERE id = ? AND status = 'SUBMITTED'`,
+        [approve ? 'APPROVED' : 'REJECTED', actor.id, now, note, id],
+      );
+      await audit(tx, actor, approve ? 'treasury.forecast_approved' : 'treasury.forecast_rejected', 'cash_forecast_version', id, { note });
+    });
+    return { ok: true };
+  }
+
+  /** Cash that actually moved in each forecast week that has ended, by the same headings the forecast uses. */
+  async versionActuals(actor: Actor, id: string) {
+    const v = await this.loadVersion(actor, id);
+    const entity = await loadEntity(this.db, actor, v.entity_id);
+    const weeks: any[] = v.result_json.weeks ?? [];
+    const now = today();
+    const ended = weeks.filter((w) => w.end < now);
+    const actuals = [];
+    if (ended.length) {
+      const rows = await this.db.query(
+        `SELECT j.id, j.journal_date, SUM(l.base_debit - l.base_credit) AS net,
+                MAX(p.ledger_code) AS ledger_code, MAX(dt.kind) AS debt_kind
+         FROM journal_lines l JOIN journals j ON j.id = l.journal_id JOIN accounts a ON a.id = l.account_id
+         LEFT JOIN payments p ON p.journal_id = j.id AND p.status = 'POSTED'
+         LEFT JOIN debt_transactions dt ON dt.journal_id = j.id AND dt.status = 'POSTED'
+         WHERE j.entity_id = ? AND a.cash_flow_tag = 'CASH' AND j.status IN ('POSTED','REVERSED') AND j.journal_date BETWEEN ? AND ?
+         GROUP BY j.id, j.journal_date`,
+        [entity.id, ended[0].start, ended[ended.length - 1].end],
+      );
+      const category = (r: any) => (r.ledger_code === 'AR' ? 'AR_OPEN' : r.ledger_code === 'AP' ? 'AP_OPEN'
+        : r.debt_kind === 'REPAYMENT' ? 'DEBT_SERVICE' : r.debt_kind === 'DRAWDOWN' ? 'DEBT_DRAWDOWN' : 'OTHER');
+      for (const w of ended) {
+        const inflows: Record<string, bigint> = {};
+        const outflows: Record<string, bigint> = {};
+        for (const r of rows) {
+          const d = String(r.journal_date instanceof Date ? r.journal_date.toISOString() : r.journal_date).slice(0, 10);
+          if (d < w.start || d > w.end) continue;
+          const n = fixed(String(r.net));
+          const side = n >= 0n ? inflows : outflows;
+          side[category(r)] = (side[category(r)] ?? 0n) + (n >= 0n ? n : -n);
+        }
+        const asText = (o: Record<string, bigint>) => Object.fromEntries(Object.entries(o).filter(([, x]) => x !== 0n).map(([k, x]) => [k, money(x)]));
+        actuals.push({ week: w.week, closing: await this.ledgerCash(entity.id, w.end), inflows: asText(inflows), outflows: asText(outflows) });
+      }
+    }
+    const labels = Object.fromEntries((await this.db.query('SELECT code, label FROM forecast_sources')).map((r: any) => [r.code, r.label]));
+    const result = await this.calc.call<any>('/v1/treasury/forecast/actuals', { forecast: ended, actuals, labels });
+    return { id: v.id, name: v.name, as_of: v.as_of, currency: entity.functional_currency, weeks_remaining: weeks.length - ended.length, ...result };
+  }
+
+  async compareVersions(actor: Actor, q: z.infer<typeof CompareQuery>) {
+    const [base, other] = await Promise.all([this.loadVersion(actor, q.base), this.loadVersion(actor, q.other)]);
+    if (base.entity_id !== other.entity_id) throw new UnprocessableEntityException('Compare forecasts of the same company.');
+    const result = await this.calc.call<any>('/v1/treasury/forecast/compare', { base: base.result_json.weeks, other: other.result_json.weeks });
+    const summary = (v: any) => ({ id: v.id, name: v.name, as_of: v.as_of, status: v.status, scenario_code: v.scenario_code, opening_cash: v.opening_cash, closing_cash: v.closing_cash });
+    return { base: summary(base), other: summary(other), ...result };
   }
 
   async stress(actor: Actor, q: z.infer<typeof Scope>) {
@@ -939,6 +1105,64 @@ export class TreasuryController {
   @RequirePermission('reports.read')
   forecast(@CurrentActor() actor: Actor, @Query() query: unknown) {
     return this.treasury.forecast(actor, parse(Scope, query));
+  }
+
+  @Get('forecast/versions')
+  @RequirePermission('reports.read')
+  versions(@CurrentActor() actor: Actor, @Query() query: unknown) {
+    return this.treasury.versions(actor, parse(Scope, query).entityId);
+  }
+
+  @Post('forecast/versions')
+  @RequirePermission('treasury.manage')
+  createVersion(@CurrentActor() actor: Actor, @Body() body: unknown) {
+    return this.treasury.createVersion(actor, parse(VersionBody, body));
+  }
+
+  @Get('forecast/compare')
+  @RequirePermission('reports.read')
+  compareVersions(@CurrentActor() actor: Actor, @Query() query: unknown) {
+    return this.treasury.compareVersions(actor, parse(CompareQuery, query));
+  }
+
+  @Get('forecast/versions/:id')
+  @RequirePermission('reports.read')
+  version(@CurrentActor() actor: Actor, @Param('id') id: string) {
+    return this.treasury.version(actor, id);
+  }
+
+  @Get('forecast/versions/:id/actuals')
+  @RequirePermission('reports.read')
+  versionActuals(@CurrentActor() actor: Actor, @Param('id') id: string) {
+    return this.treasury.versionActuals(actor, id);
+  }
+
+  @Post('forecast/versions/:id/submit')
+  @HttpCode(200)
+  @RequirePermission('treasury.manage')
+  submitVersion(@CurrentActor() actor: Actor, @Param('id') id: string) {
+    return this.treasury.submitVersion(actor, id);
+  }
+
+  @Post('forecast/versions/:id/withdraw')
+  @HttpCode(200)
+  @RequirePermission('treasury.manage')
+  withdrawVersion(@CurrentActor() actor: Actor, @Param('id') id: string) {
+    return this.treasury.withdrawVersion(actor, id);
+  }
+
+  @Post('forecast/versions/:id/approve')
+  @HttpCode(200)
+  @RequirePermission('treasury.approve')
+  approveVersion(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() body: unknown) {
+    return this.treasury.decideVersion(actor, id, true, parse(DecisionBody, body ?? {}).note ?? null);
+  }
+
+  @Post('forecast/versions/:id/reject')
+  @HttpCode(200)
+  @RequirePermission('treasury.approve')
+  rejectVersion(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() body: unknown) {
+    return this.treasury.decideVersion(actor, id, false, parse(RejectBody, body).note);
   }
 
   @Get('stress')

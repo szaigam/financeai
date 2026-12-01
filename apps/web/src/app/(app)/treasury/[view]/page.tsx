@@ -25,6 +25,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { Chart } from '@/components/chart';
+import { ForecastVersions } from '@/components/treasury/forecast-versions';
 import { TreasuryTabs } from '@/components/treasury/tabs';
 import { Card, CheckBadge, EmptyState, ErrorState, Field, FinancialContext, FormError, Money, PageHeader, Skeleton } from '@/components/ui';
 import { api, formatDate, formatMoney } from '@/lib/api';
@@ -686,6 +687,7 @@ function Forecast() {
           </>
         );
       }}</Load>
+      <ForecastVersions asOf={asOf} />
       <ScheduledItems asOf={asOf} />
     </>
   );

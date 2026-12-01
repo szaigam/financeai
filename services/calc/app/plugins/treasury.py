@@ -914,6 +914,8 @@ def _forecast(req: ForecastRequest) -> dict:
     as_of = date.fromisoformat(req.as_of)
     horizon = as_of + timedelta(days=7 * req.weeks - 1)
     weeks = [{"in": {}, "out": {}} for _ in range(req.weeks)]
+    # The same items bucketed by calendar month in the same pass, so the monthly and weekly views cannot disagree.
+    months: dict[str, dict[str, dict[str, Decimal]]] = {}
     overdue = {"IN": ZERO, "OUT": ZERO}
     beyond = {"IN": ZERO, "OUT": ZERO}
     for item in _expand(req.items, as_of, horizon):
@@ -926,6 +928,8 @@ def _forecast(req: ForecastRequest) -> dict:
         index = max((when - as_of).days, 0) // 7
         side = weeks[index]["in" if item.flow == "IN" else "out"]
         side[item.source] = side.get(item.source, ZERO) + amount
+        month = months.setdefault(max(when, as_of).strftime("%Y-%m"), {"in": {}, "out": {}})["in" if item.flow == "IN" else "out"]
+        month[item.source] = month.get(item.source, ZERO) + amount
     undrawn = req.committed_undrawn
     if req.scenario:
         undrawn = undrawn * req.scenario.facility_drawable_pct / HUNDRED
@@ -949,7 +953,26 @@ def _forecast(req: ForecastRequest) -> dict:
             "total_in": to_storage(inflow), "total_out": to_storage(outflow), "net": to_storage(inflow - outflow), "closing": to_storage(balance),
             "liquidity": to_storage(balance + undrawn), "surplus": _opt(surplus), "status": status,
         })
+    month_rows = []
+    month_balance = req.opening_cash
+    cursor = date(as_of.year, as_of.month, 1)
+    while cursor <= horizon:
+        key = cursor.strftime("%Y-%m")
+        last = date(cursor.year, cursor.month, calendar.monthrange(cursor.year, cursor.month)[1])
+        bucket = months.get(key, {"in": {}, "out": {}})
+        inflow, outflow = sum(bucket["in"].values(), ZERO), sum(bucket["out"].values(), ZERO)
+        opening = month_balance
+        month_balance = opening + inflow - outflow
+        start, end = max(cursor, as_of), min(last, horizon)
+        month_rows.append({
+            "month": key, "start": start.isoformat(), "end": end.isoformat(), "partial": start != cursor or end != last,
+            "opening": to_storage(opening), "inflows": {k: to_storage(v) for k, v in bucket["in"].items()},
+            "outflows": {k: to_storage(v) for k, v in bucket["out"].items()}, "total_in": to_storage(inflow), "total_out": to_storage(outflow),
+            "net": to_storage(inflow - outflow), "closing": to_storage(month_balance),
+        })
+        cursor = last + timedelta(days=1)
     return {
+        "months": month_rows,
         "weeks": rows, "opening_cash": to_storage(req.opening_cash), "closing_cash": to_storage(balance), "lowest_cash": to_storage(lowest),
         "net_change": to_storage(balance - req.opening_cash),
         "committed_undrawn": to_storage(undrawn), "minimum_cash": _opt(req.minimum_cash), "first_deficit": first_deficit,
@@ -961,6 +984,117 @@ def _forecast(req: ForecastRequest) -> dict:
 @router.post("/v1/treasury/forecast")
 def forecast(req: ForecastRequest) -> dict:
     return _forecast(req)
+
+
+class ActualWeek(BaseModel):
+    week: int
+    closing: Amount
+    inflows: dict[str, Amount] = {}
+    outflows: dict[str, Amount] = {}
+
+
+class ForecastWeek(BaseModel):
+    week: int
+    start: str
+    end: str
+    closing: Amount
+    total_in: Amount
+    total_out: Amount
+    inflows: dict[str, Amount] = {}
+    outflows: dict[str, Amount] = {}
+
+
+class ActualsRequest(BaseModel):
+    forecast: list[ForecastWeek]
+    actuals: list[ActualWeek]
+    labels: dict[str, str] = {}
+
+
+def _categories(row_in: dict[str, Decimal], row_out: dict[str, Decimal]) -> dict[str, Decimal]:
+    """Signed cash by category: inflows positive, outflows negative."""
+    out: dict[str, Decimal] = {}
+    for k, v in row_in.items():
+        out[k] = out.get(k, ZERO) + v
+    for k, v in row_out.items():
+        out[k] = out.get(k, ZERO) - v
+    return out
+
+
+@router.post("/v1/treasury/forecast/actuals")
+def forecast_actuals(req: ActualsRequest) -> dict:
+    """Actual against forecast for the weeks that have ended. Variance is actual less forecast (positive: more cash than
+    forecast). Each week's variance is explained by category, largest first. Accuracy is 100 less the weighted absolute
+    percentage error of weekly net cash flow (sum of |actual - forecast| over sum of |actual|); with no actual movement
+    there is nothing to weigh it by and it is not given."""
+    actual = {a.week: a for a in req.actuals}
+    rows = []
+    abs_error = ZERO
+    abs_actual = ZERO
+    bias = ZERO
+    for f in req.forecast:
+        a = actual.get(f.week)
+        if a is None:
+            continue
+        a_in, a_out = sum(a.inflows.values(), ZERO), sum(a.outflows.values(), ZERO)
+        f_net, a_net = f.total_in - f.total_out, a_in - a_out
+        variance = a_net - f_net
+        abs_error += abs(variance)
+        abs_actual += abs(a_net)
+        bias += variance
+        fc, ac = _categories(f.inflows, f.outflows), _categories(a.inflows, a.outflows)
+        drivers = []
+        for key in sorted(set(fc) | set(ac)):
+            diff = ac.get(key, ZERO) - fc.get(key, ZERO)
+            if diff != ZERO:
+                drivers.append({"category": key, "label": req.labels.get(key, key), "forecast": to_storage(fc.get(key, ZERO)),
+                                "actual": to_storage(ac.get(key, ZERO)), "variance": to_storage(diff)})
+        drivers.sort(key=lambda d: abs(Decimal(d["variance"])), reverse=True)
+        explanation = "; ".join(
+            f"{d['label']} {'above' if Decimal(d['variance']) > ZERO else 'below'} forecast by {to_storage(abs(Decimal(d['variance'])))}"
+            + (" (not forecast)" if Decimal(d["forecast"]) == ZERO else "")
+            for d in drivers[:3]
+        ) or "In line with forecast."
+        rows.append({
+            "week": f.week, "start": f.start, "end": f.end,
+            "forecast_in": to_storage(f.total_in), "forecast_out": to_storage(f.total_out), "forecast_net": to_storage(f_net),
+            "actual_in": to_storage(a_in), "actual_out": to_storage(a_out), "actual_net": to_storage(a_net),
+            "variance": to_storage(variance), "variance_pct": _opt(pct_change(a_net, f_net)),
+            "forecast_closing": to_storage(f.closing), "actual_closing": to_storage(a.closing), "closing_variance": to_storage(a.closing - f.closing),
+            "drivers": drivers, "explanation": explanation,
+        })
+    wape = (abs_error / abs_actual * HUNDRED) if abs_actual > ZERO else None
+    return {
+        "weeks": rows, "weeks_compared": len(rows),
+        "mean_absolute_error": to_storage(abs_error / len(rows)) if rows else None,
+        "wape_pct": format(quantize(wape, 2), "f") if wape is not None else None,
+        "accuracy_pct": format(quantize(max(HUNDRED - wape, ZERO), 2), "f") if wape is not None else None,
+        "bias": to_storage(bias),
+    }
+
+
+class ForecastCompareRequest(BaseModel):
+    base: list[ForecastWeek]
+    other: list[ForecastWeek]
+
+
+@router.post("/v1/treasury/forecast/compare")
+def forecast_compare(req: ForecastCompareRequest) -> dict:
+    """Two forecast versions week by week (other less base), matched on the week's start date, with what moved by category."""
+    other = {w.start: w for w in req.other}
+    rows = []
+    for b in req.base:
+        o = other.get(b.start)
+        if o is None:
+            continue
+        bc, oc = _categories(b.inflows, b.outflows), _categories(o.inflows, o.outflows)
+        moved = {k: to_storage(oc.get(k, ZERO) - bc.get(k, ZERO)) for k in sorted(set(bc) | set(oc)) if oc.get(k, ZERO) != bc.get(k, ZERO)}
+        rows.append({
+            "start": b.start, "end": b.end, "base_net": to_storage(b.total_in - b.total_out), "other_net": to_storage(o.total_in - o.total_out),
+            "net_change": to_storage((o.total_in - o.total_out) - (b.total_in - b.total_out)),
+            "base_closing": to_storage(b.closing), "other_closing": to_storage(o.closing), "closing_change": to_storage(o.closing - b.closing),
+            "by_category": moved,
+        })
+    return {"weeks": rows, "overlapping_weeks": len(rows)}
 
 
 class StressCase(BaseModel):

@@ -250,6 +250,13 @@ export class JournalsController {
     return this.journals.approve(actor, id);
   }
 
+  @Post(':id/withdraw')
+  @HttpCode(200)
+  @RequirePermission('journal.submit')
+  withdraw(@CurrentActor() actor: Actor, @Param('id') id: string) {
+    return this.journals.withdraw(actor, id);
+  }
+
   @Post(':id/reject')
   @HttpCode(200)
   @RequirePermission('journal.approve')

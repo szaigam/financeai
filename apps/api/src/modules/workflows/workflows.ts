@@ -3,7 +3,8 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { z } from 'zod';
-import { type Actor, CurrentActor, RequirePermission, rolesIn } from '../../auth/auth.js';
+import { type Actor, CurrentActor, loadActor, RequirePermission, rolesIn } from '../../auth/auth.js';
+import { AutomationService } from '../intelligence/automation.js';
 import { DB, type Db, type Queryable, timestamp } from '../../db/db.js';
 import { parse } from '../../http.js';
 import { audit, canAccessEntity } from '../../ledger/entities.js';
@@ -18,6 +19,14 @@ const StepBody = z.object({
 const DefinitionBody = z.object({ name: z.string().trim().min(1).max(160), steps: z.array(StepBody).min(1).max(10) });
 const NoteBody = z.object({ note: z.string().trim().max(255).optional().nullable() });
 const ReasonBody = z.object({ reason: z.string().trim().min(1).max(255) });
+const isoDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const DelegationBody = z.object({
+  delegateId: z.string().min(1), startsOn: isoDay, endsOn: isoDay, reason: z.string().trim().min(1).max(255),
+  subjectType: z.string().min(1).max(32).nullable().optional(),
+  /** An administrator of workflows may record a delegation on someone's behalf (an absence arranged by the team). */
+  delegatorId: z.string().min(1).optional(),
+});
+const today = () => new Date().toISOString().slice(0, 10);
 
 /** Whether a step's response time has passed. */
 const overdue = (startedAt: string | null, slaHours: number | null) =>
@@ -31,8 +40,9 @@ const overdue = (startedAt: string | null, slaHours: number | null) =>
  */
 @Injectable()
 export class WorkflowsService implements JournalHooks {
-  constructor(@Inject(DB) private db: Db, @Inject(JournalsService) private journals: JournalsService) {
+  constructor(@Inject(DB) private db: Db, @Inject(JournalsService) private journals: JournalsService, @Inject(AutomationService) automation: AutomationService) {
     journals.hooks.push(this);
+    automation.registerJob('ESCALATE_APPROVALS', async () => { await this.escalateOverdue(); });
   }
 
   // ---- definitions ----
@@ -151,14 +161,33 @@ export class WorkflowsService implements JournalHooks {
     return db.query('SELECT step_no, name, approver_code, approver_name, sla_hours FROM workflow_instance_steps WHERE instance_id = ? ORDER BY step_no', [instanceId]);
   }
 
+  /**
+   * Whether this person may act on the instance's current step, and on whose authority: their own role, or a role
+   * delegated to them today by someone who holds it. The preparer never approves their own journal, delegated or not,
+   * and nobody approves two steps of one journal.
+   */
+  private async authority(db: Queryable, actor: Actor, instance: any, journal: any): Promise<{ refusal: string | null; onBehalfOf: { id: string; name: string } | null }> {
+    if (actor.id === journal.created_by || actor.id === journal.submitted_by) return { refusal: 'The preparer cannot approve their own journal at any step.', onBehalfOf: null };
+    const step = (await this.steps(db, instance.id)).find((s) => s.step_no === instance.current_step)!;
+    const [acted] = await db.query('SELECT step_no FROM workflow_actions WHERE instance_id = ? AND actor_id = ? LIMIT 1', [instance.id, actor.id]);
+    if (acted) return { refusal: `You approved step ${acted.step_no}; each step needs a different person.`, onBehalfOf: null };
+    if (rolesIn(actor, instance.entity_id).includes(step.approver_code)) return { refusal: null, onBehalfOf: null };
+    const delegations = await db.query(
+      `SELECT delegator_id FROM approval_delegations WHERE tenant_id = ? AND delegate_id = ? AND revoked_at IS NULL
+         AND starts_on <= ? AND ends_on >= ? AND (subject_type IS NULL OR subject_type = ?)`,
+      [actor.tenantId, actor.id, today(), today(), instance.subject_type],
+    );
+    for (const d of delegations) {
+      if (d.delegator_id === journal.created_by || d.delegator_id === journal.submitted_by) continue;
+      const delegator = await loadActor(this.db, d.delegator_id);
+      if (delegator && rolesIn(delegator, instance.entity_id).includes(step.approver_code)) return { refusal: null, onBehalfOf: { id: delegator.id, name: delegator.name } };
+    }
+    return { refusal: `Step ${step.step_no}, ${step.name}, is approved by a ${step.approver_name}.`, onBehalfOf: null };
+  }
+
   /** Why this person may not act on the instance's current step, or null when they may. */
   private async refusal(db: Queryable, actor: Actor, instance: any, journal: any) {
-    if (actor.id === journal.created_by || actor.id === journal.submitted_by) return 'The preparer cannot approve their own journal at any step.';
-    const step = (await this.steps(db, instance.id)).find((s) => s.step_no === instance.current_step)!;
-    if (!rolesIn(actor, instance.entity_id).includes(step.approver_code)) return `Step ${step.step_no}, ${step.name}, is approved by a ${step.approver_name}.`;
-    const [acted] = await db.query('SELECT step_no FROM workflow_actions WHERE instance_id = ? AND actor_id = ? LIMIT 1', [instance.id, actor.id]);
-    if (acted) return `You approved step ${acted.step_no}; each step needs a different person.`;
-    return null;
+    return (await this.authority(db, actor, instance, journal)).refusal;
   }
 
   async onSubmitted(tx: Queryable, actor: Actor, journal: any) {
@@ -181,7 +210,8 @@ export class WorkflowsService implements JournalHooks {
   async onApproved(tx: Queryable, actor: Actor, journal: any) {
     const instance = await this.running(tx, journal.id, true);
     if (!instance) return;
-    await this.act(tx, actor, instance, 'APPROVE', null);
+    const { onBehalfOf } = await this.authority(tx, actor, instance, journal);
+    await this.act(tx, actor, instance, 'APPROVE', null, onBehalfOf);
     await tx.run(`UPDATE workflow_instances SET status = 'APPROVED', current_step = NULL, finished_at = ? WHERE id = ?`, [timestamp(), instance.id]);
   }
 
@@ -193,11 +223,86 @@ export class WorkflowsService implements JournalHooks {
     await tx.run(`UPDATE workflow_instances SET status = 'REJECTED', finished_at = ? WHERE id = ?`, [timestamp(), instance.id]);
   }
 
-  private act(tx: Queryable, actor: Actor, instance: any, action: 'APPROVE' | 'REJECT', note: string | null) {
+  async onWithdrawn(tx: Queryable, actor: Actor, journal: any) {
+    const instance = await this.running(tx, journal.id, true);
+    if (!instance) return;
+    await this.act(tx, actor, instance, 'WITHDRAW', 'Withdrawn by the preparer');
+    await tx.run(`UPDATE workflow_instances SET status = 'WITHDRAWN', finished_at = ? WHERE id = ?`, [timestamp(), instance.id]);
+  }
+
+  private act(tx: Queryable, actor: Actor | null, instance: any, action: 'APPROVE' | 'REJECT' | 'WITHDRAW' | 'ESCALATE', note: string | null, onBehalfOf: { id: string; name: string } | null = null) {
     return tx.run(
-      'INSERT INTO workflow_actions (id, instance_id, step_no, action, actor_id, actor_name, note, acted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-      [crypto.randomUUID(), instance.id, instance.current_step, action, actor.id, actor.name, note, timestamp()],
+      'INSERT INTO workflow_actions (id, instance_id, step_no, action, actor_id, actor_name, on_behalf_of_id, on_behalf_of_name, note, acted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [crypto.randomUUID(), instance.id, instance.current_step, action, actor?.id ?? null, actor?.name ?? 'Scheduler', onBehalfOf?.id ?? null, onBehalfOf?.name ?? null, note, timestamp()],
     );
+  }
+
+  /**
+   * Marks each running step that has passed its response time as escalated, once, with an action in its history, so the
+   * approvers' inbox and the journal show it. Returns the instances escalated.
+   */
+  async escalateOverdue(now = new Date()) {
+    const rows = await this.db.query(
+      `SELECT i.*, s.sla_hours FROM workflow_instances i JOIN workflow_instance_steps s ON s.instance_id = i.id AND s.step_no = i.current_step
+       WHERE i.status = 'RUNNING' AND s.sla_hours IS NOT NULL AND s.escalated_at IS NULL`,
+    );
+    const escalated: string[] = [];
+    for (const r of rows) {
+      const started = Date.parse(`${String(r.step_started_at).replace(' ', 'T')}Z`);
+      if (!(started + Number(r.sla_hours) * 3_600_000 < now.getTime())) continue;
+      await this.db.tx(async (tx) => {
+        await tx.run('UPDATE workflow_instance_steps SET escalated_at = ? WHERE instance_id = ? AND step_no = ?', [timestamp(), r.id, r.current_step]);
+        await this.act(tx, null, r, 'ESCALATE', `Past its ${r.sla_hours}-hour response time`);
+      });
+      escalated.push(r.id);
+    }
+    return escalated;
+  }
+
+  // ---- delegation ----
+
+  delegations(actor: Actor) {
+    return this.db.query(
+      `SELECT d.id, d.delegator_id, g.name AS delegator_name, d.delegate_id, u.name AS delegate_name, d.subject_type, d.starts_on, d.ends_on, d.reason, d.revoked_at, d.created_at
+       FROM approval_delegations d JOIN users g ON g.id = d.delegator_id JOIN users u ON u.id = d.delegate_id
+       WHERE d.tenant_id = ? AND (? OR d.delegator_id = ? OR d.delegate_id = ?) ORDER BY d.starts_on DESC`,
+      [actor.tenantId, actor.permissions.includes('workflows.manage'), actor.id, actor.id],
+    );
+  }
+
+  async delegate(actor: Actor, input: z.infer<typeof DelegationBody>) {
+    if (!actor.permissions.includes('journal.approve') && !actor.permissions.includes('workflows.manage')) throw new ForbiddenException('Only an approver, or an administrator of workflows, can delegate approval.');
+    const delegatorId = input.delegatorId ?? actor.id;
+    if (delegatorId !== actor.id && !actor.permissions.includes('workflows.manage')) throw new ForbiddenException('Only an administrator of workflows can delegate on someone else\'s behalf.');
+    if (delegatorId === input.delegateId) throw new UnprocessableEntityException('A person cannot delegate to themselves.');
+    if (input.endsOn < input.startsOn) throw new UnprocessableEntityException('The delegation ends before it starts.');
+    const [delegator, delegate] = await Promise.all([loadActor(this.db, delegatorId), loadActor(this.db, input.delegateId)]);
+    if (!delegator || delegator.tenantId !== actor.tenantId) throw new NotFoundException('Delegator not found.');
+    if (!delegate || delegate.tenantId !== actor.tenantId) throw new NotFoundException('Delegate not found.');
+    // Delegation hands over a step's role, not the right to approve at all: the delegate must already approve journals.
+    if (!delegate.permissions.includes('journal.approve')) throw new UnprocessableEntityException(`${delegate.name} cannot approve journals, so approval cannot be delegated to them.`);
+    if (input.subjectType && !(await this.db.query('SELECT code FROM workflow_subject_types WHERE code = ?', [input.subjectType])).length) throw new UnprocessableEntityException('Unknown document type.');
+    const id = crypto.randomUUID();
+    await this.db.tx(async (tx) => {
+      await tx.run(
+        `INSERT INTO approval_delegations (id, tenant_id, delegator_id, delegate_id, subject_type, starts_on, ends_on, reason, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [id, actor.tenantId, delegatorId, input.delegateId, input.subjectType ?? null, input.startsOn, input.endsOn, input.reason, actor.id, timestamp()],
+      );
+      await audit(tx, actor, 'approval.delegated', 'approval_delegation', id, { delegatorId, delegateId: input.delegateId, startsOn: input.startsOn, endsOn: input.endsOn, subjectType: input.subjectType ?? null });
+    });
+    return { id };
+  }
+
+  async revokeDelegation(actor: Actor, id: string) {
+    const [row] = await this.db.query('SELECT * FROM approval_delegations WHERE id = ? AND tenant_id = ?', [id, actor.tenantId]);
+    if (!row) throw new NotFoundException('Delegation not found.');
+    if (row.delegator_id !== actor.id && !actor.permissions.includes('workflows.manage')) throw new ForbiddenException('Only the person who delegated, or an administrator of workflows, can revoke it.');
+    if (row.revoked_at) throw new ConflictException('Already revoked.');
+    await this.db.tx(async (tx) => {
+      await tx.run('UPDATE approval_delegations SET revoked_at = ?, revoked_by = ? WHERE id = ?', [timestamp(), actor.id, id]);
+      await audit(tx, actor, 'approval.delegation_revoked', 'approval_delegation', id);
+    });
+    return { ok: true };
   }
 
   private async loadForActor(actor: Actor, instanceId: string, lock: boolean, tx: Queryable) {
@@ -215,9 +320,9 @@ export class WorkflowsService implements JournalHooks {
       const steps = await this.steps(tx, instance.id);
       const at = steps.findIndex((s) => s.step_no === instance.current_step);
       if (at === steps.length - 1) throw new ConflictException('This is the last step: approve the journal itself.');
-      const why = await this.refusal(tx, actor, instance, journal);
+      const { refusal: why, onBehalfOf } = await this.authority(tx, actor, instance, journal);
       if (why) throw new ForbiddenException(why);
-      await this.act(tx, actor, instance, 'APPROVE', note);
+      await this.act(tx, actor, instance, 'APPROVE', note, onBehalfOf);
       await tx.run('UPDATE workflow_instances SET current_step = ?, step_started_at = ? WHERE id = ?', [steps[at + 1].step_no, timestamp(), instance.id]);
       await audit(tx, actor, 'workflow.step_approved', 'journal', journal.id, { step: instance.current_step, note });
       return { ok: true, next_step: steps[at + 1].step_no };
@@ -237,15 +342,15 @@ export class WorkflowsService implements JournalHooks {
     const ids = instances.map((i) => i.id);
     const marks = ids.map(() => '?').join(',');
     const [steps, actions] = await Promise.all([
-      db.query(`SELECT instance_id, step_no, name, approver_code, approver_name, sla_hours FROM workflow_instance_steps WHERE instance_id IN (${marks}) ORDER BY step_no`, ids),
-      db.query(`SELECT instance_id, step_no, action, actor_name, note, acted_at FROM workflow_actions WHERE instance_id IN (${marks}) ORDER BY acted_at`, ids),
+      db.query(`SELECT instance_id, step_no, name, approver_code, approver_name, sla_hours, escalated_at FROM workflow_instance_steps WHERE instance_id IN (${marks}) ORDER BY step_no`, ids),
+      db.query(`SELECT instance_id, step_no, action, actor_name, on_behalf_of_name, note, acted_at FROM workflow_actions WHERE instance_id IN (${marks}) ORDER BY acted_at`, ids),
     ]);
     return instances.map((i) => {
       const own = steps.filter((s) => s.instance_id === i.id);
       const current = own.find((s) => s.step_no === i.current_step);
       return {
         ...i, steps: own.map(({ instance_id: _i, ...s }) => s), actions: actions.filter((a) => a.instance_id === i.id).map(({ instance_id: _i, ...a }) => a),
-        overdue: i.status === 'RUNNING' && overdue(i.step_started_at, current?.sla_hours ?? null), is_last_step: current ? own[own.length - 1].step_no === current.step_no : false,
+        overdue: i.status === 'RUNNING' && overdue(i.step_started_at, current?.sla_hours ?? null), escalated: Boolean(current?.escalated_at), is_last_step: current ? own[own.length - 1].step_no === current.step_no : false,
       };
     });
   }
@@ -273,8 +378,13 @@ export class WorkflowsService implements JournalHooks {
          AND NOT EXISTS (SELECT 1 FROM workflow_actions a WHERE a.instance_id = i.id AND a.actor_id = ?)
        ORDER BY i.step_started_at`, [actor.tenantId, actor.id],
     );
-    const mine = rows.filter((r) => canAccessEntity(actor, r.entity_id) && r.journal_created_by !== actor.id && r.journal_submitted_by !== actor.id
-      && rolesIn(actor, r.entity_id).includes(r.current_approver));
+    // Steps this person may act on by their own role or by a delegation in force today.
+    const mine: any[] = [];
+    for (const r of rows) {
+      if (!canAccessEntity(actor, r.entity_id)) continue;
+      const { refusal } = await this.authority(this.db, actor, r, { created_by: r.journal_created_by, submitted_by: r.journal_submitted_by });
+      if (!refusal) mine.push(r);
+    }
     return this.describe(this.db, mine);
   }
 }
@@ -289,5 +399,8 @@ export class WorkflowsController {
   @Get('inbox') inbox(@CurrentActor() a: Actor) { return this.s.inbox(a); }
   @Get('journals/:id') journal(@CurrentActor() a: Actor, @Param('id') id: string) { return this.s.forJournal(a, id); }
   @Post('instances/:id/approve') @HttpCode(200) approve(@CurrentActor() a: Actor, @Param('id') id: string, @Body() b: unknown) { return this.s.approveStep(a, id, parse(NoteBody, b).note ?? null); }
+  @Get('delegations') delegations(@CurrentActor() a: Actor) { return this.s.delegations(a); }
+  @Post('delegations') delegate(@CurrentActor() a: Actor, @Body() b: unknown) { return this.s.delegate(a, parse(DelegationBody, b)); }
+  @Post('delegations/:id/revoke') @HttpCode(200) revoke(@CurrentActor() a: Actor, @Param('id') id: string) { return this.s.revokeDelegation(a, id); }
   @Post('instances/:id/reject') @HttpCode(200) reject(@CurrentActor() a: Actor, @Param('id') id: string, @Body() b: unknown) { return this.s.rejectStep(a, id, parse(ReasonBody, b).reason); }
 }

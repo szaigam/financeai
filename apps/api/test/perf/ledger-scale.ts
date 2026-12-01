@@ -60,8 +60,17 @@ async function load(lines: number) {
 const s = sessions.checker;
 const dec = period['2026-12'];
 const q = `entityId=${entityId}&periodId=${dec}`;
+// A saved custom report (the report builder), run like any other.
+const tbDefinition = (await sessions.admin.post('/report-builder/definitions', { name: 'Benchmark TB', sourceCode: 'TRIAL_BALANCE', columns: ['code', 'name', 'closing_debit', 'closing_credit'] })).body.id;
+// Count the API's own database queries per request (the API runs in this process).
+const { DB } = await import('../../src/db/db.js');
+const appDb: any = world.app.get(DB);
+let queries = 0;
+for (const m of ['query', 'run']) { const orig = appDb[m].bind(appDb); appDb[m] = (...a: unknown[]) => { queries += 1; return orig(...a); }; }
 const probes: [string, () => Promise<any>][] = [
   ['Trial balance', () => s.get(`/reports/trial-balance?${q}`)],
+  ['Custom report (report builder, trial balance)', () => sessions.admin.get(`/report-builder/definitions/${tbDefinition}/run?${q}`)],
+  ['13-week cash forecast', () => s.get(`/treasury/forecast?entityId=${entityId}&asOf=2026-12-31`)],
   ['General ledger (receivables, year, first page)', () => s.get(`/ledger?entityId=${entityId}&accountId=${acc.ar}&from=2026-01-01&to=2026-12-31&limit=100&offset=0`)],
   ['Income statement (YTD)', () => s.get(`/reports/income-statement?${q}&view=ytd`)],
   ['Balance sheet', () => s.get(`/reports/balance-sheet?${q}`)],
@@ -71,19 +80,35 @@ const probes: [string, () => Promise<any>][] = [
   ['Formula run (98 formulas)', () => s.post('/formulas/execute', { entityId, periodId: dec })],
 ];
 
-const results: { lines: number; report: string; median_ms: number; status: number }[] = [];
+const results: Record<string, unknown>[] = [];
+const mb = (n: number) => Math.round(n / 1048576);
 for (const target of sizes) {
+  const before = loaded;
   const t0 = Date.now();
   await load(target - loaded);
   const loadMs = Date.now() - t0;
-  console.log(`\n${loaded.toLocaleString()} lines loaded and posted in ${(loadMs / 1000).toFixed(1)}s`);
+  console.log(`\n${loaded.toLocaleString()} lines loaded and posted in ${(loadMs / 1000).toFixed(1)}s (${Math.round((loaded - before) / (loadMs / 1000))} lines/s)`);
+  results.push({ lines: loaded, report: 'Load and post', ms: loadMs });
+  console.log('       ms  status  queries  API CPU ms  heap MB  report');
   for (const [name, call] of probes) {
-    const times: number[] = []; let status = 0;
-    for (let i = 0; i < 3; i++) { const a = Date.now(); const r = await call(); status = r.status; times.push(Date.now() - a); }
+    const times: number[] = []; let status = 0; let q0 = 0; let cpu = 0;
+    for (let i = 0; i < 3; i++) {
+      const qBefore = queries; const c = process.cpuUsage(); const a = Date.now();
+      const r = await call(); status = r.status; times.push(Date.now() - a);
+      const used = process.cpuUsage(c); cpu = Math.round((used.user + used.system) / 1000); q0 = queries - qBefore;
+    }
     times.sort((x, y) => x - y);
-    results.push({ lines: loaded, report: name, median_ms: times[1], status });
-    console.log(`  ${String(times[1]).padStart(7)} ms  ${status}  ${name}`);
+    const heap = mb(process.memoryUsage().heapUsed);
+    results.push({ lines: loaded, report: name, median_ms: times[1], status, queries: q0, api_cpu_ms: cpu, heap_mb: heap });
+    console.log(`  ${String(times[1]).padStart(7)}  ${status}     ${String(q0).padStart(5)}  ${String(cpu).padStart(10)}  ${String(heap).padStart(7)}  ${name}`);
   }
+  // Throughput: ten trial balances at once.
+  const t1 = Date.now();
+  const all = await Promise.all(Array.from({ length: 10 }, () => s.get(`/reports/trial-balance?${q}`)));
+  const secs = (Date.now() - t1) / 1000;
+  const ok = all.every((r) => r.status === 200);
+  results.push({ lines: loaded, report: 'Throughput: 10 concurrent trial balances', seconds: secs, per_second: +(10 / secs).toFixed(2), all_ok: ok });
+  console.log(`  10 concurrent trial balances: ${secs.toFixed(1)}s, ${(10 / secs).toFixed(2)}/s, all 200: ${ok}; rss ${mb(process.memoryUsage().rss)} MB`);
 }
 writeFileSync('perf-ledger.json', JSON.stringify(results, null, 1));
 await world.close();

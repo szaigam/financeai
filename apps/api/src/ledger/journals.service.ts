@@ -70,6 +70,7 @@ export interface JournalHooks {
   onApproved?(tx: Queryable, actor: Actor, journal: any): Promise<void>;
   onPosted?(tx: Queryable, actor: Actor, journal: any): Promise<void>;
   onRejected?(tx: Queryable, actor: Actor, journal: any): Promise<void>;
+  onWithdrawn?(tx: Queryable, actor: Actor, journal: any): Promise<void>;
   beforeReverse?(actor: Actor, journal: any): Promise<void>;
   onReversed?(tx: Queryable, actor: Actor, journal: any): Promise<void>;
 }
@@ -335,6 +336,22 @@ export class JournalsService {
       await this.transition(tx, actor, id, 'PENDING_APPROVAL', 'APPROVED', 'approved_by = ?', [actor.id]);
       await audit(tx, actor, 'journal.approved', 'journal', id);
       for (const hook of this.hooks) await hook.onApproved?.(tx, actor, journal);
+    });
+    return this.get(actor, id);
+  }
+
+  /**
+   * The preparer takes back a journal awaiting approval, to correct it: it returns to draft and its approval workflow
+   * closes as withdrawn. Nobody else can withdraw it; once approved it can only be rejected or reversed.
+   */
+  async withdraw(actor: Actor, id: string) {
+    const journal = await this.load(actor, id);
+    this.requireStatus(journal, 'PENDING_APPROVAL');
+    if (actor.id !== journal.created_by && actor.id !== journal.submitted_by) throw new ForbiddenException('Only the person who prepared or submitted this journal can withdraw it.');
+    await this.db.tx(async (tx) => {
+      await this.transition(tx, actor, id, 'PENDING_APPROVAL', 'DRAFT', 'submitted_by = NULL', []);
+      await audit(tx, actor, 'journal.withdrawn', 'journal', id);
+      for (const hook of this.hooks) await hook.onWithdrawn?.(tx, actor, journal);
     });
     return this.get(actor, id);
   }

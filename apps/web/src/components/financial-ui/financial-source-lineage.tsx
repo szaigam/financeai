@@ -1,7 +1,5 @@
 'use client';
-
-import React from 'react';
-import { Database, ShieldCheck, Clock, FileCheck } from 'lucide-react';
+import { Database, ShieldCheck, Clock, } from 'lucide-react';
 
 export interface FinancialLineageProps {
   metricId: string;

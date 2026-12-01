@@ -65,8 +65,7 @@ const calls = [];
 for (const file of walk(path.join(root, 'apps/web/src'))) {
   const src = fs.readFileSync(file, 'utf8');
   const re = /\bapi(?:<[^>()]*(?:<[^>]*>)?[^>()]*>)?\(\s*(`([^`]*)`|'([^']*)')([\s\S]{0,260})/g;
-  let m;
-  while ((m = re.exec(src))) {
+  for (const m of src.matchAll(re)) {
     const raw = m[2] ?? m[3];
     if (!raw.startsWith('/')) continue;
     // A template's interpolations become wildcards; the query string is not part of the route.

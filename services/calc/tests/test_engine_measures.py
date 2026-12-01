@@ -2,8 +2,10 @@
 drivers and AFN. Missing inputs must be named, never filled with zero, one or a percentage."""
 from decimal import Decimal
 
+import pytest
 from app.plugins import planning
 from app.plugins.treasury import MeasuresRequest, RangeData, measures
+from pydantic import ValidationError
 
 D = Decimal
 
@@ -102,8 +104,5 @@ def test_afn_grows_revenue_in_the_engine_and_needs_a_payout_ratio():
     req = dict(net_income="90", equity="620", total_assets="760", revenue_s0="1000", planned_growth="0.2")
     out = planning.afn_growth(planning.AFNGrowthRequest(**req, payout_ratio="0.3"))
     assert out.get("valid", True)
-    try:
+    with pytest.raises(ValidationError, match="payout_ratio"):
         planning.AFNGrowthRequest(**req)
-        raise AssertionError("payout ratio must be supplied")
-    except Exception as e:
-        assert "payout_ratio" in str(e)

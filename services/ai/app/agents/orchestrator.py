@@ -1,10 +1,11 @@
 import time
 import uuid
-from typing import Dict, Any, List
-from app.schemas import AgentExecutionRequest, AgentExecutionResponse, ChatMessage, InferenceRequest
+from typing import Any
+
 from app.adapters.router import inference_router
 from app.agents.calc_bridge import calc_client
 from app.agents.verifier import FinancialFigureVerifier
+from app.schemas import AgentExecutionRequest, AgentExecutionResponse, ChatMessage, InferenceRequest
 
 AGENT_SPECS = {
     "cfo": {
@@ -121,10 +122,10 @@ class AgentOrchestrator:
         agent_code = req.agent_code.lower()
         spec = AGENT_SPECS.get(agent_code, AGENT_SPECS["cfo"])
 
-        sources: List[Dict[str, Any]] = []
-        cards: List[Dict[str, Any]] = []
-        tables: List[Dict[str, Any]] = []
-        charts: List[Dict[str, Any]] = []
+        sources: list[dict[str, Any]] = []
+        cards: list[dict[str, Any]] = []
+        tables: list[dict[str, Any]] = []
+        charts: list[dict[str, Any]] = []
 
         # 1. Deterministic Financial Computation according to Agent Specialty
         context = req.context_data or {}

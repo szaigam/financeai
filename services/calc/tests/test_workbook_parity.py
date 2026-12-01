@@ -1,7 +1,9 @@
 """Workbook-parity tests covering generic financial intelligence formulas (Inputs..X03)."""
 from decimal import Decimal
 
+import pytest
 from app.plugins import anomalies, assurance, corporate, overview, planning, scores, treasury
+from pydantic import ValidationError
 
 
 def _row(account_id, subtype, statement, section, normal_side, debit="0", credit="0", tag="OPERATING", is_debt=False):
@@ -310,11 +312,8 @@ def test_audit_materiality_assumes_no_depreciation_rate_or_benchmark():
     # Without a depreciation rate the finding is raised for review but not sized on an assumed 10%.
     assert fa["impact"] == "0.0000" and fa["status"] == "Review" and "depreciation rate" in fa["description"]
     assert out["effective_tax_rate"] == "25.00"
-    try:
+    with pytest.raises(ValidationError, match="materiality_pct"):
         assurance.AuditMaterialityRequest(**{k: v for k, v in req.items() if k != "materiality_pct"})
-        raise AssertionError("materiality must be supplied")
-    except Exception as e:  # pydantic validation error
-        assert "materiality_pct" in str(e)
 
 
 def test_scenarios_are_built_from_configured_rules_and_user_values():

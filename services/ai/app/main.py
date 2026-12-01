@@ -1,18 +1,14 @@
 import time
-from fastapi import FastAPI, HTTPException, Query
-from typing import List, Dict, Any, Optional
-from app.config import settings
-from app.schemas import (
-    ModelInfo, InferenceRequest, InferenceResponse,
-    RAGQueryRequest, RAGQueryResponse,
-    AgentExecutionRequest, AgentExecutionResponse
-)
+from typing import Any
+
 from app.adapters.registry import model_registry
 from app.adapters.router import inference_router
-from app.rag.retrieval import vector_index
-from app.agents.orchestrator import agent_orchestrator, AGENT_SPECS
 from app.agents.collaboration import collaboration_service
+from app.agents.orchestrator import AGENT_SPECS, agent_orchestrator
 from app.monitoring.telemetry import inference_monitor
+from app.rag.retrieval import vector_index
+from app.schemas import AgentExecutionRequest, AgentExecutionResponse, InferenceRequest, InferenceResponse, ModelInfo, RAGQueryRequest, RAGQueryResponse
+from fastapi import FastAPI, HTTPException, Query
 
 app = FastAPI(
     title="FinAI Private Intelligence Platform (FinAI-PIP) Service",
@@ -31,7 +27,7 @@ async def health_check():
 
 # --- MODEL REGISTRY & MANAGEMENT ---
 
-@app.get("/models", response_model=List[ModelInfo])
+@app.get("/models", response_model=list[ModelInfo])
 async def list_models():
     return model_registry.list_models()
 
@@ -66,7 +62,7 @@ async def run_inference(request: InferenceRequest, tenant_id: str = "system"):
 # --- RAG RETRIEVAL & INGESTION ---
 
 @app.post("/rag/ingest")
-async def ingest_document(payload: Dict[str, Any]):
+async def ingest_document(payload: dict[str, Any]):
     tenant_id = payload.get("tenant_id")
     document_id = payload.get("document_id")
     text = payload.get("text")
@@ -74,7 +70,7 @@ async def ingest_document(payload: Dict[str, Any]):
     metadata = payload.get("metadata", {})
     if not tenant_id or not document_id or not text:
         raise HTTPException(status_code=422, detail="Missing tenant_id, document_id, or text")
-    
+
     chunks = vector_index.ingest_document(
         tenant_id=tenant_id,
         document_id=document_id,
@@ -85,7 +81,7 @@ async def ingest_document(payload: Dict[str, Any]):
     return {"status": "ingested", "chunk_count": len(chunks), "document_id": document_id}
 
 @app.post("/rag/purge")
-async def purge_documents(payload: Dict[str, Any]):
+async def purge_documents(payload: dict[str, Any]):
     tenant_id = payload.get("tenant_id")
     entity_id = payload.get("entity_id")
     document_ids = payload.get("document_ids") or []
@@ -128,7 +124,7 @@ async def execute_agent(request: AgentExecutionRequest):
     return res
 
 @app.post("/agents/collaborate")
-async def collaborate(payload: Dict[str, Any]):
+async def collaborate(payload: dict[str, Any]):
     tenant_id = payload.get("tenant_id", "tenant-default")
     entity_id = payload.get("entity_id", "entity-default")
     user_id = payload.get("user_id", "user-default")

@@ -1,7 +1,7 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import { ChevronDown, Download, Edit2, Plus, Printer, SlidersHorizontal } from 'lucide-react';
+import { ChevronDown, Download, Plus, Printer, } from 'lucide-react';
 import Link from 'next/link';
 import { Fragment, useState } from 'react';
 import { Card, CheckBadge, EmptyState, ErrorState, FinancialContext, Money, PageHeader, Skeleton } from '@/components/ui';

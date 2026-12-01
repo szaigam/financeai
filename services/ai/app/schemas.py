@@ -1,6 +1,8 @@
-from pydantic import BaseModel, Field
-from typing import Optional, List, Dict, Any
 from enum import Enum
+from typing import Any
+
+from pydantic import BaseModel, Field
+
 
 class ModelProviderType(str, Enum):
     OLLAMA = "ollama"
@@ -15,25 +17,25 @@ class ModelInfo(BaseModel):
     name: str
     provider: ModelProviderType
     context_window: int = 8192
-    quantization: Optional[str] = "Q4_K_M"
+    quantization: str | None = "Q4_K_M"
     is_active: bool = True
     is_default: bool = False
     endpoint_url: str = "http://localhost:11434"
-    parameters: Dict[str, Any] = Field(default_factory=dict)
+    parameters: dict[str, Any] = Field(default_factory=dict)
 
 class ChatMessage(BaseModel):
     role: str # user, assistant, system, tool
     content: str
-    name: Optional[str] = None
-    tool_call_id: Optional[str] = None
+    name: str | None = None
+    tool_call_id: str | None = None
 
 class InferenceRequest(BaseModel):
-    model_id: Optional[str] = None
-    messages: List[ChatMessage]
+    model_id: str | None = None
+    messages: list[ChatMessage]
     temperature: float = 0.1
     max_tokens: int = 2048
     stream: bool = False
-    tools: Optional[List[Dict[str, Any]]] = None
+    tools: list[dict[str, Any]] | None = None
 
 class InferenceResponse(BaseModel):
     model_id: str
@@ -41,30 +43,30 @@ class InferenceResponse(BaseModel):
     prompt_tokens: int
     completion_tokens: int
     latency_ms: float
-    tool_calls: Optional[List[Dict[str, Any]]] = None
+    tool_calls: list[dict[str, Any]] | None = None
     is_fallback: bool = False
     execution_mode: str = "LIVE"
     provider_status: str = "AVAILABLE"
-    fallback_reason: Optional[str] = None
+    fallback_reason: str | None = None
 
 class DocumentChunk(BaseModel):
     chunk_id: str
     tenant_id: str
-    entity_id: Optional[str] = None
+    entity_id: str | None = None
     document_id: str
     content: str
-    metadata: Dict[str, Any] = Field(default_factory=dict)
-    embedding: Optional[List[float]] = None
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    embedding: list[float] | None = None
 
 class RAGQueryRequest(BaseModel):
     tenant_id: str
-    entity_id: Optional[str] = None
+    entity_id: str | None = None
     query: str
     top_k: int = 5
     hybrid: bool = True
 
 class RAGQueryResponse(BaseModel):
-    results: List[Dict[str, Any]]
+    results: list[dict[str, Any]]
     total_found: int
 
 class AgentExecutionRequest(BaseModel):
@@ -73,22 +75,22 @@ class AgentExecutionRequest(BaseModel):
     entity_id: str
     user_id: str
     question: str
-    conversation_id: Optional[str] = None
-    context_data: Optional[Dict[str, Any]] = None
+    conversation_id: str | None = None
+    context_data: dict[str, Any] | None = None
 
 class AgentExecutionResponse(BaseModel):
     conversation_id: str
     agent_code: str
     content: str
-    sources: List[Dict[str, Any]] = Field(default_factory=list)
-    unmatched_figures: List[str] = Field(default_factory=list)
-    cards: Optional[List[Dict[str, Any]]] = None
-    charts: Optional[List[Dict[str, Any]]] = None
-    tables: Optional[List[Dict[str, Any]]] = None
+    sources: list[dict[str, Any]] = Field(default_factory=list)
+    unmatched_figures: list[str] = Field(default_factory=list)
+    cards: list[dict[str, Any]] | None = None
+    charts: list[dict[str, Any]] | None = None
+    tables: list[dict[str, Any]] | None = None
     input_tokens: int = 0
     output_tokens: int = 0
     latency_ms: float = 0.0
     is_fallback: bool = False
     execution_mode: str = "LIVE"
     provider_status: str = "AVAILABLE"
-    fallback_reason: Optional[str] = None
+    fallback_reason: str | None = None

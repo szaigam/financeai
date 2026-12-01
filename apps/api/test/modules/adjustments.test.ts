@@ -17,7 +17,7 @@ after(async () => { await w?.close(); });
 
 describe('balance adjustments', () => {
   it('go through maker-checker like any journal, and need permission to create journals', async () => {
-    const { maker, checker, auditor } = w.sessions;
+    const { maker, auditor } = w.sessions;
     const body = { entityId: w.entityId, periodId: w.period['2026-03'], accountId: w.account['1000'], targetAmount: '1,250.00', balancingAccountId: w.account['3000'] };
     assert.equal((await auditor.post('/ledger/adjust-balance', body)).status, 403, 'a read-only role cannot change the ledger');
     assert.equal((await auditor.post('/journals/adjust-balance', body)).status, 403);

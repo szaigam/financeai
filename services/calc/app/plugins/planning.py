@@ -538,7 +538,7 @@ def measures(req: MeasuresRequest) -> dict:
     series named, also each measure's variance: actual less plan, as a percentage of plan, and whether it is favourable.
     """
     names = [m for m, _ in MEASURES]
-    out = lambda values: {k: to_storage(values[k]) for k in names}  # noqa: E731
+    out = lambda values: {k: to_storage(values[k]) for k in names}
     present = {(r.series, r.bucket) for r in req.rows} | {(s, b) for s, last in req.complete_through.items() for b in req.buckets if b <= last}
     buckets = [{
         "bucket": b,
@@ -907,7 +907,7 @@ def base_drivers(req: BaseDriversRequest) -> dict:
         "terminal_growth": a["terminal_growth_rate"], "depreciation_rate": dep_rate, "tax_rate": tax,
         "payout_ratio": a["dividend_payout_ratio"], "scheduled_debt_repayment": repayment,
     }
-    as_text = lambda d: {k: format(x, "f") for k, x in d.items()}  # noqa: E731
+    as_text = lambda d: {k: format(x, "f") for k, x in d.items()}
     return {"valid": True, "drivers": as_text(drivers), "base": as_text(base), "days_in_year": int(days)}
 
 

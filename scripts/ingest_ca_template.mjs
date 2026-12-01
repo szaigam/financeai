@@ -38,7 +38,7 @@ async function main() {
   // 1. Company Profile & CA User
   console.log('[Phase 1 & 2] Ingesting Company Profile...');
   const tenantName = 'ABC Demo Private Limited';
-  let [tenants] = await db.query('SELECT * FROM tenants WHERE name = ?', [tenantName]);
+  const [tenants] = await db.query('SELECT * FROM tenants WHERE name = ?', [tenantName]);
   let tenantId;
   if (tenants.length) {
     tenantId = tenants[0].id;
@@ -49,7 +49,7 @@ async function main() {
     console.log(`Created tenant: ${tenantName} (${tenantId})`);
   }
 
-  let [users] = await db.query('SELECT id FROM users WHERE tenant_id = ? LIMIT 1', [tenantId]);
+  const [users] = await db.query('SELECT id FROM users WHERE tenant_id = ? LIMIT 1', [tenantId]);
   let userId;
   if (users.length) {
     userId = users[0].id;
@@ -64,7 +64,7 @@ async function main() {
   }
 
   // Legal Entity: ABC-ENT-01
-  let [entities] = await db.query('SELECT * FROM legal_entities WHERE tenant_id = ? AND name = ?', [tenantId, 'ABC-ENT-01']);
+  const [entities] = await db.query('SELECT * FROM legal_entities WHERE tenant_id = ? AND name = ?', [tenantId, 'ABC-ENT-01']);
   let entityId;
   if (entities.length) {
     entityId = entities[0].id;
@@ -97,7 +97,7 @@ async function main() {
   ];
   const periods = {};
   for (const [name, start, end] of months) {
-    let [rows] = await db.query('SELECT id FROM accounting_periods WHERE entity_id = ? AND start_date = ?', [entityId, start]);
+    const [rows] = await db.query('SELECT id FROM accounting_periods WHERE entity_id = ? AND start_date = ?', [entityId, start]);
     if (rows.length) {
       periods[name] = rows[0].id;
     } else {
@@ -138,7 +138,7 @@ async function main() {
 
   const accountIds = {};
   for (const acc of accountsToCreate) {
-    let [rows] = await db.query('SELECT id FROM accounts WHERE tenant_id = ? AND code = ?', [tenantId, acc.code]);
+    const [rows] = await db.query('SELECT id FROM accounts WHERE tenant_id = ? AND code = ?', [tenantId, acc.code]);
     if (rows.length) {
       accountIds[acc.code] = rows[0].id;
     } else {
@@ -206,7 +206,7 @@ async function main() {
 
   // 5. Post General Ledger Journals (Phase 3 & 4)
   console.log('\n[Phase 3 & 4] Posting Transaction Journals to General Ledger...');
-  let [existingJv] = await db.query('SELECT id FROM journals WHERE entity_id = ? AND number = ?', [entityId, 'JV-0001']);
+  const [existingJv] = await db.query('SELECT id FROM journals WHERE entity_id = ? AND number = ?', [entityId, 'JV-0001']);
   let jv1Id;
   if (existingJv.length) {
     jv1Id = existingJv[0].id;
@@ -233,14 +233,14 @@ async function main() {
   // 6. Subledgers: AP & AR (Phase 5)
   console.log('\n[Phase 5] Processing Accounts Payable & Receivable Subledgers...');
   // Supplier SUP-001
-  let [sup] = await db.query('SELECT id FROM parties WHERE tenant_id = ? AND code = ?', [tenantId, 'SUP-001']);
+  const [sup] = await db.query('SELECT id FROM parties WHERE tenant_id = ? AND code = ?', [tenantId, 'SUP-001']);
   let supplierId = sup[0]?.id;
   if (!supplierId) {
     supplierId = crypto.randomUUID();
     await db.query('INSERT INTO parties (id, tenant_id, ledger_code, code, name, currency, created_at) VALUES (?, ?, "AP", "SUP-001", "Demo Supplier", "INR", ?)', [supplierId, tenantId, timestamp]);
   }
   // Customer CUST-001
-  let [cust] = await db.query('SELECT id FROM parties WHERE tenant_id = ? AND code = ?', [tenantId, 'CUST-001']);
+  const [cust] = await db.query('SELECT id FROM parties WHERE tenant_id = ? AND code = ?', [tenantId, 'CUST-001']);
   let customerId = cust[0]?.id;
   if (!customerId) {
     customerId = crypto.randomUUID();

@@ -1,7 +1,12 @@
-import httpx
-from typing import Dict, Any, Optional
+import logging
 from decimal import Decimal
+from typing import Any
+
+import httpx
 from app.config import settings
+
+log = logging.getLogger(__name__)
+
 
 class FinancialCalculationClient:
     """Invokes the deterministic Python calculation engine (services/calc).
@@ -11,7 +16,7 @@ class FinancialCalculationClient:
         self.base_url = base_url
         self.secret = secret
 
-    async def calculate_ratios(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+    async def calculate_ratios(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Calculates exact financial ratios (gross margin, net margin, current ratio, quick ratio, ROE, ROA)."""
         # Call calc service if available or calculate with exact Decimal precision
         try:
@@ -23,8 +28,8 @@ class FinancialCalculationClient:
                 )
                 if res.status_code == 200:
                     return res.json()
-        except Exception:
-            pass
+        except (httpx.HTTPError, ValueError) as exc:
+            log.warning("Calculation engine did not answer: %s", exc)
 
         # Exact Decimal calculation fallback replicating services/calc logic
         rev = Decimal(str(payload.get("revenue", "0.00")))
@@ -32,7 +37,7 @@ class FinancialCalculationClient:
         net_inc = Decimal(str(payload.get("net_income", "0.00")))
         curr_assets = Decimal(str(payload.get("current_assets", "0.00")))
         curr_liab = Decimal(str(payload.get("current_liabilities", "1.00")))
-        
+
         gross_profit = rev - cogs
         gross_margin = (gross_profit / rev) if rev > 0 else Decimal("0.00")
         net_margin = (net_inc / rev) if rev > 0 else Decimal("0.00")
@@ -47,7 +52,7 @@ class FinancialCalculationClient:
             "engine": "deterministic_calc"
         }
 
-    async def calculate_runway(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+    async def calculate_runway(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Calculates deterministic cash runway and monthly burn rate."""
         cash = Decimal(str(payload.get("cash_balance", "0.00")))
         burn = Decimal(str(payload.get("monthly_burn", "1.00")))

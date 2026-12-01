@@ -1,5 +1,6 @@
 import time
-from typing import Dict, Any, List, Optional
+from typing import Any
+
 
 class InferenceMonitor:
     def __init__(self):
@@ -12,8 +13,8 @@ class InferenceMonitor:
             "error_count": 0,
             "latencies_ms": []
         }
-        self._per_tenant: Dict[str, Dict[str, Any]] = {}
-        self._audit_log: List[Dict[str, Any]] = []
+        self._per_tenant: dict[str, dict[str, Any]] = {}
+        self._audit_log: list[dict[str, Any]] = []
 
     def record_inference(
         self,
@@ -74,7 +75,7 @@ class InferenceMonitor:
         if len(self._audit_log) > 500:
             self._audit_log.pop(0)
 
-    def get_summary(self) -> Dict[str, Any]:
+    def get_summary(self) -> dict[str, Any]:
         lats = self._metrics["latencies_ms"]
         avg_lat = round(sum(lats) / len(lats), 2) if lats else 0.0
         tot = self._metrics["total_requests"]
@@ -92,7 +93,7 @@ class InferenceMonitor:
             "runtime_mode": "ENTERPRISE_HYBRID"
         }
 
-    def get_dashboard(self) -> Dict[str, Any]:
+    def get_dashboard(self) -> dict[str, Any]:
         summary = self.get_summary()
         total_cost = sum(t.get("estimated_cost_usd", 0.0) for t in self._per_tenant.values())
         return {
@@ -102,7 +103,7 @@ class InferenceMonitor:
             "recent_audit": self.get_audit_log(limit=25)
         }
 
-    def get_audit_log(self, limit: int = 50) -> List[Dict[str, Any]]:
+    def get_audit_log(self, limit: int = 50) -> list[dict[str, Any]]:
         return list(reversed(self._audit_log[-limit:]))
 
 inference_monitor = InferenceMonitor()

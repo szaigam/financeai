@@ -1,0 +1,67 @@
+{
+	"$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+	"files": {
+		"includes": [
+			"apps/api/src/**",
+			"apps/api/test/**",
+			"apps/web/src/**",
+			"scripts/**/*.mjs",
+			"!**/node_modules",
+			"!**/dist",
+			"!**/dist-*",
+			"!**/.next"
+		]
+	},
+	"formatter": {
+		"enabled": false
+	},
+	"assist": {
+		"enabled": false
+	},
+	"linter": {
+		"enabled": true,
+		"rules": {
+			"preset": "recommended",
+			"suspicious": {
+				"noExplicitAny": "off",
+				"noArrayIndexKey": "warn",
+				"noGlobalIsNan": "warn",
+				"noControlCharactersInRegex": "warn"
+			},
+			"style": {
+				"noNonNullAssertion": "off",
+				"useImportType": "off",
+				"useTemplate": "off",
+				"noDescendingSpecificity": "warn"
+			},
+			"correctness": {
+				"noUnusedFunctionParameters": "off",
+				"useExhaustiveDependencies": "warn",
+				"noUnusedImports": "error",
+				"noUnusedVariables": "error"
+			},
+			"a11y": {
+				"useButtonType": "warn",
+				"useKeyWithClickEvents": "warn",
+				"noStaticElementInteractions": "warn",
+				"noLabelWithoutControl": "warn",
+				"useSemanticElements": "warn",
+				"useAriaPropsSupportedByRole": "warn",
+				"noSvgWithoutTitle": "warn",
+				"noNoninteractiveElementToInteractiveRole": "warn",
+				"noAutofocus": "warn",
+				"noAriaHiddenOnFocusable": "warn"
+			}
+		}
+	},
+	"javascript": {
+		"parser": {
+			"unsafeParameterDecoratorsEnabled": true
+		}
+	},
+	"css": {
+		"parser": {
+			"tailwindDirectives": true
+		}
+	}
+}

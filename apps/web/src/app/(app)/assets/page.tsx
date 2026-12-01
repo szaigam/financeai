@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 import {
-  Card, CheckBadge, ConfirmDialog, Drawer, EmptyState, ErrorState, Field, FinancialContext, FormError, Money, PageHeader, Skeleton, StatusBadge,
+  Card, ConfirmDialog, Drawer, EmptyState, ErrorState, Field, FinancialContext, FormError, Money, PageHeader, Skeleton, StatusBadge,
 } from '@/components/ui';
 import { api, formatDate } from '@/lib/api';
 import { useWorkspace } from '@/lib/context';

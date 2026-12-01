@@ -21,6 +21,12 @@
     "test": "npm run test:calc && npm run test:ai && npm run test:api",
     "test:calc": "node scripts/calc.mjs -m pytest -q",
     "test:ai": "node scripts/ai.mjs -m pytest -q",
-    "test:api": "npm test -w apps/api"
+    "test:api": "npm test -w apps/api",
+    "lint": "biome lint && node scripts/check-secrets.mjs",
+    "lint:python": "node -e \"const w=process.platform==='win32';require('child_process').execFileSync(w?'services/calc/.venv/Scripts/ruff.exe':'services/calc/.venv/bin/ruff',['check','services'],{stdio:'inherit'})\"",
+    "lint:secrets": "node scripts/check-secrets.mjs"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.9"
   }
 }

@@ -1,6 +1,5 @@
 from app.plugins.overview import OverviewRequest, overview
 
-
 SECTION = {"CASH": "CURRENT_ASSET", "INVENTORY": "CURRENT_ASSET", "PAYABLES": "CURRENT_LIABILITY"}
 
 

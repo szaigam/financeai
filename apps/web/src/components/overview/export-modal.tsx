@@ -1,6 +1,6 @@
 'use client';
 
-import { Download, Printer, FileSpreadsheet, X, Check, FileText } from 'lucide-react';
+import { Download, Printer, FileSpreadsheet, X, } from 'lucide-react';
 import { useState } from 'react';
 import { downloadCsv } from '@/lib/csv';
 import { useWorkspace } from '@/lib/context';
@@ -17,7 +17,6 @@ export function ExportModal({ isOpen, onClose, overviewData, range }: ExportModa
   const [includeKpis, setIncludeKpis] = useState(true);
   const [includeStatements, setIncludeStatements] = useState(true);
   const [includeRatios, setIncludeRatios] = useState(true);
-  const [includeAging, setIncludeAging] = useState(true);
 
   if (!isOpen || !overviewData) return null;
 

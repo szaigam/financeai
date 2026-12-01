@@ -1,19 +1,13 @@
-from typing import Dict, Any, List, Optional
+from app.adapters.runtime import BaseModelAdapter, LocalDeterministicAdapter, OllamaAdapter, OpenAICompatibleAdapter, VLLMAdapter
 from app.config import settings
 from app.schemas import ModelInfo, ModelProviderType
-from app.adapters.runtime import (
-    BaseModelAdapter,
-    OllamaAdapter,
-    VLLMAdapter,
-    OpenAICompatibleAdapter,
-    LocalDeterministicAdapter
-)
+
 
 class ModelRegistry:
     def __init__(self):
-        self._models: Dict[str, ModelInfo] = {}
+        self._models: dict[str, ModelInfo] = {}
         openai_adapter = OpenAICompatibleAdapter()
-        self._adapters: Dict[ModelProviderType, BaseModelAdapter] = {
+        self._adapters: dict[ModelProviderType, BaseModelAdapter] = {
             ModelProviderType.OLLAMA: OllamaAdapter(),
             ModelProviderType.VLLM: VLLMAdapter(),
             ModelProviderType.OPENAI: openai_adapter,
@@ -95,10 +89,10 @@ class ModelRegistry:
         for m in defaults:
             self._models[m.id] = m
 
-    def list_models(self) -> List[ModelInfo]:
+    def list_models(self) -> list[ModelInfo]:
         return list(self._models.values())
 
-    def get_model(self, model_id: Optional[str] = None) -> ModelInfo:
+    def get_model(self, model_id: str | None = None) -> ModelInfo:
         if model_id and model_id in self._models:
             return self._models[model_id]
         # Return default

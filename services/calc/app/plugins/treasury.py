@@ -11,8 +11,19 @@ from pydantic import BaseModel
 
 from ..money import ZERO, Amount, pct_change, quantize, to_storage
 from ..statements import (
-    AccountAmount, BalanceSheetRequest, CashFlowRequest, IncomeStatementRequest, LayoutLine, _cash_total, balance_sheet,
-    by_section, cash_flow, income_statement, position_measures, profit_measures, signed,
+    AccountAmount,
+    BalanceSheetRequest,
+    CashFlowRequest,
+    IncomeStatementRequest,
+    LayoutLine,
+    _cash_total,
+    balance_sheet,
+    by_section,
+    cash_flow,
+    income_statement,
+    position_measures,
+    profit_measures,
+    signed,
 )
 
 router = APIRouter()

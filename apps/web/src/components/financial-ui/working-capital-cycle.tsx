@@ -1,16 +1,10 @@
 'use client';
-
-import React from 'react';
 import {
-  ArrowRight,
   Clock,
   Coins,
   CreditCard,
   BarChart3,
   CheckCircle2,
-  AlertTriangle,
-  TrendingUp,
-  HelpCircle,
   ExternalLink,
 } from 'lucide-react';
 import Link from 'next/link';
@@ -52,8 +46,6 @@ export function WorkingCapitalCycle({
 }: WorkingCapitalCycleProps) {
   const dsoNum = dso !== null ? Number(dso) : 0;
   const dioNum = dio !== null ? Number(dio) : 0;
-  const dpoNum = dpo !== null ? Number(dpo) : 0;
-  const cccNum = ccc !== null ? Number(ccc) : dsoNum + dioNum - dpoNum;
   const operatingCycle = dsoNum + dioNum;
 
   const steps = [

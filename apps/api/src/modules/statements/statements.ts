@@ -3,7 +3,7 @@ import {
 } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { z } from 'zod';
-import { fiscalYearStartFor, generatePeriods, createEntity } from '../../admin/provision.js';
+import { fiscalYearStartFor, generatePeriods, } from '../../admin/provision.js';
 import { type Actor, CurrentActor, holdsIn, RequirePermission } from '../../auth/auth.js';
 import { CalcClient } from '../../calc.js';
 import { DB, type Db, type Queryable, timestamp } from '../../db/db.js';
@@ -863,12 +863,6 @@ export class StatementsService implements JournalHooks {
         const accountId = l.treatment === 'ACCOUNT' ? l.accountId! : null;
         if (now && now.treatment === l.treatment && (now.account_id ?? null) === accountId) continue;
         await saveMapping(tx, actor, { entityId: upload.entity_id, kindCode: l.kindCode, lineKey: l.lineKey, treatment: l.treatment, accountId, method: 'MANUAL', importId: id }, review);
-        continue;
-        await tx.run(
-          `INSERT INTO statement_line_maps (entity_id, kind_code, line_key, treatment, account_id, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
-           ON DUPLICATE KEY UPDATE treatment = VALUES(treatment), account_id = VALUES(account_id), updated_by = VALUES(updated_by), updated_at = VALUES(updated_at)`,
-          [upload.entity_id, l.kindCode, l.lineKey, l.treatment, l.treatment === 'ACCOUNT' ? l.accountId : null, actor.id, timestamp()],
-        );
       }
       await audit(tx, actor, 'statements.mapping_saved', 'statement_import', id, { lines: input.lines.length, columns: input.columns.length });
     });

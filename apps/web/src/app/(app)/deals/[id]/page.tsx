@@ -2,23 +2,19 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  ArrowRight,
   BarChart3,
   Building2,
   Calendar,
   Check,
-  CheckCircle2,
   Clock,
   DollarSign,
   ExternalLink,
-  FileSpreadsheet,
   FileText,
   Layers,
   PieChart,
   ShieldCheck,
   TrendingUp,
   UserCheck,
-  Users,
 } from 'lucide-react';
 import Link from 'next/link';
 import { use, useState } from 'react';
@@ -227,7 +223,6 @@ export default function DealPage({ params }: { params: Promise<{ id: string }> }
               {allStages.map((stg: any, idx: number) => {
                 const isPast = currentStageIndex > idx;
                 const isCurrent = currentStageIndex === idx;
-                const isFuture = currentStageIndex < idx;
 
                 return (
                   <div key={stg.code} className="flex flex-col items-center relative z-10 px-2 text-center group">

@@ -2,7 +2,7 @@ import { Body, Controller, Get, Inject, Injectable, NotFoundException, Param, Pu
 import { z } from 'zod';
 import { type Actor, CurrentActor, RequirePermission } from '../auth/auth.js';
 import { CalcClient } from '../calc.js';
-import { DB, type Db, type Queryable, timestamp } from '../db/db.js';
+import { DB, type Db, timestamp } from '../db/db.js';
 import { parse } from '../http.js';
 import { audit, loadEntity } from '../ledger/entities.js';
 import { isoDate } from '../ledger/journals.service.js';

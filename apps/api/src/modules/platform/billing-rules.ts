@@ -1,6 +1,6 @@
 import { ForbiddenException } from '@nestjs/common';
 import { getSetting, type Queryable, timestamp } from '../../db/db.js';
-import { lockSubscription, recordSubscriptionChange } from './subscription-events.js';
+import { recordSubscriptionChange } from './subscription-events.js';
 
 /**
  * Every plan limit: the plans column holding it (NULL = unlimited), the API input naming it, the create routes it

@@ -1,7 +1,6 @@
 import pytest
-from fastapi import HTTPException
-
 from app.plugins.tax_forms import FormRequest, tax_form
+from fastapi import HTTPException
 
 
 def line(code, ledger, taxable, tax, direction=1):

@@ -1,10 +1,9 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import {
-  Body, ConflictException, Controller, Delete, Get, HttpCode, Inject, Injectable, NotFoundException, Param, Patch, Post, Put, Query, Req, UnprocessableEntityException, UseGuards,
+  Body, ConflictException, Controller, Delete, Get, HttpCode, Inject, Injectable, NotFoundException, Param, Patch, Post, Query, Req, UseGuards,
 } from '@nestjs/common';
 import { z } from 'zod';
 import { Public } from '../../auth/auth.js';
-import { config } from '../../config.js';
 import { DB, type Db, timestamp } from '../../db/db.js';
 import { parse, patchOf } from '../../http.js';
 import { operatorAudit } from './billing-rules.js';

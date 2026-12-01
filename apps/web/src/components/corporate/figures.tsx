@@ -1,7 +1,7 @@
 'use client';
 
 import { pctText, useCompare } from '@/lib/compare';
-import { Check, CheckCircle2, Sparkles } from 'lucide-react';
+import { Check, Sparkles } from 'lucide-react';
 import { Panel } from '@/components/finance';
 
 /** Formatting shared by the model dashboards. Engine figures arrive as exact decimal strings; null means no answer exists. */

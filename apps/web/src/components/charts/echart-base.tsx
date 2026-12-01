@@ -1,7 +1,7 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { EChartsOption } from 'echarts';
 import { type ChartHandle, ChartEmptyState, ChartToolbar } from './chart-toolbar';
 import { CHART_HEIGHT, CHART_TOKENS, SERIES_PALETTE } from '@/lib/chart-theme';

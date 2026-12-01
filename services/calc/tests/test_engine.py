@@ -4,16 +4,26 @@ from decimal import Decimal
 os.environ["CALC_SHARED_SECRET"] = "test-secret"
 
 import pytest
-from fastapi.testclient import TestClient
-
 from app.ledger import (
-    JournalRequest, RunningBalanceRequest, TrialBalanceRequest, running_balance, trial_balance, validate_journal,
+    JournalRequest,
+    RunningBalanceRequest,
+    TrialBalanceRequest,
+    running_balance,
+    trial_balance,
+    validate_journal,
 )
 from app.main import app
 from app.statements import (
-    BalanceSheetRequest, CashFlowRequest, DashboardRequest, IncomeStatementRequest,
-    balance_sheet, cash_flow, dashboard, income_statement,
+    BalanceSheetRequest,
+    CashFlowRequest,
+    DashboardRequest,
+    IncomeStatementRequest,
+    balance_sheet,
+    cash_flow,
+    dashboard,
+    income_statement,
 )
+from fastapi.testclient import TestClient
 
 client = TestClient(app)
 
@@ -274,7 +284,7 @@ def test_endpoints_require_service_secret(monkeypatch):
 
 def test_observations_skip_a_figure_the_month_lacks():
     # DSO has no value in a month without revenue; an observation rule on it is skipped, not a crash.
-    from app.statements import _observations, ObservationRule
+    from app.statements import ObservationRule, _observations
     rule = ObservationRule(metric="dso", title="Days sales outstanding", kind="CHANGE", rise_is_bad=True, threshold_pct="5", calculation="x")
     assert _observations([rule], {"dso": None}, {"dso": Decimal("40")}, "Mar", "Feb") == []
     assert _observations([rule], {}, {}, "Mar", "Feb") == []

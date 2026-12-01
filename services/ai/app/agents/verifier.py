@@ -1,5 +1,6 @@
 import re
-from typing import List, Dict, Any, Tuple
+from typing import Any
+
 
 class FinancialFigureVerifier:
     """Verifies that every numerical amount stated in LLM commentary exists in verified source records.
@@ -8,7 +9,7 @@ class FinancialFigureVerifier:
     NUMBER_PATTERN = re.compile(r'\b(?:\$|€|£)?([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]+)?|[0-9]+(?:\.[0-9]+)?%?)\b')
 
     @classmethod
-    def extract_figures(cls, text: str) -> List[str]:
+    def extract_figures(cls, text: str) -> list[str]:
         raw_matches = cls.NUMBER_PATTERN.findall(text)
         cleaned = []
         for m in raw_matches:
@@ -19,7 +20,7 @@ class FinancialFigureVerifier:
         return list(set(cleaned))
 
     @classmethod
-    def verify(cls, response_text: str, source_records: List[Dict[str, Any]]) -> Tuple[List[str], List[Dict[str, Any]]]:
+    def verify(cls, response_text: str, source_records: list[dict[str, Any]]) -> tuple[list[str], list[dict[str, Any]]]:
         """Returns (unmatched_figures, citations)."""
         source_numbers = set()
         citations = []
@@ -30,7 +31,7 @@ class FinancialFigureVerifier:
                 "tool": src.get("tool", "financial_engine"),
                 "entity": src.get("entity", "Default Entity")
             })
-            for k, v in src.items():
+            for v in src.values():
                 if isinstance(v, (int, float, str)):
                     for f in cls.extract_figures(str(v)):
                         source_numbers.add(f)

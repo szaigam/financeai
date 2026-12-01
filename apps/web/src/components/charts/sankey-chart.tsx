@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo } from 'react';
+import { useMemo } from 'react';
 import type { EChartsOption } from 'echarts';
 import { EChartBase, FINAI_THEME } from './echart-base';
 import { formatMoney } from '@/lib/api';

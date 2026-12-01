@@ -1,22 +1,18 @@
 'use client';
 
-import React from 'react';
 import Link from 'next/link';
 import {
-  ArrowRight,
   Calculator,
   Calendar,
   CheckCircle2,
   ExternalLink,
   Layers,
-  Scale,
   X,
 } from 'lucide-react';
 import { useWorkspace } from '@/lib/context';
 import {
   formatCurrencyAmount,
   formatDays,
-  formatTwoDecimal,
   type TrendMonthItem,
   type WorkingCapitalReportData,
 } from './types';

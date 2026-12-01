@@ -1,7 +1,9 @@
 import time
-from typing import Dict, Any, List
-from app.schemas import AgentExecutionRequest, AgentExecutionResponse
+from typing import Any
+
 from app.agents.orchestrator import agent_orchestrator
+from app.schemas import AgentExecutionRequest
+
 
 class MultiAgentCollaborationService:
     """Orchestrates collaborative workflows across multiple financial specialists.
@@ -10,14 +12,14 @@ class MultiAgentCollaborationService:
 
     async def evaluate_investment_affordability(
         self, tenant_id: str, entity_id: str, user_id: str, investment_amount: float, investment_currency: str = "INR"
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Collaborative workflow:
         1. Treasury evaluates cash headroom and liquidity stress.
         2. Financial Analyst checks current solvency ratios & debt capacity.
         3. FP&A Analyst projects forward EBITDA and payback.
         4. CFO synthesizes the findings and delivers an investment recommendation.
         """
-        audit_trail: List[Dict[str, Any]] = []
+        audit_trail: list[dict[str, Any]] = []
 
         # 1. Step 1: Treasury Assessment
         t0 = time.time()

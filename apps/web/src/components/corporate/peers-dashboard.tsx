@@ -2,9 +2,8 @@
 
 import { chartValue } from '@/lib/chart-format';
 import { useQuery } from '@tanstack/react-query';
-import {
-  ArrowDownRight, ArrowUpRight, BarChart3, Building2, ChevronLeft, ChevronRight, DollarSign, Filter, Gauge,
-  Layers, Percent, PieChart, Ruler, Search, Tag, Target, TrendingUp, Users,
+import {BarChart3, Building2, DollarSign, Gauge,
+  Layers, Percent, PieChart, Ruler, Tag, Target, TrendingUp, Users,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Chart, SERIES_COLORS } from '@/components/chart';
@@ -12,7 +11,7 @@ import { pct, RangeBar, signedPct, Takeaways, times } from '@/components/corpora
 import type { DashboardTab, ModelView } from '@/components/corporate/model-dashboard';
 import { Donut } from '@/components/donut';
 import { Metric, Panel, useMoney } from '@/components/finance';
-import { Card, EmptyState, ErrorState, Skeleton } from '@/components/ui';
+import { Card, ErrorState, Skeleton } from '@/components/ui';
 import { api } from '@/lib/api';
 import { CHART_TOKENS } from '@/lib/chart-theme';
 

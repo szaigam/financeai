@@ -1,5 +1,5 @@
 import {
-  Body, ConflictException, Controller, ForbiddenException, Get, HttpException, Inject, Injectable, NotFoundException, Param, Post, ServiceUnavailableException, UnprocessableEntityException,
+  Body, ConflictException, Controller, ForbiddenException, Get, Inject, Injectable, NotFoundException, Param, Post, ServiceUnavailableException, UnprocessableEntityException,
 } from '@nestjs/common';
 import { recordUsage } from '../platform/metering.js';
 import { z } from 'zod';
@@ -215,7 +215,7 @@ export class CopilotService {
     let answered: ReadyProvider | null = null;
     let fallbackNote = '';
     for (let round = 0; ; round += 1) {
-      let reply;
+      let reply: Awaited<ReturnType<typeof complete>>["reply"];
       try {
         const result = await complete(
           this.db, { tenantId: actor.tenantId, userId: actor.id, entityId: input.entityId, conversationId, agentCode: input.personaCode, purpose: 'ANSWER' },

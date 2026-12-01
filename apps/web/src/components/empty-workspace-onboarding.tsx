@@ -8,7 +8,6 @@ import {
   FileSpreadsheet,
   Loader2,
   PlusCircle,
-  Sparkles,
   UploadCloud,
 } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
@@ -30,7 +29,6 @@ const monthNames = (locale: string) => Array.from({ length: 12 }, (_, i) => new 
 
 export function EmptyWorkspaceOnboarding({ data, onCreated }: EmptyWorkspaceOnboardingProps) {
   const [activeTab, setActiveTab] = useState<'upload' | 'manual'>('upload');
-  const [file, setFile] = useState<File | null>(null);
   const [uploadStatus, setUploadStatus] = useState<string | null>(null);
 
   // Manual Form State
@@ -112,7 +110,6 @@ export function EmptyWorkspaceOnboarding({ data, onCreated }: EmptyWorkspaceOnbo
   };
 
   const handleFileDrop = (selectedFile: File) => {
-    setFile(selectedFile);
     onboardFromFile.mutate(selectedFile);
   };
 

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo } from 'react';
+import { useMemo } from 'react';
 import { WaterfallChart, type WaterfallStep } from '@/components/charts/waterfall-chart';
 import { FinancialSourceLineage } from './financial-source-lineage';
 import { formatCurrencyAmount } from '@/components/working-capital/types';

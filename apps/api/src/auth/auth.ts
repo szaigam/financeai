@@ -127,14 +127,20 @@ export async function loadActor(db: Db, userId: string): Promise<Actor | null> {
     [user.tenant_id, userId, user.tenant_id, user.tenant_id, userId],
   );
   const entityPermissions: Record<string, string[]> = {};
-  for (const g of grants) (entityPermissions[g.entity_id] ??= []).push(g.permission_code);
+  for (const g of grants) {
+    entityPermissions[g.entity_id] ??= [];
+    entityPermissions[g.entity_id].push(g.permission_code);
+  }
   const companyRoles = await db.query(
     `SELECT g.entity_id, g.role_code FROM user_entity_roles g JOIN legal_entities e ON e.id = g.entity_id AND e.tenant_id = ?
      LEFT JOIN tenant_roles t ON t.code = g.tenant_role_code WHERE g.user_id = ? AND (g.tenant_role_code IS NULL OR t.tenant_id = ?)`,
     [user.tenant_id, userId, user.tenant_id],
   );
   const entityRoles: Record<string, string[]> = {};
-  for (const r of companyRoles) (entityRoles[r.entity_id] ??= []).push(r.role_code);
+  for (const r of companyRoles) {
+    entityRoles[r.entity_id] ??= [];
+    entityRoles[r.entity_id].push(r.role_code);
+  }
   return {
     id: user.id, tenantId: user.tenant_id, name: user.name, email: user.email,
     locale: user.locale, timeZone: user.time_zone,

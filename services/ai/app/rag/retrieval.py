@@ -1,19 +1,21 @@
-import math
 import hashlib
-from typing import List, Dict, Any, Optional
+import math
+from typing import Any
+
 from app.schemas import DocumentChunk, RAGQueryRequest, RAGQueryResponse
+
 
 class DenseEmbeddingEngine:
     """Computes deterministic high-dimensional embeddings for BGE-M3 standard evaluation."""
     def __init__(self, dim: int = 1024):
         self.dim = dim
 
-    def embed_text(self, text: str) -> List[float]:
+    def embed_text(self, text: str) -> list[float]:
         tokens = text.lower().split()
         vector = [0.0] * self.dim
         if not tokens:
             return vector
-        
+
         for token in tokens:
             h = int(hashlib.md5(token.encode("utf-8")).hexdigest(), 16)
             idx = h % self.dim
@@ -27,7 +29,7 @@ class DenseEmbeddingEngine:
         return vector
 
     @staticmethod
-    def cosine_similarity(v1: List[float], v2: List[float]) -> float:
+    def cosine_similarity(v1: list[float], v2: list[float]) -> float:
         if not v1 or not v2 or len(v1) != len(v2):
             return 0.0
         return sum(a * b for a, b in zip(v1, v2))
@@ -38,12 +40,12 @@ class BM25KeywordEngine:
         self.k1 = k1
         self.b = b
 
-    def score(self, query_terms: List[str], doc_tokens: List[str], avg_len: float) -> float:
+    def score(self, query_terms: list[str], doc_tokens: list[str], avg_len: float) -> float:
         score = 0.0
         doc_len = len(doc_tokens)
         if doc_len == 0 or avg_len == 0:
             return 0.0
-        
+
         counts = {}
         for t in doc_tokens:
             counts[t] = counts.get(t, 0) + 1
@@ -60,13 +62,13 @@ class TenantIsolatedVectorIndex:
     """Multi-tenant hybrid vector and document storage."""
     def __init__(self):
         # tenant_id -> list of DocumentChunk
-        self._chunks: Dict[str, List[DocumentChunk]] = {}
+        self._chunks: dict[str, list[DocumentChunk]] = {}
         self.embedder = DenseEmbeddingEngine()
         self.bm25 = BM25KeywordEngine()
 
     def ingest_document(
-        self, tenant_id: str, document_id: str, text: str, entity_id: Optional[str] = None, metadata: Optional[Dict[str, Any]] = None
-    ) -> List[DocumentChunk]:
+        self, tenant_id: str, document_id: str, text: str, entity_id: str | None = None, metadata: dict[str, Any] | None = None
+    ) -> list[DocumentChunk]:
         if tenant_id not in self._chunks:
             self._chunks[tenant_id] = []
 
@@ -92,7 +94,7 @@ class TenantIsolatedVectorIndex:
 
         return created_chunks
 
-    def purge(self, tenant_id: str, entity_id: Optional[str] = None, document_ids: Optional[List[str]] = None) -> int:
+    def purge(self, tenant_id: str, entity_id: str | None = None, document_ids: list[str] | None = None) -> int:
         """Drops a company's passages (or named documents) from the index and returns how many were removed."""
         chunks = self._chunks.get(tenant_id, [])
         def drop(c: DocumentChunk) -> bool:
@@ -119,10 +121,10 @@ class TenantIsolatedVectorIndex:
         for c in chunks:
             # 1. Dense score
             dense_score = self.embedder.cosine_similarity(query_embedding, c.embedding or [])
-            
+
             # 2. Sparse BM25 score
             sparse_score = self.bm25.score(query_terms, c.content.lower().split(), avg_doc_len)
-            
+
             # Reciprocal Rank Fusion / Weighted combination
             final_score = (0.7 * dense_score) + (0.3 * min(sparse_score / 3.0, 1.0))
             if sparse_score > 0 or dense_score > 0.35:

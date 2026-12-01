@@ -43,6 +43,14 @@ jobs:
           python -m venv services/calc/.venv
           services/calc/.venv/bin/pip install -r services/calc/requirements-dev.txt
 
+      # Biome over the API, web app and scripts (unused imports and variables, unreachable code and likely bugs are
+      # errors; accessibility and hook-dependency findings are warnings), Ruff over the Python services, and a scan of
+      # every tracked file for provider keys, private keys and committed environment files.
+      - name: Lint and secret scan
+        run: |
+          npm run lint
+          npm run lint:python
+
       - name: Dependency audit
         run: |
           npm audit --omit=dev --audit-level=high

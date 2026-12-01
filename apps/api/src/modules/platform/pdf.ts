@@ -12,7 +12,7 @@ const LINE = 11;
 const SIZE = 8;
 
 const latin1 = (text: string) => [...text].map((c) => (c.charCodeAt(0) <= 255 ? c : `[U+${c.codePointAt(0)!.toString(16).toUpperCase()}]`)).join('');
-const escape = (text: string) => latin1(text).replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
+const escapePdf = (text: string) => latin1(text).replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
 const cell = (v: unknown) => (v === null || v === undefined ? '' : String(v));
 /** Average Helvetica width at 8pt, for laying out columns. */
 const width = (text: string) => text.length * SIZE * 0.5;
@@ -22,7 +22,7 @@ export function toPdf(title: string, sheets: Sheet[]): Buffer {
   let ops: string[] = [];
   let y = PAGE_H - MARGIN;
   const newPage = () => { if (ops.length) pages.push(ops.join('\n')); ops = []; y = PAGE_H - MARGIN; };
-  const text = (x: number, s: string, font = 'F1', size = SIZE) => ops.push(`BT /${font} ${size} Tf ${x.toFixed(1)} ${y.toFixed(1)} Td (${escape(s)}) Tj ET`);
+  const text = (x: number, s: string, font = 'F1', size = SIZE) => ops.push(`BT /${font} ${size} Tf ${x.toFixed(1)} ${y.toFixed(1)} Td (${escapePdf(s)}) Tj ET`);
   const room = (lines: number) => { if (y - lines * LINE < MARGIN) newPage(); };
 
   text(MARGIN, title, 'F2', 13);

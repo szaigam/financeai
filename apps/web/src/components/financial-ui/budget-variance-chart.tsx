@@ -2,7 +2,7 @@
 
 
 import { useChartAmount } from '@/lib/use-chart-amount';
-import React, { useMemo } from 'react';
+import { useMemo } from 'react';
 import type { EChartsOption } from 'echarts';
 import { EChartBase, FINAI_THEME } from '@/components/charts/echart-base';
 import { FinancialSourceLineage } from './financial-source-lineage';

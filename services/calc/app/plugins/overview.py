@@ -10,10 +10,19 @@ from fastapi import APIRouter
 from pydantic import BaseModel
 
 from ..money import ZERO, Amount, fmt, pct_change, quantize, ratio, to_storage
-from ..statements import ObservationRule
 from ..statements import (
-    AccountAmount, CashFlowRequest, MonthData, _cash_total, _month_metrics, accumulated_results, by_section, cash_flow,
-    position_measures, profit_measures, signed,
+    AccountAmount,
+    CashFlowRequest,
+    MonthData,
+    ObservationRule,
+    _cash_total,
+    _month_metrics,
+    accumulated_results,
+    by_section,
+    cash_flow,
+    position_measures,
+    profit_measures,
+    signed,
 )
 
 router = APIRouter()
@@ -129,7 +138,6 @@ def _measures(r: RangeData) -> dict[str, Decimal | None]:
     gross_profit = profit["gross_profit"]
     ebitda = profit["ebitda"]
     ebit = profit["ebit"]
-    pbt = profit["profit_before_tax"]
     income_tax = totals.get("TAX", ZERO)
     net_income = profit["net_income"]
     opex = totals.get("OPEX", ZERO)
@@ -156,7 +164,7 @@ def _measures(r: RangeData) -> dict[str, Decimal | None]:
     # (365 or 360) replaces the count only for a full-year range; applying it to one month's revenue inflated DSO 12x.
     try:
         days = Decimal((date.fromisoformat(r.end) - date.fromisoformat(r.start)).days + 1)
-    except Exception:
+    except (TypeError, ValueError):
         days = Decimal(30)
     if r.days_in_year and r.days_in_year > 0 and days >= 360:
         days = Decimal(r.days_in_year)
@@ -165,7 +173,7 @@ def _measures(r: RangeData) -> dict[str, Decimal | None]:
     try:
         d1, d2 = date.fromisoformat(r.start), date.fromisoformat(r.end)
         annual = Decimal(12) / Decimal(r.flow_months or max(1, (d2.year - d1.year) * 12 + d2.month - d1.month + 1))
-    except Exception:
+    except (TypeError, ValueError, ArithmeticError):
         annual = Decimal(1)
 
     dso = quantize(receivables * days / revenue, 1) if revenue > ZERO else None

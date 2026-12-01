@@ -1,5 +1,14 @@
 from app.inventory import (
-    ClaimRequest, IssueRequest, ReceiptRequest, ValuationRequest, WriteDownRequest, claim, issue, receipt, valuation, write_down,
+    ClaimRequest,
+    IssueRequest,
+    ReceiptRequest,
+    ValuationRequest,
+    WriteDownRequest,
+    claim,
+    issue,
+    receipt,
+    valuation,
+    write_down,
 )
 
 

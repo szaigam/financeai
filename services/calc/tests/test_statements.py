@@ -153,7 +153,7 @@ def last(values, **extra):
 def test_cash_flow_sections_add_to_the_net_change():
     # Operating 600, investing -250, financing -100: 600 - 250 - 100 = 250, the stated net change.
     sections = [said("CASH_FLOW", "OPERATING_CASH", "600"), said("CASH_FLOW", "INVESTING_CASH", "-250"), said("CASH_FLOW", "FINANCING_CASH", "-100")]
-    net = lambda n: [{"period_end": "2025-12-31", "stated": n}]  # noqa: E731
+    net = lambda n: [{"period_end": "2025-12-31", "stated": n}]
     v4 = check(last(BALANCED, stated=sections, cash_checks=net("250")), "V4")
     assert (v4["status"], v4["actual"]) == ("PASS", "250.0000")
     # 260 stated: the sections add to 250, 10 short; four whole-number lines allow 4 x 0.5 = 2 of rounding.

@@ -87,8 +87,8 @@ function EmployeeForm({ structures, existing, onClose }: { structures: any[]; ex
   const set = (key: keyof typeof form) => (e: { target: { value: string } }) => setForm({ ...form, [key]: e.target.value });
   const structure = structures.find((s) => s.id === form.structureId);
   const earnings = (structure?.components ?? []).filter((c: any) => c.type_code === 'EARNING' && c.is_active);
-  const valueOf = (id: string) => salary[id] ?? detail.data?.salary.find((s: any) => s.component_id === id)?.amount ?? '';
-  const items = earnings.filter((c: any) => valueOf(c.id)).map((c: any) => ({ componentId: c.id, amount: valueOf(c.id) }));
+  const amountOf = (id: string) => salary[id] ?? detail.data?.salary.find((s: any) => s.component_id === id)?.amount ?? '';
+  const items = earnings.filter((c: any) => amountOf(c.id)).map((c: any) => ({ componentId: c.id, amount: amountOf(c.id) }));
   const save = useMutation({
     mutationFn: () => (existing
       ? api(`/payroll/employees/${existing.id}`, { method: 'PATCH', body: { name: form.name, email: form.email || null, structureId: form.structureId, salary: items } })
@@ -118,7 +118,7 @@ function EmployeeForm({ structures, existing, onClose }: { structures: any[]; ex
         </Field>
         {earnings.map((c: any) => (
           <Field key={c.id} label={`${c.name} (${entity.functional_currency} per run)`}>
-            <input inputMode="decimal" className="field tabular w-full text-end" value={valueOf(c.id)} onChange={(e) => setSalary({ ...salary, [c.id]: e.target.value })} />
+            <input inputMode="decimal" className="field tabular w-full text-end" value={amountOf(c.id)} onChange={(e) => setSalary({ ...salary, [c.id]: e.target.value })} />
           </Field>
         ))}
         <FormError error={save.error} />

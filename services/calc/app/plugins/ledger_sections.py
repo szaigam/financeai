@@ -245,7 +245,7 @@ def _tax(c: dict, p: dict) -> dict:
 
 
 def _cash(c: dict, p: dict) -> dict:
-    cf, cs, pf, ps = c["flows"], c["positions"], p["flows"], p["positions"]
+    cs, ps = c["positions"], p["positions"]
     def flow(ctx: dict, key: str) -> Decimal | None:
         return None if key in ctx["unavailable"] else ctx["flows"][key]
     rows = [

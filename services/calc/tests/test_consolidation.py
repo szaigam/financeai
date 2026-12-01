@@ -1,7 +1,14 @@
 from decimal import Decimal
 
 from app.plugins.consolidation import (
-    AdjustmentRequest, ConsolidationRequest, RateRequest, RevaluationRequest, adjustment, consolidate, rate, revaluation,
+    AdjustmentRequest,
+    ConsolidationRequest,
+    RateRequest,
+    RevaluationRequest,
+    adjustment,
+    consolidate,
+    rate,
+    revaluation,
 )
 
 ACCOUNTS = [

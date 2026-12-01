@@ -2,7 +2,7 @@
 
 
 import { useChartAmount } from '@/lib/use-chart-amount';
-import React, { useMemo } from 'react';
+import { useMemo } from 'react';
 import type { EChartsOption } from 'echarts';
 import { EChartBase, FINAI_THEME } from './echart-base';
 import { formatMoney } from '@/lib/api';
@@ -54,11 +54,6 @@ export function FanChartForecast({
     // Delta 80 to upper80: upper80 - lower80
     // Delta upper80 to upper95: upper95 - upper80
     const lower95Base = data.map((d) => d.lower95 ?? null);
-    const band80Span = data.map((d) =>
-      d.upper80 !== undefined && d.lower80 !== undefined && d.upper80 !== null && d.lower80 !== null
-        ? d.upper80 - d.lower80
-        : null
-    );
     const band95Span = data.map((d) =>
       d.upper95 !== undefined && d.lower95 !== undefined && d.upper95 !== null && d.lower95 !== null
         ? d.upper95 - d.lower95

@@ -1,9 +1,8 @@
 import base64
 
 import pytest
-from fastapi import HTTPException
-
 from app.plugins.documents import PdfRequest, pdf_table, split_line
+from fastapi import HTTPException
 
 
 def make_pdf(lines: list[str]) -> bytes:

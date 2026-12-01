@@ -435,7 +435,7 @@ export class AssuranceService implements JournalHooks {
 
   async obligations(actor: Actor, entityId: string) {
     await loadEntity(this.db, actor, entityId);
-    let [rows, history, frequencies] = await Promise.all([
+    const [rows, history, frequencies] = await Promise.all([
       this.db.query(
         `SELECT o.*, j.name AS jurisdiction, f.label AS frequency FROM compliance_obligations o JOIN jurisdictions j ON j.code = o.jurisdiction_code JOIN payment_frequencies f ON f.code = o.frequency_code
          WHERE o.tenant_id = ? AND o.entity_id = ? AND o.is_active = 1 ORDER BY o.next_due_on`, [actor.tenantId, entityId],

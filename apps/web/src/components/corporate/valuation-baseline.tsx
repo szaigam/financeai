@@ -82,7 +82,7 @@ export function ValuationBaseline({ compact = false }: { compact?: boolean }) {
   const series = (key: string) => full.map((y) => v(y, key));
 
   if (!period) return null;
-  if (failed) return <Card className="mb-4"><ErrorState error={failed} onRetry={() => results.forEach((r) => r.refetch())} /></Card>;
+  if (failed) return <Card className="mb-4"><ErrorState error={failed} onRetry={() => { for (const r of results) r.refetch(); }} /></Card>;
   if (loading) return <Card className="mb-4"><Skeleton rows={6} /></Card>;
   if (!data.some((d) => d.current)) return null;
 

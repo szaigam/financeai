@@ -1,10 +1,9 @@
 """Hand-checked figures for project accounting and payroll journals."""
 from decimal import Decimal
 
+from app.plugins import payroll, projects
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-
-from app.plugins import payroll, projects
 
 app = FastAPI()
 app.include_router(projects.router)

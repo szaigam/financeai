@@ -5,11 +5,9 @@ import {
   ArrowLeftRight,
   ChevronDown,
   Coins,
-  Filter,
   Layers,
   RotateCcw,
   SlidersHorizontal,
-  Sparkles,
 } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '@/lib/api';

@@ -211,7 +211,7 @@ def _dec(params: dict[str, str], key: str) -> Decimal:
 @router.post("/v1/anomalies/journals")
 def journals(req: JournalsRequest) -> dict:
     places = req.minor_units
-    money = lambda v: _money(v, places)  # noqa: E731
+    money = lambda v: _money(v, places)
     history = _History(req.history)
     flags: dict[str, dict[str, list[str]]] = {j.id: {} for j in req.journals}
     summary = []

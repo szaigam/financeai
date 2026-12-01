@@ -1,6 +1,13 @@
 from app.subledger import DocumentRequest, document
 from app.tax_assets import (
-    DepreciationRequest, DisposalRequest, RegisterRequest, TaxReturnRequest, depreciation, disposal, register, tax_return,
+    DepreciationRequest,
+    DisposalRequest,
+    RegisterRequest,
+    TaxReturnRequest,
+    depreciation,
+    disposal,
+    register,
+    tax_return,
 )
 
 

@@ -208,7 +208,7 @@ export class BillingService {
       [id, actor.tenantId, plan.code, gateway.code, gateway.mode, quote.subtotal, quote.tax_label, quote.tax_rate, quote.tax_amount, quote.total, quote.amount_minor, quote.currency, actor.id, timestamp()],
     );
 
-    let result;
+    let result: Awaited<ReturnType<typeof adapter.createCheckout>>;
     try {
       result = await adapter.createCheckout(gateway.mode, gatewayEnv(adapter, gateway.mode).env, {
         checkoutId: id, tenantId: actor.tenantId, planName: plan.name, amountMinor: quote.amount_minor, currency: quote.currency, billingPeriod: plan.billing_period,

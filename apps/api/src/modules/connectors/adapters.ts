@@ -223,7 +223,10 @@ const odata: Adapter = {
       capped(ctx, rows.length);
       const next = v4 ? body['@odata.nextLink'] : body.d?.__next;
       if (next) url = new URL(next, odataUrl(ctx, '', {})).toString();
-      else if (page.length === 1000) url = odataUrl(ctx, set, { ...params, $skip: String((skip += 1000)) });
+      else if (page.length === 1000) {
+        skip += 1000;
+        url = odataUrl(ctx, set, { ...params, $skip: String(skip) });
+      }
       else url = null;
     }
     const value = (v: unknown) => {

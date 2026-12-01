@@ -1,12 +1,10 @@
 'use client';
 
-import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Input, Loading, Problem, Section, op, useAct, useData } from './shared';
+import { Input, Section, op, useAct, useData } from './shared';
 
 export function AIInfrastructure() {
   const [subTab, setSubTab] = useState<'providers' | 'rag' | 'agents' | 'telemetry'>('providers');
-  const qc = useQueryClient();
 
   // Queries
   const providers = useData<any[]>('ai-providers', '/ai/providers');

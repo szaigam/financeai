@@ -3,29 +3,19 @@
 import {
   BarChart3,
   Coins,
-  DollarSign,
-  Grid3X3,
-  Layers,
-  LineChart as LineIcon,
-  PieChart,
-  TrendingDown,
   TrendingUp,
-  Workflow,
-  Zap,
 } from 'lucide-react';
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
-import { Chart, type ChartSeries, SERIES_COLORS } from '@/components/chart';
+import { Chart, type ChartSeries, } from '@/components/chart';
 import {
   HeatmapChart,
   SankeyChart,
-  SunburstChart,
   TreemapChart,
   WaterfallChart,
 } from '@/components/charts';
 import { Panel, Segmented, useMoney } from '@/components/finance';
-import { Explain, Money } from '@/components/ui';
-import { formatMoney } from '@/lib/api';
+import { Money } from '@/components/ui';
 import { useWorkspace } from '@/lib/context';
 import { CHART_TOKENS, SERIES_PALETTE } from '@/lib/chart-theme';
 
@@ -55,7 +45,7 @@ export function PerformanceAnalytics({
   current,
   previousLabel,
 }: Props) {
-  const { entity, user } = useWorkspace();
+  const { entity } = useWorkspace();
   const money = useMoney();
   const [revenueGrain, setRevenueGrain] = useState<'monthly' | 'quarterly' | 'yearly'>('monthly');
   const [revenueView, setRevenueView] = useState<'chart' | 'heatmap'>('chart');

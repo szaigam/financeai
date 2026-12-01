@@ -1,8 +1,6 @@
-from decimal import Decimal
 import pytest
-from fastapi import HTTPException
-
 from app.plugins import formula_registry as fr
+from fastapi import HTTPException
 
 
 def _sample_defs() -> list[fr.FormulaDefinitionIn]:

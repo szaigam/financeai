@@ -3,13 +3,13 @@
 import { chartValue } from '@/lib/chart-format';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  ArrowDown, ArrowUp, BarChart3, Building2, Calculator, Check, Download, Gauge, HelpCircle, Info, Layers, Lightbulb, RotateCw, Ruler, Scale, SlidersHorizontal, Sparkles, Target, TrendingUp, Users, type LucideIcon,
+  ArrowDown, ArrowUp, BarChart3, Building2, Calculator, Check, Download, Gauge, Info, Layers, Lightbulb, RotateCw, Ruler, Scale, SlidersHorizontal, Sparkles, Target, TrendingUp, Users, type LucideIcon,
 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useState } from 'react';
-import { Chart, SERIES_COLORS } from '@/components/chart';
-import { pct, RangeBar, Rows, signedPct, Takeaways, times } from '@/components/corporate/figures';
+import { Chart, } from '@/components/chart';
+import { pct, RangeBar, signedPct, times } from '@/components/corporate/figures';
 import { Metric, Panel, useMoney } from '@/components/finance';
 import { Card, Drawer, EmptyState, ErrorState, Field, FormError, PageHeader, Skeleton, ToolbarSelect } from '@/components/ui';
 import { ValuationBaseline } from '@/components/corporate/valuation-baseline';
@@ -17,12 +17,6 @@ import { api } from '@/lib/api';
 import { canonical } from '@/lib/routes';
 import { useWorkspace } from '@/lib/context';
 import { CHART_TOKENS } from '@/lib/chart-theme';
-
-const OFFER: Record<string, { label: string; tone: string; text: string }> = {
-  BELOW: { label: 'Below range', tone: 'bg-positive-soft text-positive', text: 'The deal value is below the low end of the blended range.' },
-  WITHIN: { label: 'Within range', tone: 'bg-accent-soft text-accent', text: 'The deal value sits inside the blended valuation range.' },
-  ABOVE: { label: 'Above range', tone: 'bg-negative-soft text-negative', text: 'The deal value is above the high end of the blended range.' },
-};
 
 function Weights({ data, dealId, onClose }: { data: any; dealId: string | null; onClose: () => void }) {
   const { entity } = useWorkspace();

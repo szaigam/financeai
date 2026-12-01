@@ -6,7 +6,7 @@ import { type FormEvent, useEffect, useState } from 'react';
 import { DocumentDrawer } from '@/components/document-drawer';
 import { PaymentDrawer } from '@/components/payment-drawer';
 import {
-  Card, CheckBadge, Drawer, EmptyState, ErrorState, Field, FinancialContext, FormError, Money, PageHeader, Pagination, Skeleton, StatusBadge,
+  Card, Drawer, EmptyState, ErrorState, Field, FinancialContext, FormError, Money, PageHeader, Pagination, Skeleton, StatusBadge,
 } from '@/components/ui';
 import { DeleteButton } from '@/components/delete-button';
 import { api, formatDate } from '@/lib/api';

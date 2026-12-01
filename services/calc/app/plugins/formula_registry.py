@@ -1,14 +1,14 @@
 from __future__ import annotations
 
 from collections import defaultdict, deque
-from datetime import datetime, timezone
-from decimal import Decimal, ROUND_HALF_EVEN, ROUND_HALF_UP
+from datetime import UTC, datetime
+from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from . import anomalies, assurance, corporate, planning, scores, treasury
+from . import anomalies, assurance, corporate, planning, treasury
 
 ZERO = Decimal(0)
 
@@ -619,7 +619,7 @@ CALCULATION_STATUSES = (
 )
 
 
-def _source_of(var: str, req: "ExecuteDagRequest") -> str:
+def _source_of(var: str, req: ExecuteDagRequest) -> str:
     """Where a raw input comes from, in words, so a missing one says where to look."""
     if var.endswith("_open"):
         return "Opening balance: posted journals before the period (or the prior year's upload)"
@@ -630,7 +630,7 @@ def _source_of(var: str, req: "ExecuteDagRequest") -> str:
     return "Posted journals (ledger measure)"
 
 
-def _action(missing: list[str], req: "ExecuteDagRequest", lead: str = "") -> str:
+def _action(missing: list[str], req: ExecuteDagRequest, lead: str = "") -> str:
     """What to do about missing inputs, naming each one and the place it is provided."""
     settings = [_words(m) for m in missing if _source_of(m, req).startswith("Company assumptions")]
     ledger = [_words(m) for m in missing if not _source_of(m, req).startswith("Company assumptions")]
@@ -659,7 +659,7 @@ def _words(key: str) -> str:
 
 
 def _classify(d: FormulaDefinitionIn, status: str, value: Decimal | None, missing: list[str], by_id: dict, dag: dict,
-              req: "ExecuteDagRequest", env: dict[str, Decimal | None], roots: list[str] | None = None) -> tuple[str, dict[str, Any] | None]:
+              req: ExecuteDagRequest, env: dict[str, Decimal | None], roots: list[str] | None = None) -> tuple[str, dict[str, Any] | None]:
     """The brief's calculation status for one result, with what is missing, where it should come from, which other
     calculations it holds up, and what to do. Nothing unavailable is left unexplained."""
     metrics = {f.metric_key: fid for fid, f in by_id.items()}
@@ -789,7 +789,7 @@ def execute_dag(req: ExecuteDagRequest) -> dict:
 
     by_id: dict[str, FormulaDefinitionIn] = dag["by_id"]
     level_index = {fid: idx for idx, batch in enumerate(dag["levels"]) for fid in batch}
-    now_iso = datetime.now(timezone.utc).isoformat()
+    now_iso = datetime.now(UTC).isoformat()
     results: list[dict[str, Any]] = []
     refs_env: dict[str, list[dict[str, Any]]] = {k: list(v) for k, v in req.source_references.items()}
 

@@ -6,7 +6,7 @@ import { DB, type Db, getSetting, timestamp } from '../../db/db.js';
 import { parse } from '../../http.js';
 import { AnalysisService } from '../treasury/analysis.js';
 import { loadEntity } from '../../ledger/entities.js';
-import { dayBefore, nextDay } from '../treasury/analysis.js';
+import { nextDay } from '../treasury/analysis.js';
 import { addMonths, PlanningService } from './planning.js';
 
 const FpaQuery = z.object({

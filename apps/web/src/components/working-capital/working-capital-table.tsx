@@ -1,13 +1,12 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   ArrowDown,
   ArrowUpDown,
   ArrowUp,
   Download,
   Eye,
-  Filter,
   Layers,
   Search,
   SlidersHorizontal,
@@ -18,7 +17,6 @@ import { useWorkspace } from '@/lib/context';
 import {
   formatCurrencyAmount,
   formatDays,
-  formatTwoDecimal,
   type WorkingCapitalReportData,
 } from './types';
 

@@ -2,21 +2,13 @@
 
 import {
   AlertCircle,
-  ArrowRight,
   CheckCircle2,
-  ChevronRight,
-  ExternalLink,
-  HelpCircle,
   Info,
-  Layers,
-  Scale,
-  Sparkles,
   TrendingUp,
 } from 'lucide-react';
 import Link from 'next/link';
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { Panel } from '@/components/finance';
-import { useWorkspace } from '@/lib/context';
 
 export interface DupontStep {
   step_no: number;

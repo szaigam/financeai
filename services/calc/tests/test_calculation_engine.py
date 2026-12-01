@@ -6,7 +6,6 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
-
 from app.plugins import formula_registry as fr
 
 D = Decimal
@@ -26,7 +25,7 @@ def row(name, statement, section, subtype, side, amount, tags=None, is_debt=Fals
 def year(fy: int) -> fr.PeriodRows:
     """The reference sample (Balance Sheet and Income Statement primary worksheets), USD."""
     i = 0 if fy == 2014 else 1
-    v = lambda a, b: (a, b)[i]  # noqa: E731
+    v = lambda a, b: (a, b)[i]
     bs = [
         row("Cash", "BS", "CURRENT_ASSET", "CASH", "DEBIT", v(400000, 600000)),
         row("Short-term investments", "BS", "CURRENT_ASSET", "SHORT_TERM_INVESTMENT", "DEBIT", v(900000, 900000)),
@@ -196,7 +195,7 @@ def test_merger_integration_costs_reduce_first_year_earnings():
     from app.plugins.corporate import Inputs, merger
     base = {"acquirer_net_income": "1000", "acquirer_shares": "100", "acquirer_share_price": "20", "target_net_income": "200",
             "offer_value": "2000", "stock_share": "50", "cost_of_debt": "5", "tax_rate": "25"}
-    eps = lambda out: D(next(f["value"] for f in out["summary"] if f["label"] == "Earnings per share after"))  # noqa: E731
+    eps = lambda out: D(next(f["value"] for f in out["summary"] if f["label"] == "Earnings per share after"))
     without, with_costs = merger(Inputs(base)), merger(Inputs({**base, "integration_costs": "100"}))
     # 100 before tax is 75 after tax, over 150 shares (100 + 2,000 x 50% / 20).
     assert eps(without) - eps(with_costs) == D("0.5000")

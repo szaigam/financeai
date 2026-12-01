@@ -5,14 +5,8 @@ import {
   Calculator,
   CheckCircle2,
   Copy,
-  ExternalLink,
-  FileSpreadsheet,
-  HelpCircle,
   Layers,
-  Scale,
   ShieldCheck,
-  TrendingDown,
-  TrendingUp,
   X,
 } from 'lucide-react';
 import { useWorkspace } from '@/lib/context';

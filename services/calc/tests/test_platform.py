@@ -1,8 +1,6 @@
 from decimal import Decimal
 
 import pytest
-from pydantic import ValidationError
-
 from app.plugins.platform import (
     BalanceCheckRequest,
     InvoiceTotalRequest,
@@ -11,6 +9,7 @@ from app.plugins.platform import (
     invoice_total,
     proration,
 )
+from pydantic import ValidationError
 
 
 def test_balance_check_is_exact():

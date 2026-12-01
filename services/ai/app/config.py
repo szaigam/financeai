@@ -1,5 +1,7 @@
 import os
+
 from pydantic import BaseModel
+
 
 class Settings(BaseModel):
     AI_HOST: str = os.getenv("AI_HOST", "0.0.0.0")

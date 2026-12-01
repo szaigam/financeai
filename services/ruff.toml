@@ -1,0 +1,16 @@
+# Lint settings for the Python services (calc engine and AI service). Run from the repository root:
+#   services/calc/.venv/Scripts/ruff check services        (Windows)
+#   services/calc/.venv/bin/ruff check services            (Linux / CI)
+target-version = "py312"
+line-length = 160
+
+[lint]
+# Errors and pyflakes (unused imports and variables, undefined names), import order, likely bugs (bugbear),
+# modern syntax, blind or silent exception handling, and stale noqa comments.
+select = ["E", "F", "W", "I", "B", "UP", "BLE", "S110", "RUF100"]
+# E741 (single-letter names such as l for a line) and E731 (named lambdas) are style choices in the formula code;
+# B905 (zip strict) and UP042 (StrEnum) would change runtime behaviour, so they are reviewed by hand, not forced.
+ignore = ["E501", "E741", "E731", "B905", "UP042"]
+
+[lint.per-file-ignores]
+"**/tests/**" = ["B011"]

@@ -299,7 +299,7 @@ export class OperatorLinkService {
 
   async addOperator(operator: Operator, input: z.infer<typeof OperatorBody>) {
     if ((await this.db.query('SELECT id FROM platform_operators WHERE email = ?', [input.email.toLowerCase()])).length) throw new ConflictException('This operator already exists.');
-    let created;
+    let created: Awaited<ReturnType<typeof createOperator>>;
     try {
       created = await createOperator(this.db, input);
     } catch (error) {

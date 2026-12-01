@@ -38,7 +38,7 @@ def pdf_table(req: PdfRequest) -> dict:
     try:
         data = base64.b64decode(req.content, validate=True)
     except (binascii.Error, ValueError):
-        raise HTTPException(422, "The file is not valid base64.")
+        raise HTTPException(422, "The file is not valid base64.") from None
     try:
         reader = PdfReader(io.BytesIO(data))
         if reader.is_encrypted and not reader.decrypt(req.password or ""):
@@ -46,7 +46,7 @@ def pdf_table(req: PdfRequest) -> dict:
         pages = reader.pages[:MAX_PAGES]
         texts = [page.extract_text(extraction_mode="layout") or "" for page in pages]
     except PdfReadError as error:
-        raise HTTPException(422, f"The PDF could not be read: {error}")
+        raise HTTPException(422, f"The PDF could not be read: {error}") from error
     rows = [split_line(line) for text in texts for line in text.splitlines() if line.strip()]
     if not any(rows):
         raise HTTPException(422, "No text was found. The PDF is probably a scanned image, and no OCR service is connected.")

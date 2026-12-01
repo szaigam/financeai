@@ -1,6 +1,5 @@
 'use client';
 
-import React from 'react';
 import { Download, FileSpreadsheet, FileText, Printer, X } from 'lucide-react';
 import { compareValues, pctText } from '@/lib/compare';
 import { downloadCsv } from '@/lib/csv';

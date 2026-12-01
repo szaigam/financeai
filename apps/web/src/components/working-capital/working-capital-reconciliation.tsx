@@ -1,16 +1,12 @@
 'use client';
 
-import React from 'react';
 import Link from 'next/link';
 import {
   AlertTriangle,
-  ArrowRight,
   CheckCircle2,
   ExternalLink,
-  FileSpreadsheet,
   Plus,
   Scale,
-  ShieldCheck,
 } from 'lucide-react';
 import { useWorkspace } from '@/lib/context';
 import { formatCurrencyAmount, type SubledgerReconciliationCheck } from './types';

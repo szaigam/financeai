@@ -3,24 +3,13 @@
 import { useQuery } from '@tanstack/react-query';
 import {
   AlertTriangle,
-  ArrowRight,
   CheckCircle2,
-  Clock,
   Database,
   ExternalLink,
-  Flame,
-  Layers,
-  Link as LinkIcon,
-  RefreshCw,
-  Scale,
-  ShieldAlert,
   ShieldCheck,
-  Workflow,
-  XCircle,
 } from 'lucide-react';
 import Link from 'next/link';
 import { Panel } from '@/components/finance';
-import { Explain, Money, Skeleton } from '@/components/ui';
 import { api, formatDate } from '@/lib/api';
 import { useWorkspace } from '@/lib/context';
 

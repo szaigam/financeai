@@ -1,10 +1,9 @@
 'use client';
 
-import { Calendar, ChevronDown, Filter, Layers, LineChart as LineIcon, SlidersHorizontal } from 'lucide-react';
-import React, { useMemo, useState } from 'react';
+import { ChevronDown, LineChart as LineIcon, SlidersHorizontal } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import { Chart, type ChartSeries, SERIES_COLORS } from '@/components/chart';
-import { Panel, Segmented, useMoney } from '@/components/finance';
-import { useWorkspace } from '@/lib/context';
+import { Panel, Segmented } from '@/components/finance';
 
 export interface TrendGrainItem {
   label: string;
@@ -37,8 +36,6 @@ const SELECTABLE_SERIES = [
 ];
 
 export function RatioTrendCharts({ trend }: RatioTrendChartsProps) {
-  const { entity } = useWorkspace();
-  const money = useMoney();
   const [grain, setGrain] = useState<'monthly' | 'quarterly' | 'yearly'>('monthly');
   const [selectedSeriesKeys, setSelectedSeriesKeys] = useState<string[]>(
     SELECTABLE_SERIES.filter((s) => s.defaultChecked).map((s) => s.key),

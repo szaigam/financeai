@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { Input, Loading, Problem, Section, op, useAct, useData } from './shared';
+import { Input, Section, op, useAct, useData } from './shared';
 
 export function EmailAndDelivery() {
   const [subTab, setSubTab] = useState<'providers' | 'templates' | 'invitations' | 'logs'>('providers');
@@ -46,6 +46,8 @@ export function EmailAndDelivery() {
   // Test Email State
   const [testEmail, setTestEmail] = useState('');
   const [testTpl, setTestTpl] = useState('INVITATION');
+  const [testProvider, setTestProvider] = useState('');
+  const enabledProviders = (providers.data ?? []).filter((p) => p.is_enabled);
   const [testResult, setTestResult] = useState<any>(null);
   const [sendingTest, setSendingTest] = useState(false);
 
@@ -55,11 +57,16 @@ export function EmailAndDelivery() {
     setSendingTest(true);
     setTestResult(null);
     try {
-      const res = await op('/email/send-test', 'POST', {
-        recipientEmail: testEmail,
-        templateCode: testTpl,
-      });
-      setTestResult({ ok: true, message: `Dispatched test email to ${testEmail} successfully!` });
+      const providerCode = testProvider || enabledProviders.find((p) => p.is_default)?.id || enabledProviders[0]?.id;
+      if (!providerCode) {
+        setTestResult({ ok: false, message: 'No email provider is enabled. Add and enable one first.' });
+        return;
+      }
+      // The provider's own answer decides what is shown: a failed or refused send is never reported as delivered.
+      const res = await op('/email/send-test', 'POST', { recipientEmail: testEmail, templateCode: testTpl, providerCode });
+      setTestResult(res?.ok
+        ? { ok: true, message: `The provider accepted the test email to ${testEmail} (status ${res.status}).` }
+        : { ok: false, message: `Not sent: status ${res?.status ?? 'unknown'}${res?.detail ? ` — ${res.detail}` : ''}.` });
     } catch (err: any) {
       setTestResult({ ok: false, message: `Failed to send: ${err.message}` });
     } finally {
@@ -186,6 +193,16 @@ export function EmailAndDelivery() {
             <h3 className="text-sm font-semibold text-ink">Send Test Transactional Email</h3>
             <form onSubmit={sendTest} className="space-y-3">
               <Input label="Recipient Email" type="email" value={testEmail} onChange={(e) => setTestEmail(e.target.value)} placeholder="cfo@company.com" required />
+              <div>
+                <label className="block text-[13px] font-medium text-ink">Provider
+                  <select className="field mt-1 block w-full text-xs" value={testProvider} onChange={(e) => setTestProvider(e.target.value)}>
+                    <option value="">Default enabled provider</option>
+                    {enabledProviders.map((p) => (
+                      <option key={p.id} value={p.id}>{p.label} ({p.adapter})</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
               <div>
                 <label className="block text-[13px] font-medium text-ink">Template</label>
                 <select className="field mt-1 block w-full text-xs" value={testTpl} onChange={(e) => setTestTpl(e.target.value)}>

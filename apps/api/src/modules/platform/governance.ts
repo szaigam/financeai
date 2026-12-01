@@ -1,16 +1,15 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import {
-  Body, ConflictException, Controller, ForbiddenException, Get, HttpCode, Inject, Injectable, NotFoundException, Param, Patch, Post, Put, Query, Req, Res, UnprocessableEntityException, UseGuards,
+  Body, ConflictException, Controller, ForbiddenException, Get, HttpCode, Inject, Injectable, NotFoundException, Param, Patch, Post, Query, Req, Res, UseGuards,
 } from '@nestjs/common';
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import { Public } from '../../auth/auth.js';
 import { config } from '../../config.js';
-import { DB, type Db, getSetting, timestamp } from '../../db/db.js';
-import { parse, patchOf, providerNotConfigured } from '../../http.js';
-import { audit } from '../../ledger/entities.js';
+import { DB, type Db, timestamp } from '../../db/db.js';
+import { parse, providerNotConfigured } from '../../http.js';
 import { operatorAudit } from './billing-rules.js';
-import { seal, sha256, unseal } from './crypto.js';
+import { seal, sha256, } from './crypto.js';
 import { sendEmail } from './mailer.js';
 import { type Operator, OperatorArea, OperatorGuard } from './operator.js';
 

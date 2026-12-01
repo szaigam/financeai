@@ -144,7 +144,10 @@ function readBiff(buffer: Buffer): ParsedSheet[] {
   const out: ParsedSheet[] = [];
   for (const sheet of sheets) {
     const grid: string[][] = [];
-    const put = (row: number, col: number, v: string) => { (grid[row] ??= [])[col] = v; };
+    const put = (row: number, col: number, v: string) => {
+      grid[row] ??= [];
+      grid[row][col] = v;
+    };
     let pendingFormula: { row: number; col: number } | null = null;
     for (const rec of records(stream, sheet.pos).slice(1)) {
       const d = rec.data;

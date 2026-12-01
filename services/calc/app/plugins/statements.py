@@ -148,7 +148,7 @@ def import_plan(req: ImportPlanRequest) -> dict:
     ordered = sorted(req.period_ends)
     for at, end in enumerate(ordered):
         prior = req.previous_ends.get(end) or (ordered[at - 1] if at else None)
-        figure = lambda kind, meaning, when=end: figures.get((kind, meaning, when))  # noqa: E731
+        figure = lambda kind, meaning, when=end: figures.get((kind, meaning, when))
         lines: dict[str, Decimal] = {}
         revenue_like = ZERO
         cash = None

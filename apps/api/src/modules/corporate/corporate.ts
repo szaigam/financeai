@@ -126,7 +126,7 @@ export class CorporateService {
       ? (q.includeUnassigned ? [q.dealId, q.dealId] : [q.dealId])
       : [];
 
-    let rows = await this.db.query(
+    const rows = await this.db.query(
       `SELECT m.id, m.kind_code, k.label AS kind_label, m.name, m.deal_id, d.name AS deal_name, m.updated_at, u.name AS created_by_name,
          (SELECT MAX(v.version_no) FROM finance_model_versions v WHERE v.model_id = m.id) AS latest_version
        FROM finance_models m JOIN model_kinds k ON k.code = m.kind_code JOIN users u ON u.id = m.created_by LEFT JOIN deals d ON d.id = m.deal_id
@@ -202,7 +202,7 @@ export class CorporateService {
   /** Each saved valuation's stored range, latest version only. Nothing is recalculated, so this always matches what was saved. */
   async footballField(actor: Actor, entityId: string) {
     await loadEntity(this.db, actor, entityId);
-    let rows = await this.db.query(
+    const rows = await this.db.query(
       `SELECT m.id, m.name, k.label AS method, v.result, v.version_no FROM finance_models m JOIN model_kinds k ON k.code = m.kind_code
        JOIN finance_model_versions v ON v.model_id = m.id AND v.version_no = (SELECT MAX(x.version_no) FROM finance_model_versions x WHERE x.model_id = m.id)
        WHERE m.tenant_id = ? AND m.entity_id = ? AND k.is_valuation = 1 ORDER BY k.sort_order, m.name`,

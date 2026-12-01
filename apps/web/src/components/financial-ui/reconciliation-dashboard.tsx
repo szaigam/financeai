@@ -1,6 +1,5 @@
 'use client';
 
-import React from 'react';
 import Link from 'next/link';
 import {
   Scale,
@@ -8,9 +7,6 @@ import {
   AlertTriangle,
   ExternalLink,
   Plus,
-  ArrowRight,
-  ShieldCheck,
-  Building2,
 } from 'lucide-react';
 import { formatCurrencyAmount } from '@/components/working-capital/types';
 import { FinancialSourceLineage } from './financial-source-lineage';

@@ -1,10 +1,24 @@
 from decimal import Decimal
 
 import pytest
-
 from app.plugins.planning import (
-    AccuracyRequest, DriversRequest, ForecastRequest, GridRequest, NaturalRequest, ScenarioRequest, VarianceRequest,
-    accuracy, drivers, forecast, formula_check, FormulaRequest, grid, natural, scenario_compare, t_critical, variance,
+    AccuracyRequest,
+    DriversRequest,
+    ForecastRequest,
+    FormulaRequest,
+    GridRequest,
+    NaturalRequest,
+    ScenarioRequest,
+    VarianceRequest,
+    accuracy,
+    drivers,
+    forecast,
+    formula_check,
+    grid,
+    natural,
+    scenario_compare,
+    t_critical,
+    variance,
 )
 
 

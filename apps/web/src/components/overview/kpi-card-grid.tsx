@@ -1,35 +1,22 @@
 'use client';
 
 import {
-  ArrowDownRight,
-  ArrowUpRight,
   BarChart3,
-  CheckCircle2,
-  ChevronDown,
   Coins,
-  ExternalLink,
   Eye,
   EyeOff,
   Gauge,
-  HelpCircle,
   Layers,
   LineChart as LineIcon,
-  Minus,
   Percent,
   RotateCcw,
   Scale,
   Settings2,
-  ShieldAlert,
-  Sliders,
   TrendingDown,
   TrendingUp,
   Wallet,
 } from 'lucide-react';
-import Link from 'next/link';
 import { useMemo, useState } from 'react';
-import { Sparkline, amountSize, useMoney } from '@/components/finance';
-import { Explain } from '@/components/ui';
-import { formatMoney } from '@/lib/api';
 import { useWorkspace } from '@/lib/context';
 import {
   FinancialKpiCard,
@@ -351,7 +338,7 @@ interface Props {
 }
 
 export function KpiCardGrid({ kpis, trendMonths, previousLabel, rangeLabel }: Props) {
-  const { entity, user } = useWorkspace();
+  const { entity } = useWorkspace();
   const [selectedKeys, setSelectedKeys] = useState<string[]>(getStoredSelection);
   const [customizing, setCustomizing] = useState(false);
   const [formulaModalData, setFormulaModalData] = useState<FormulaTransparencyData | null>(null);

@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { Input, Loading, Problem, Section, op, useAct, useData } from './shared';
+import { Input, Section, op, useAct, useData } from './shared';
 
 export function ComplianceGovernance() {
   const [subTab, setSubTab] = useState<'exports' | 'deletions' | 'audit'>('exports');
@@ -139,7 +139,7 @@ export function ComplianceGovernance() {
                     </span>
                   </td>
                   <td>
-                    <button onClick={() => viewManifest(j.id)} className="text-xs text-accent hover:underline">
+                    <button type="button" disabled={loadingManifest} onClick={() => viewManifest(j.id)} className="text-xs text-accent hover:underline disabled:opacity-50">
                       View Manifest
                     </button>
                   </td>

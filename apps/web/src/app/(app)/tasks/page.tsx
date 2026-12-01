@@ -204,7 +204,7 @@ export default function TasksPage() {
   const options = useQuery<any>({ queryKey: ['task-options'], queryFn: () => api('/tasks/options') });
   const summary = useQuery<any>({ queryKey: ['task-summary'], queryFn: () => api('/tasks/summary') });
   const list = useQuery<any[]>({ queryKey: ['tasks', view, due, q], queryFn: () => api(`/tasks?view=${view}&due=${due}${q.trim() ? `&q=${encodeURIComponent(q.trim())}` : ''}`) });
-  const refresh = () => ['tasks', 'task-summary', 'notifications'].forEach((k) => client.invalidateQueries({ queryKey: [k] }));
+  const refresh = () => { for (const k of ['tasks', 'task-summary', 'notifications']) client.invalidateQueries({ queryKey: [k] }); };
   const s = summary.data;
   const tiles = [
     { label: 'Assigned to me, open', value: s?.assigned_open, onClick: () => { setView('assigned'); setDue('open'); } },

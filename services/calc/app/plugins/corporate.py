@@ -377,7 +377,7 @@ def peer_multiples(i: Inputs) -> dict:
         if metric <= ZERO:
             continue
         # Equity multiples give equity value; enterprise value adds net debt back.
-        to_ev = (lambda m: m * metric + net_debt) if numerator == "equity_value" else (lambda m: m * metric)
+        to_ev = (lambda m, k=metric: m * k + net_debt) if numerator == "equity_value" else (lambda m, k=metric: m * k)
         implied.append({"code": code, "label": label, "metric": money(metric), "multiple": plain(median), "low": to_ev(q1), "mid": to_ev(median), "high": to_ev(q3)})
         # Bound now: a stored lambda would read the loop variable metric after the loop has moved on.
         basis.append((code, label, median, metric, net_debt if numerator == "equity_value" else ZERO))

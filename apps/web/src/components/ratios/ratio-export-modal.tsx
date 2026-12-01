@@ -1,7 +1,7 @@
 'use client';
 
-import { Check, Download, FileSpreadsheet, FileText, Printer, X } from 'lucide-react';
-import React, { useState } from 'react';
+import { Download, FileSpreadsheet, Printer, X } from 'lucide-react';
+import { useState } from 'react';
 import { useWorkspace } from '@/lib/context';
 import { downloadCsv } from '@/lib/csv';
 

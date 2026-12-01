@@ -2,17 +2,12 @@
 
 
 import { useChartAmount } from '@/lib/use-chart-amount';
-import React, { useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { EChartsOption } from 'echarts';
 import {
-  BarChart3,
-  Calendar,
   Layers,
-  LineChart as LineIcon,
-  PieChart as PieIcon,
-  TrendingUp,
 } from 'lucide-react';
-import { EChartBase, FINAI_CHART_COLORS, FINAI_THEME } from '@/components/charts/echart-base';
+import { EChartBase, FINAI_THEME } from '@/components/charts/echart-base';
 import { WaterfallChart, type WaterfallStep } from '@/components/charts/waterfall-chart';
 import { Segmented } from '@/components/finance';
 import { useWorkspace } from '@/lib/context';
@@ -20,7 +15,6 @@ import {
   formatCurrencyAmount,
   formatDays,
   formatShortCurrency,
-  formatTwoDecimal,
   type TrendMonthItem,
   type WorkingCapitalReportData,
 } from './types';
@@ -39,7 +33,7 @@ export function WorkingCapitalCharts({
   trendQuarterly = [],
   trendYearly = [],
 }: ChartsProps) {
-  const { user, entity } = useWorkspace();
+  const { entity } = useWorkspace();
   const currency = data.currency || entity.functional_currency;
 
   const [grain, setGrain] = useState<'monthly' | 'quarterly' | 'yearly'>('monthly');

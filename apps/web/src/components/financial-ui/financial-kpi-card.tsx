@@ -11,7 +11,7 @@ import {
   Calendar,
   ChevronDown,
 } from 'lucide-react';
-import { FinancialDataQualityIndicator, type FinancialDataQualityState } from './financial-data-quality-indicator';
+import { type FinancialDataQualityState } from './financial-data-quality-indicator';
 import { currencySymbol } from '@/lib/financial-format';
 import { headlineAmount, sparkScale, usesIndianSystem } from '@/lib/chart-format';
 import { useWorkspace } from '@/lib/context';

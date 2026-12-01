@@ -1,19 +1,10 @@
 'use client';
 
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   Activity,
-  AlertCircle,
   Download,
-  Filter,
-  Layers,
-  LineChart as LineIcon,
-  RefreshCw,
-  Scale,
-  ShieldCheck,
-  SlidersHorizontal,
-  Sparkles,
 } from 'lucide-react';
 import { Card, EmptyState, ErrorState, Skeleton } from '@/components/ui';
 import { api } from '@/lib/api';

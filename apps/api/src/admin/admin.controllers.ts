@@ -8,6 +8,7 @@ import { DB, type Db, getSetting, timestamp } from '../db/db.js';
 import { parse, patchOf, removeRecord } from '../http.js';
 import { audit, canAccessEntity, loadEntity } from '../ledger/entities.js';
 import { isoDate } from '../ledger/journals.service.js';
+import { sendVerification } from '../modules/platform/public-site.js';
 import {
   applyAccountTemplate, assertCompanyRoles, assertRoleCodes, type CompanyRole, createEntity, createTenant, createUser, fiscalYearStartFor, generatePeriods,
   addCompanyRole, ENTITY_PROFILE_COLUMNS, setCompanyRoles, setUserAccess,
@@ -134,7 +135,10 @@ export class OnboardingController {
       return id;
     });
     await startSession(this.db, res, userId);
-    return { ok: true };
+    // A link to confirm the address; the answer is the provider's, so the screen can say whether it was sent.
+    const [user]: any[] = await this.db.query('SELECT id, email, name FROM users WHERE id = ?', [userId]);
+    const verification = await sendVerification(this.db, user);
+    return { ok: true, verification_email: verification.status };
   }
 }
 

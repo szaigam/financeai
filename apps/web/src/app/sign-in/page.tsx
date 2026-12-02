@@ -69,8 +69,8 @@ function SignIn() {
         <div className="flex items-center gap-3">
           <span className="flex size-10 items-center justify-center rounded-xl bg-accent text-base font-bold text-white shadow-xs">F</span>
           <div>
-            <h1 className="text-xl font-bold tracking-tight text-slate-900">Sign in to FinanceAI</h1>
-            <p className="text-[12px] font-medium text-slate-500">Global Financial Intelligence SaaS</p>
+            <h1 className="text-xl font-bold tracking-tight text-slate-900">Sign in to FinAI Suite</h1>
+            <p className="text-[12px] font-medium text-slate-500">Financial intelligence for finance teams</p>
           </div>
         </div>
         {!challenge ? (
@@ -108,7 +108,9 @@ function SignIn() {
               Sign in with Single Sign-On (SSO)
             </button>
             <div className="mt-4 border-t border-slate-100 pt-3 text-center text-[13px] text-slate-500 space-y-1">
+              <p><Link className="font-semibold text-blue-600 hover:underline" href="/forgot-password">Forgot your password?</Link></p>
               <p>New here? <Link className="font-semibold text-blue-600 hover:underline" href="/signup">Create an organisation</Link></p>
+              <p><Link className="hover:underline" href="/">Back to the FinAI Suite website</Link></p>
               <p>Platform operator? <Link className="font-semibold text-slate-700 hover:underline" href="/super-admin">Open Super Admin</Link></p>
             </div>
           </>

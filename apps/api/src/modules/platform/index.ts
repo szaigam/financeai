@@ -16,6 +16,7 @@ import { ImportsController, ImportsService } from './imports.js';
 import { OperatorLinkController, OperatorLinkService, WorkspaceLinkController, WorkspaceLinkService } from './links.js';
 import { MastersController, MastersService } from './masters.js';
 import { OperatorAuthController, OperatorController, OperatorGuard, OperatorService } from './operator.js';
+import { EmailVerificationController, PlatformEnquiriesController, PublicSiteController } from './public-site.js';
 import { ReportBuilderController, ReportBuilderService } from './reports.js';
 import { AccountController, SecurityController, SecurityService } from './security.js';
 
@@ -26,6 +27,7 @@ const plugin: Plugin = {
     ReportBuilderController, OperatorAuthController, OperatorController, MastersController, OperatorLinkController, WorkspaceLinkController,
     PlatformAIController, PlatformGovernanceController, OrgEntitlementsController, PlatformEntitlementsController, OrgUsageController, PlatformUsageController,
     OrgSubscriptionHistoryController, PlatformSubscriptionHistoryController, OrgCreditNotesController, PlatformCreditNotesController, ProrationController, PlatformTaxFormsController,
+    PublicSiteController, EmailVerificationController, PlatformEnquiriesController,
   ],
   providers: [
     PlatformGate, SecurityService, OrganisationService, BillingService, ImportsService, ReportBuilderService,

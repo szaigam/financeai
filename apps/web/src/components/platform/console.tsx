@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowUpRight, LayoutDashboard } from 'lucide-react';
 import Link from 'next/link';
 import { type FormEvent, type ReactNode, useState } from 'react';
+import { WebsiteEnquiries } from './enquiries';
 import { Announcements, Monitoring, Security, Support, TenantWorkspace } from './links';
 import { Masters, RoleMatrix } from './masters';
 import { AIInfrastructure } from './ai-infrastructure';
@@ -509,7 +510,7 @@ function Audit() {
 
 const NAV: { group: string; items: [string, string][] }[] = [
   { group: 'Overview', items: [['dashboard', 'Dashboard'], ['monitoring', 'System monitoring'], ['observability', 'Distributed Observability']] },
-  { group: 'Customers', items: [['tenants', 'Tenants'], ['impersonation', 'Support Impersonation'], ['support', 'Support requests'], ['announcements', 'Announcements']] },
+  { group: 'Customers', items: [['tenants', 'Tenants'], ['impersonation', 'Support Impersonation'], ['support', 'Support requests'], ['enquiries', 'Website enquiries'], ['announcements', 'Announcements']] },
   { group: 'Subscriptions & Billing', items: [['plans', 'Plans'], ['entitlements', 'Modules & add-ons'], ['usage', 'Usage metering'], ['tokens_billing', 'AI Tokens & Proration'], ['payments', 'Payments & invoices'], ['gateways', 'Payment gateways']] },
   { group: 'AI Infrastructure (PIP)', items: [['ai_pip', 'FinAI-PIP Intelligence']] },
   { group: 'Communications', items: [['email_delivery', 'Email & Invitations']] },
@@ -520,7 +521,7 @@ const NAV: { group: string; items: [string, string][] }[] = [
 /** The Super Admin area each screen reads; the API enforces the same areas, so hiding a screen is only a convenience. */
 const SCREEN_AREA: Record<string, string> = {
   dashboard: 'overview', monitoring: 'overview', observability: 'overview',
-  tenants: 'tenants', impersonation: 'support', support: 'support', announcements: 'support',
+  tenants: 'tenants', impersonation: 'support', support: 'support', enquiries: 'support', announcements: 'support',
   plans: 'plans', entitlements: 'plans', usage: 'plans', tokens_billing: 'billing', payments: 'billing', gateways: 'billing',
   masters: 'configuration', tax_forms: 'configuration', roles: 'configuration', settings: 'configuration', email_delivery: 'configuration',
   ai_pip: 'ai_infrastructure', compliance: 'compliance', security: 'security', audit: 'security',
@@ -548,6 +549,7 @@ export function OperatorConsole() {
     tenants: <Tenants />,
     impersonation: <SupportImpersonation />,
     support: <Support />,
+    enquiries: <WebsiteEnquiries />,
     announcements: <Announcements plans={plans.data ?? []} />,
     plans: <Plans />,
     entitlements: <EntitlementRegistry />,

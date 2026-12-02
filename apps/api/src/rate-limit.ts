@@ -7,6 +7,7 @@ import { DB, type Db, getSetting } from './db/db.js';
 const AUTH_ROUTES = new Set([
   '/api/auth/login', '/api/onboarding', '/api/security/login', '/api/security/login/mfa', '/api/security/invitations/inspect',
   '/api/security/invitations/accept', '/api/security/oidc/start', '/api/platform/auth/login',
+  '/api/public/contact', '/api/public/password/forgot', '/api/public/password/reset', '/api/public/email/verify',
 ]);
 const UNLIMITED = new Set(['/api/health', '/api/ready']);
 const SETTINGS_TTL_MS = 30_000;

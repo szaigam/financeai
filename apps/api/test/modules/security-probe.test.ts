@@ -41,6 +41,8 @@ function routesOf(app: any): Route[] {
 const PUBLIC = [
   /^\/api\/(health|ready)$/, /^\/api\/auth\/(login|logout|exit-impersonation)$/, /^\/api\/webhooks\//, /^\/api\/onboarding/, /^\/api\/security\/(login|invitations|oidc)/,
   /^\/api\/billing\/webhook\//, /^\/api\/connections\/oauth\/callback$/, /^\/api\/feeds\//, /^\/api\/platform\//, /^\/api\/openapi/,
+  // The public website: plans, features, integrations, contact, password reset and email verification (public-site.ts).
+  /^\/api\/public\//,
 ];
 
 before(async () => {
@@ -126,6 +128,9 @@ describe('security probe over every route', () => {
       if (r.path.startsWith('/api/platform/') && !/\/platform\/auth\/(login|logout)$/.test(r.path)) {
         const out = await call(admin, r.method, fill(api, ourTenant), r.method === 'GET' ? undefined : {});
         if (out.status < 400) report.operatorArea.push({ ...r, status: out.status });
+        // Our own administrator's request can refresh its session's last-seen time (once a minute); that is our write, not
+        // the stranger's, so the baseline is reset before the next route's stranger calls are checked.
+        await changed();
       }
     }
     report.strangerTenant = strangerTenant;

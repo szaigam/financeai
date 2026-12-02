@@ -4,7 +4,7 @@ import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
 import { Providers } from '@/components/providers';
 
-export const metadata: Metadata = { title: 'FinanceAI', description: 'Global accounting and financial intelligence' };
+export const metadata: Metadata = { title: 'FinAI Suite', description: 'Financial analysis, planning and reporting software for finance teams.' };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (

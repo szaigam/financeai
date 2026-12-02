@@ -121,7 +121,10 @@ const TaxPatch = patchOf(TaxBody);
 const LabelBody = z.object({ label: z.string().min(1).max(64), description: z.string().min(1).max(255).optional() });
 const TopicBody = z.object({ code: z.string().regex(/^[a-z0-9_-]{2,32}$/), label: z.string().min(1).max(96), description: z.string().min(1).max(255), defaultOn: z.boolean().default(true), sortOrder: z.number().int().default(100) });
 const TopicPatch = patchOf(TopicBody.omit({ code: true }));
-const SettingBody = z.object({ value: z.string().min(1).max(160) });
+const SettingBody = z.object({ value: z.string().trim().max(160) });
+/** Website details an operator may leave blank (the site then says they have not been provided); the rest need a value. */
+const OPTIONAL_SETTINGS = new Set(['site_legal_entity', 'site_contact_email', 'contact_inbox_email']);
+const EMAIL_SETTINGS = new Set(['site_contact_email', 'contact_inbox_email']);
 const DecisionBody = z.object({ approve: z.boolean(), note: z.string().max(255).optional().nullable() });
 const ManualPayment = z.object({ reference: z.string().min(1).max(96) });
 const InvoiceBody = z.object({ planCode: z.string().min(1).optional() });
@@ -459,6 +462,8 @@ export class OperatorService {
     const [row] = await this.db.query('SELECT value FROM platform_settings WHERE setting_key = ?', [key]);
     if (!row) throw new NotFoundException('Setting not found.');
     if (/^\d+$/.test(row.value) && !/^\d+$/.test(value)) throw new UnprocessableEntityException('This setting takes a whole number.');
+    if (!value && !OPTIONAL_SETTINGS.has(key)) throw new UnprocessableEntityException('Enter a value.');
+    if (value && EMAIL_SETTINGS.has(key) && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) throw new UnprocessableEntityException('Enter an email address.');
     await this.db.tx(async (tx) => {
       await tx.run('UPDATE platform_settings SET value = ? WHERE setting_key = ?', [value, key]);
       await operatorAudit(tx, operator, 'setting.updated', 'setting', key, { from: row.value, to: value });

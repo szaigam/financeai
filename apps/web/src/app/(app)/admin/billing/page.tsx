@@ -194,6 +194,8 @@ function Billing() {
   const { user, can } = useWorkspace();
   const client = useQueryClient();
   const query = useQuery<any>({ queryKey: ['billing'], queryFn: () => api('/org/billing') });
+  // The plan chosen on the public pricing page, carried through sign-up, is highlighted here for checkout.
+  const wanted = useSearchParams().get('plan');
   const [note, setNote] = useState('');
   const [managing, setManaging] = useState(false);
   const [history, setHistory] = useState(false);
@@ -295,7 +297,7 @@ function Billing() {
                 const gatewaysFor = payable.filter((g: any) => g.currencies.includes(p.currency));
                 const paid = Number(p.price) > 0;
                 return (
-                  <div key={p.code} className={`relative flex flex-col rounded-[14px] border p-4 text-[13px] ${p.is_recommended ? 'border-accent shadow-[0_0_0_1px_var(--color-accent)]' : 'border-line'}`}>
+                  <div key={p.code} className={`relative flex flex-col rounded-[14px] border p-4 text-[13px] ${p.is_recommended || p.code === wanted ? 'border-accent shadow-[0_0_0_1px_var(--color-accent)]' : 'border-line'}`} aria-current={p.code === wanted ? 'true' : undefined}>
                     {p.is_recommended && <span className="absolute -top-2.5 start-1/2 inline-flex -translate-x-1/2 items-center gap-1 rounded-full bg-accent px-2.5 py-0.5 text-[11px] font-semibold text-white rtl:translate-x-1/2"><Star size={11} aria-hidden />Recommended</span>}
                     <div className="flex items-start gap-3">
                       <span className="flex size-10 items-center justify-center rounded-[10px] bg-accent-soft text-accent"><Layers size={18} aria-hidden /></span>

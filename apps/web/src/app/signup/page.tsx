@@ -2,14 +2,19 @@
 
 import { useMutation, useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
-import { type FormEvent, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { type FormEvent, Suspense, useState } from 'react';
 import { ErrorState, Field, FormError, Skeleton } from '@/components/ui';
 import { api } from '@/lib/api';
 
 const monthName = (month: number) =>
   new Intl.DateTimeFormat(undefined, { month: 'long', timeZone: 'UTC' }).format(new Date(Date.UTC(2000, month - 1, 1)));
 
-export default function SignupPage() {
+function Signup() {
+  // A plan chosen on the pricing page: the trial starts on sign-up either way, and a paid plan is bought from Billing next.
+  const plan = useSearchParams().get('plan');
+  const plans = useQuery<any>({ queryKey: ['public', 'plans'], queryFn: async () => (await fetch('/api/public/plans')).json(), enabled: Boolean(plan) });
+  const chosen = plans.data?.plans?.find((p: any) => p.code === plan) ?? null;
   const options = useQuery<any>({ queryKey: ['onboarding'], queryFn: () => api('/onboarding/options') });
   const [form, setForm] = useState({
     organisation: '', adminName: '', email: '', password: '', name: '',
@@ -18,7 +23,7 @@ export default function SignupPage() {
   const set = (key: keyof typeof form) => (e: { target: { value: string } }) => setForm({ ...form, [key]: e.target.value });
   const signup = useMutation({
     mutationFn: () => api('/onboarding', { method: 'POST', body: form }),
-    onSuccess: () => window.location.assign('/overview'),
+    onSuccess: () => window.location.assign(chosen && !chosen.is_default ? `/admin/billing?plan=${encodeURIComponent(chosen.code)}#plans` : '/overview'),
   });
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -39,6 +44,13 @@ export default function SignupPage() {
             <p className="text-[12px] font-medium text-slate-500">You become its primary administrator</p>
           </div>
         </div>
+        {chosen && (
+          <p className="rounded-xl border border-blue-200 bg-blue-50 p-3 text-[13px] text-blue-900">
+            Plan chosen: <b>{chosen.name}</b>.{' '}
+            {chosen.is_default ? (chosen.trial_days > 0 ? `Your ${chosen.trial_days}-day trial starts when the organisation is created.` : 'It starts when the organisation is created.')
+              : 'Your organisation starts on the default plan; you complete the purchase of this plan in Billing next, and nothing is charged before then.'}
+          </p>
+        )}
         <p className="text-[13px] text-slate-600">
           A compliant chart of accounts, standard financial statements, and initial accounting periods are generated automatically.
         </p>
@@ -79,9 +91,14 @@ export default function SignupPage() {
           {signup.isPending ? 'Provisioning organisation…' : 'Create organisation & Launch Workspace'}
         </button>
         <p className="text-center text-[13px] text-slate-500">
-          Already registered? <Link className="font-semibold text-blue-600 hover:underline" href="/login">Sign in to your account</Link>
+          Already registered? <Link className="font-semibold text-blue-600 hover:underline" href="/sign-in">Sign in to your account</Link>
+          {' · '}<Link className="hover:underline" href="/pricing">Pricing</Link>
         </p>
       </form>
     </main>
   );
+}
+
+export default function SignupPage() {
+  return <Suspense><Signup /></Suspense>;
 }

@@ -8,15 +8,21 @@ import { api, humanize } from '@/lib/api';
 import { useWorkspace } from '@/lib/context';
 
 const MONEY = /debit|credit|current|comparative/;
+const OPS: [string, string][] = [['eq', '='], ['ne', '≠'], ['gt', '>'], ['gte', '≥'], ['lt', '<'], ['lte', '≤'], ['contains', 'contains'], ['blank', 'is blank'], ['not_blank', 'is not blank']];
 
-function Table({ columns, rows }: { columns: string[]; rows: any[] }) {
+function Table({ columns, rows, numeric, labels = {} }: { columns: string[]; rows: any[]; numeric?: string[]; labels?: Record<string, string> }) {
+  const isMoney = (c: string) => (numeric ? numeric.includes(c) : MONEY.test(c)) && c !== 'line_count';
   return (
     <div className="overflow-auto">
       <table className="fin-table">
-        <thead><tr>{columns.map((c) => <th key={c} className={MONEY.test(c) ? 'text-end' : ''}>{humanize(c)}</th>)}</tr></thead>
+        <thead><tr>{columns.map((c) => <th key={c} className={isMoney(c) ? 'text-end' : ''}>{labels[c] ?? humanize(c)}</th>)}</tr></thead>
         <tbody>
           {rows.map((r, i) => (
-            <tr key={i}>{columns.map((c) => <td key={c} className={MONEY.test(c) ? 'text-end' : ''}>{MONEY.test(c) ? (r[c] === null ? '' : <Money value={r[c]} />) : r[c]}</td>)}</tr>
+            <tr key={i}>{columns.map((c, j) => {
+              const value = isMoney(c) ? (r[c] === null || r[c] === undefined ? '' : <Money value={r[c]} />) : r[c];
+              // The first column opens the line's source (the account's ledger, the journal, the document list) where there is one.
+              return <td key={c} className={isMoney(c) ? 'text-end' : ''}>{j === 0 && r._drill ? <a className="text-accent hover:underline" href={r._drill}>{value}</a> : value}</td>;
+            })}</tr>
           ))}
         </tbody>
       </table>
@@ -24,44 +30,119 @@ function Table({ columns, rows }: { columns: string[]; rows: any[] }) {
   );
 }
 
+const EMPTY = { name: '', sourceCode: 'TRIAL_BALANCE', columns: [] as string[], filterText: '', isTemplate: false };
+const EMPTY_CONFIG = {
+  calculatedText: '', filters: [] as { column: string; op: string; value: string }[], groupBy: '', sortColumn: '', sortDirection: 'asc', comparative: '', entityIds: [] as string[],
+};
+
 function Builder() {
-  const { entity, period, can } = useWorkspace();
+  const { entity, entities, period, can } = useWorkspace();
   const client = useQueryClient();
   const meta = useQuery<any>({ queryKey: ['report-sources'], queryFn: () => api('/report-builder/sources') });
   const list = useQuery<any[]>({ queryKey: ['report-definitions'], queryFn: () => api('/report-builder/definitions') });
-  const [form, setForm] = useState({ name: '', sourceCode: 'TRIAL_BALANCE', columns: [] as string[], filterText: '', isTemplate: false });
+  const [form, setForm] = useState(EMPTY);
+  const [cfg, setCfg] = useState(EMPTY_CONFIG);
   const [result, setResult] = useState<any>(null);
   const refresh = () => client.invalidateQueries({ queryKey: ['report-definitions'] });
   const source = meta.data?.sources.find((s: any) => s.code === form.sourceCode);
-  const create = useMutation({
-    mutationFn: () => api('/report-builder/definitions', { method: 'POST', body: { ...form, filterText: form.filterText || null } }),
-    onSuccess: () => { setForm({ ...form, name: '', columns: [], filterText: '' }); refresh(); },
+  // One calculated field per line: key = expression, using the source's amount columns, + - * / and brackets.
+  const calculated = cfg.calculatedText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l) => {
+    const [key, ...rest] = l.split('=');
+    const k = key.trim();
+    return { key: k, label: humanize(k), expression: rest.join('=').trim() };
   });
-  const run = useMutation({ mutationFn: (id: string) => api(`/report-builder/definitions/${id}/run?entityId=${entity.id}&periodId=${period!.id}`), onSuccess: setResult });
-  const clone = useMutation({ mutationFn: (d: any) => api(`/report-builder/definitions/${d.id}/clone`, { method: 'POST', body: { name: `${d.name} copy` } }), onSuccess: refresh });
-  const remove = useMutation({ mutationFn: (id: string) => api(`/report-builder/definitions/${id}`, { method: 'DELETE' }), onSuccess: refresh });
+  const amounts: string[] = [...(source?.numeric ?? []), ...calculated.map((c) => c.key)];
+  const available: string[] = [
+    ...(source?.columns ?? []), ...calculated.map((c) => c.key),
+    ...(cfg.comparative ? amounts.flatMap((n) => [n + '_cmp', n + '_change']) : []), ...(cfg.groupBy ? ['line_count'] : []),
+  ];
+  const config = {
+    calculated, filters: cfg.filters.filter((f) => f.column), groupBy: cfg.groupBy || null,
+    sort: cfg.sortColumn ? [{ column: cfg.sortColumn, direction: cfg.sortDirection }] : [], comparative: cfg.comparative || null, entityIds: cfg.entityIds,
+  };
+  const create = useMutation({
+    mutationFn: () => api('/report-builder/definitions', { method: 'POST', body: { ...form, filterText: form.filterText || null, config } }),
+    onSuccess: () => { setForm({ ...form, name: '', columns: [], filterText: '' }); setCfg(EMPTY_CONFIG); refresh(); },
+  });
+  const run = useMutation({ mutationFn: (id: string) => api('/report-builder/definitions/' + id + '/run?entityId=' + entity.id + '&periodId=' + period!.id), onSuccess: setResult });
+  const clone = useMutation({ mutationFn: (d: any) => api('/report-builder/definitions/' + d.id + '/clone', { method: 'POST', body: { name: d.name + ' copy' } }), onSuccess: refresh });
+  const remove = useMutation({ mutationFn: (id: string) => api('/report-builder/definitions/' + id, { method: 'DELETE' }), onSuccess: refresh });
   const toggleColumn = (c: string) => setForm({ ...form, columns: form.columns.includes(c) ? form.columns.filter((x) => x !== c) : [...form.columns, c] });
-  const query = period ? `entityId=${entity.id}&periodId=${period.id}` : '';
+  const setFilter = (i: number, patch: object) => setCfg({ ...cfg, filters: cfg.filters.map((f, j) => (j === i ? { ...f, ...patch } : f)) });
+  const query = period ? 'entityId=' + entity.id + '&periodId=' + period.id : '';
+  const resultSource = meta.data?.sources.find((s: any) => s.code === result?.source);
+  const resultNumeric = resultSource ? (() => {
+    const base = [...resultSource.numeric, ...Object.keys(result.labels ?? {})];
+    return [...base, ...base.flatMap((n: string) => [n + '_cmp', n + '_change'])];
+  })() : undefined;
 
   return (
     <div className="grid gap-4">
       {can('reports.build') && (
         <Card title="New report">
-          <form className="flex flex-wrap items-end gap-3 p-4" onSubmit={(e) => { e.preventDefault(); create.mutate(); }}>
-            <Field label="Name"><input required className="field w-56" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
-            <Field label="Source">
-              <select className="field" value={form.sourceCode} onChange={(e) => setForm({ ...form, sourceCode: e.target.value, columns: [] })}>
-                {meta.data?.sources.map((s: any) => <option key={s.code} value={s.code}>{s.label}</option>)}
-              </select>
+          <form className="grid gap-3 p-4" onSubmit={(e) => { e.preventDefault(); create.mutate(); }}>
+            <div className="flex flex-wrap items-end gap-3">
+              <Field label="Name"><input required className="field w-56" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
+              <Field label="Source">
+                <select className="field" value={form.sourceCode} onChange={(e) => { setForm({ ...form, sourceCode: e.target.value, columns: [] }); setCfg(EMPTY_CONFIG); }}>
+                  {meta.data?.sources.map((s: any) => <option key={s.code} value={s.code}>{s.label}</option>)}
+                </select>
+              </Field>
+              <Field label="Compare with">
+                <select className="field" value={cfg.comparative} disabled={!source?.key} onChange={(e) => setCfg({ ...cfg, comparative: e.target.value })}>
+                  <option value="">No comparative</option><option value="PREVIOUS_PERIOD">Previous period</option><option value="PREVIOUS_YEAR">Same period last year</option>
+                </select>
+              </Field>
+              <Field label="Group by">
+                <select className="field" value={cfg.groupBy} onChange={(e) => setCfg({ ...cfg, groupBy: e.target.value })}>
+                  <option value="">No grouping</option>{(source?.columns ?? []).filter((c: string) => !amounts.includes(c)).map((c: string) => <option key={c} value={c}>{humanize(c)}</option>)}
+                </select>
+              </Field>
+              <Field label="Sort by">
+                <span className="flex gap-1">
+                  <select className="field" value={cfg.sortColumn} onChange={(e) => setCfg({ ...cfg, sortColumn: e.target.value })}>
+                    <option value="">Source order</option>{available.map((c) => <option key={c} value={c}>{humanize(c)}</option>)}
+                  </select>
+                  <select className="field" value={cfg.sortDirection} onChange={(e) => setCfg({ ...cfg, sortDirection: e.target.value })}><option value="asc">Ascending</option><option value="desc">Descending</option></select>
+                </span>
+              </Field>
+            </div>
+            <Field label="Calculated fields (one per line: key = expression, e.g. net = closing_debit - closing_credit)">
+              <textarea rows={2} className="field w-full font-mono text-[12px]" value={cfg.calculatedText} onChange={(e) => setCfg({ ...cfg, calculatedText: e.target.value })}
+                placeholder={source?.numeric?.length ? source.numeric.slice(0, 2).join(' - ') : ''} />
             </Field>
             <fieldset className="text-[13px]">
-              <legend className="font-medium">Columns</legend>
-              {source?.columns.map((c: string) => <label key={c} className="me-3 inline-flex items-center gap-1"><input type="checkbox" checked={form.columns.includes(c)} onChange={() => toggleColumn(c)} /> {humanize(c)}</label>)}
+              <legend className="font-medium">Filters</legend>
+              {cfg.filters.map((f, i) => (
+                <div key={i} className="mb-1 flex flex-wrap gap-1">
+                  <select className="field" value={f.column} onChange={(e) => setFilter(i, { column: e.target.value })}><option value="">Column…</option>{available.map((c) => <option key={c} value={c}>{humanize(c)}</option>)}</select>
+                  <select className="field" value={f.op} onChange={(e) => setFilter(i, { op: e.target.value })}>{OPS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+                  {!['blank', 'not_blank'].includes(f.op) && <input className="field w-36" value={f.value} onChange={(e) => setFilter(i, { value: e.target.value })} />}
+                  <button type="button" className="btn btn-sm" onClick={() => setCfg({ ...cfg, filters: cfg.filters.filter((_, j) => j !== i) })}>Remove</button>
+                </div>
+              ))}
+              {cfg.filters.length < 10 && <button type="button" className="btn btn-sm" onClick={() => setCfg({ ...cfg, filters: [...cfg.filters, { column: '', op: 'eq', value: '' }] })}>Add filter</button>}
             </fieldset>
-            <Field label="Only rows containing"><input className="field w-40" value={form.filterText} onChange={(e) => setForm({ ...form, filterText: e.target.value })} /></Field>
-            <label className="flex items-center gap-2 text-[13px]"><input type="checkbox" checked={form.isTemplate} onChange={(e) => setForm({ ...form, isTemplate: e.target.checked })} /> Save as template</label>
-            <button className="btn btn-primary" disabled={!form.columns.length || create.isPending}>Save</button>
-            <FormError error={create.error} />
+            {entities.length > 1 && source?.key && (
+              <fieldset className="text-[13px]">
+                <legend className="font-medium">Add in other companies (same currency and dates, line by line; no eliminations)</legend>
+                {entities.filter((e) => e.id !== entity.id).map((e) => (
+                  <label key={e.id} className="me-3 inline-flex items-center gap-1">
+                    <input type="checkbox" checked={cfg.entityIds.includes(e.id)} onChange={() => setCfg({ ...cfg, entityIds: cfg.entityIds.includes(e.id) ? cfg.entityIds.filter((x) => x !== e.id) : [...cfg.entityIds, e.id] })} /> {e.name} ({e.functional_currency})
+                  </label>
+                ))}
+              </fieldset>
+            )}
+            <fieldset className="text-[13px]">
+              <legend className="font-medium">Columns</legend>
+              {available.map((c) => <label key={c} className="me-3 inline-flex items-center gap-1"><input type="checkbox" checked={form.columns.includes(c)} onChange={() => toggleColumn(c)} /> {humanize(c)}</label>)}
+            </fieldset>
+            <div className="flex flex-wrap items-end gap-3">
+              <Field label="Only rows containing"><input className="field w-40" value={form.filterText} onChange={(e) => setForm({ ...form, filterText: e.target.value })} /></Field>
+              <label className="flex items-center gap-2 text-[13px]"><input type="checkbox" checked={form.isTemplate} onChange={(e) => setForm({ ...form, isTemplate: e.target.checked })} /> Save as template</label>
+              <button type="submit" className="btn btn-primary" disabled={!form.columns.length || create.isPending}>Save</button>
+              <FormError error={create.error} />
+            </div>
           </form>
         </Card>
       )}
@@ -77,13 +158,12 @@ function Builder() {
                 <tr key={d.id}>
                   <td>{d.name}</td><td>{humanize(d.source_code)}</td><td>{d.is_template ? 'Template' : 'Report'}</td>
                   <td className="space-x-3 text-end">
-                    <button className="text-accent hover:underline" disabled={!period} onClick={() => run.mutate(d.id)}>Run</button>
-                    {period && <a className="text-accent hover:underline" href={`/api/report-builder/definitions/${d.id}/export?${query}&format=xlsx`}>Excel</a>}
-                    {period && <a className="text-accent hover:underline" href={`/api/report-builder/definitions/${d.id}/export?${query}&format=csv`}>CSV</a>}
-                    {period && <a className="text-accent hover:underline" href={`/api/report-builder/definitions/${d.id}/export?${query}&format=pdf`}>PDF</a>}
-                    {period && <a className="text-accent hover:underline" href={`/api/report-builder/definitions/${d.id}/export?${query}&format=pptx`}>PowerPoint</a>}
-                    {can('reports.build') && <button className="text-accent hover:underline" onClick={() => clone.mutate(d)}>Copy</button>}
-                    {can('reports.build') && <button className="text-accent hover:underline" onClick={() => remove.mutate(d.id)}>Delete</button>}
+                    <button type="button" className="text-accent hover:underline" disabled={!period} onClick={() => run.mutate(d.id)}>Run</button>
+                    {period && ['xlsx', 'csv', 'pdf', 'pptx'].map((f) => (
+                      <a key={f} className="text-accent hover:underline" href={'/api/report-builder/definitions/' + d.id + '/export?' + query + '&format=' + f}>{({ xlsx: 'Excel', csv: 'CSV', pdf: 'PDF', pptx: 'PowerPoint' } as Record<string, string>)[f]}</a>
+                    ))}
+                    {can('reports.build') && <button type="button" className="text-accent hover:underline" onClick={() => clone.mutate(d)}>Copy</button>}
+                    {can('reports.build') && <button type="button" className="text-accent hover:underline" onClick={() => remove.mutate(d.id)}>Delete</button>}
                   </td>
                 </tr>
               ))}
@@ -92,7 +172,15 @@ function Builder() {
         )}
         <div className="px-4"><FormError error={run.error ?? remove.error ?? clone.error} /></div>
       </Card>
-      {result && <Card title={result.name}><Table columns={result.columns} rows={result.rows} /></Card>}
+      {result && (
+        <Card title={result.name}>
+          <p className="px-4 pt-3 text-[12px] text-ink-2">
+            {result.companies.join(' + ')}, {result.period.start} to {result.period.end}
+            {result.comparative_period ? ', compared with ' + result.comparative_period : ''}{result.grouped_by ? ', grouped by ' + humanize(result.grouped_by) : ''}. {result.rows.length} line(s).
+          </p>
+          <Table columns={result.columns} rows={result.rows} numeric={resultNumeric} labels={result.labels} />
+        </Card>
+      )}
     </div>
   );
 }

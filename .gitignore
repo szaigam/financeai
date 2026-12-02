@@ -20,3 +20,4 @@ apps/web/AGENTS.md
 audit-report.json
 apps/api/perf-ledger.json
 apps/api/dist-test/
+apps/api/perf-probe.json

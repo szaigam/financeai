@@ -55,33 +55,51 @@ export async function ledgerBalances(
   db: Queryable, tenantId: string, entityId: string, range: { from?: string; to: string }, dimensionId?: string,
 ) {
   const { from, to } = range;
-  const rows = await db.query(
-    `SELECT a.id AS account_id, a.code, a.name, a.cash_flow_tag, a.subtype,
-       s.account_type, s.statement, s.section, s.normal_side, s.is_debt,
-       SUM(l.base_debit) AS debit, SUM(l.base_credit) AS credit,
-       SUM(IF(nc.journal_id IS NULL, 0, l.base_debit)) AS non_cash_debit, SUM(IF(nc.journal_id IS NULL, 0, l.base_credit)) AS non_cash_credit
-     FROM journal_lines l
-     JOIN journals j ON j.id = l.journal_id
-     JOIN accounts a ON a.id = l.account_id
-     JOIN account_subtypes s ON s.code = a.subtype
-     LEFT JOIN (
-       SELECT l2.journal_id FROM journal_lines l2
-       JOIN journals j2 ON j2.id = l2.journal_id
-       JOIN accounts a2 ON a2.id = l2.account_id
-       JOIN account_subtypes s2 ON s2.code = a2.subtype
-       WHERE j2.tenant_id = ? AND j2.entity_id = ? AND j2.status IN ('POSTED','REVERSED') AND j2.journal_date <= ? ${from ? 'AND j2.journal_date >= ?' : ''}
-       GROUP BY l2.journal_id
-       HAVING SUM(s2.statement = 'PL' AND a2.cash_flow_tag = 'NON_CASH') > 0
-          AND SUM(a2.cash_flow_tag = 'CASH') = 0
-          AND SUM(s2.statement = 'PL' AND a2.cash_flow_tag <> 'NON_CASH') = 0
-     ) nc ON nc.journal_id = l.journal_id
-     WHERE j.tenant_id = ? AND j.entity_id = ? AND j.status IN ('POSTED','REVERSED')
-       AND j.journal_date <= ? ${from ? 'AND j.journal_date >= ?' : ''}
-       ${dimensionId ? 'AND EXISTS (SELECT 1 FROM journal_line_dimensions ld WHERE ld.line_id = l.id AND ld.dimension_id = ?)' : ''}
-     GROUP BY a.id, a.code, a.name, a.cash_flow_tag, a.subtype, s.account_type, s.statement, s.section, s.normal_side, s.is_debt
-     ORDER BY a.code`,
-    [tenantId, entityId, to, ...(from ? [from] : []), tenantId, entityId, to, ...(from ? [from] : []), ...(dimensionId ? [dimensionId] : [])],
-  );
+  // Two passes, merged exactly below. Joining every line to a derived table of non-cash journals made MariaDB scan
+  // that table once per line: seconds at 100,000 lines and more than sixteen hours at 1,000,000. The second pass starts
+  // from the (usually few) non-cash journals and reaches their lines through the journal_id index.
+  const dims = dimensionId ? 'AND EXISTS (SELECT 1 FROM journal_line_dimensions ld WHERE ld.line_id = l.id AND ld.dimension_id = ?)' : '';
+  const scope = [tenantId, entityId, to, ...(from ? [from] : [])];
+  const [totals, nonCash] = await Promise.all([
+    db.query(
+      `SELECT a.id AS account_id, a.code, a.name, a.cash_flow_tag, a.subtype,
+         s.account_type, s.statement, s.section, s.normal_side, s.is_debt,
+         SUM(l.base_debit) AS debit, SUM(l.base_credit) AS credit
+       FROM journal_lines l
+       JOIN journals j ON j.id = l.journal_id
+       JOIN accounts a ON a.id = l.account_id
+       JOIN account_subtypes s ON s.code = a.subtype
+       WHERE j.tenant_id = ? AND j.entity_id = ? AND j.status IN ('POSTED','REVERSED')
+         AND j.journal_date <= ? ${from ? 'AND j.journal_date >= ?' : ''}
+         ${dims}
+       GROUP BY a.id, a.code, a.name, a.cash_flow_tag, a.subtype, s.account_type, s.statement, s.section, s.normal_side, s.is_debt
+       ORDER BY a.code`,
+      [...scope, ...(dimensionId ? [dimensionId] : [])],
+    ),
+    db.query(
+      `SELECT STRAIGHT_JOIN l.account_id, SUM(l.base_debit) AS non_cash_debit, SUM(l.base_credit) AS non_cash_credit
+       FROM (
+         SELECT l2.journal_id FROM journal_lines l2
+         JOIN journals j2 ON j2.id = l2.journal_id
+         JOIN accounts a2 ON a2.id = l2.account_id
+         JOIN account_subtypes s2 ON s2.code = a2.subtype
+         WHERE j2.tenant_id = ? AND j2.entity_id = ? AND j2.status IN ('POSTED','REVERSED') AND j2.journal_date <= ? ${from ? 'AND j2.journal_date >= ?' : ''}
+         GROUP BY l2.journal_id
+         HAVING SUM(s2.statement = 'PL' AND a2.cash_flow_tag = 'NON_CASH') > 0
+            AND SUM(a2.cash_flow_tag = 'CASH') = 0
+            AND SUM(s2.statement = 'PL' AND a2.cash_flow_tag <> 'NON_CASH') = 0
+       ) nc
+       JOIN journal_lines l ON l.journal_id = nc.journal_id
+       WHERE 1 = 1 ${dims}
+       GROUP BY l.account_id`,
+      [...scope, ...(dimensionId ? [dimensionId] : [])],
+    ),
+  ]);
+  const nonCashBy = new Map<string, any>(nonCash.map((r: any) => [String(r.account_id), r]));
+  const rows = totals.map((r: any) => {
+    const n = nonCashBy.get(String(r.account_id));
+    return { ...r, non_cash_debit: n ? fromScaled(toScaled(n.non_cash_debit)) : '0.0000', non_cash_credit: n ? fromScaled(toScaled(n.non_cash_credit)) : '0.0000' };
+  });
   const tagRows = rows.length
     ? await db.query(`SELECT account_id, view_code FROM plan_account_tags WHERE tenant_id = ? AND account_id IN (${rows.map(() => '?').join(',')})`, [tenantId, ...rows.map((r: any) => r.account_id)])
     : [];

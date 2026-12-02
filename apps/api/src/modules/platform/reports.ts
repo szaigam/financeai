@@ -1,20 +1,24 @@
 import {
   Body, ConflictException, Controller, Delete, Get, HttpCode, Inject, Injectable, NotFoundException, Param, Patch, Post, Query, Res, UnprocessableEntityException,
 } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
 import { z } from 'zod';
 import { type Actor, CurrentActor, loadActor, RequirePermission } from '../../auth/auth.js';
 import { DB, type Db, timestamp } from '../../db/db.js';
+import { money } from '../statements/trial-balance.js';
 import { AutomationService } from '../intelligence/automation.js';
 import { sendEmail } from './mailer.js';
 import { parse } from '../../http.js';
 import { audit, loadEntity } from '../../ledger/entities.js';
 import { isoDate } from '../../ledger/journals.service.js';
-import { ReportsService } from '../../reports/reports.js';
 import { assertWithinLimit } from './billing-rules.js';
 import { type Sheet, toCsv, toXlsx } from './files.js';
 import { recordUsage } from './metering.js';
 import { toPdf } from './pdf.js';
 import { toPptx } from './pptx.js';
+import {
+  applyFilters, combine, comparativeScope, compareRows, drillLink, evaluate, groupRows, matchingScope, parseExpression, ReportConfig, type SourceSpec, SourceLoader, sortRows,
+} from './report-engine.js';
 
 const FORMATS = ['csv', 'xlsx', 'pdf', 'pptx'] as const;
 type Format = typeof FORMATS[number];
@@ -22,6 +26,7 @@ type Format = typeof FORMATS[number];
 const DefinitionBody = z.object({
   name: z.string().min(1).max(120), sourceCode: z.string().min(1), columns: z.array(z.string().min(1)).min(1).max(30),
   filterText: z.string().max(96).optional().nullable(), isTemplate: z.boolean().default(false),
+  config: ReportConfig.optional(),
 });
 const RunQuery = z.object({ entityId: z.string().min(1), periodId: z.string().min(1) });
 const ExportQuery = RunQuery.extend({ format: z.enum(FORMATS).default('xlsx') });
@@ -36,17 +41,16 @@ const ScheduleBody = z.object({
 });
 const SchedulePatch = z.object({ isActive: z.boolean() });
 
-const flatten = (rows: any[]) => rows.flatMap((row) => (row.kind === 'section'
-  ? [{ label: row.label, current: null, comparative: null }, ...row.lines.map((l: any) => ({ label: `  ${l.code ? `${l.code} ` : ''}${l.name}`, current: l.current, comparative: l.comparative }))]
-  : [{ label: row.label, current: row.current, comparative: row.comparative }]));
-
 @Injectable()
 export class ReportBuilderService {
+  private loader: SourceLoader;
+
   constructor(
     @Inject(DB) private db: Db,
-    @Inject(ReportsService) private reports: ReportsService,
     @Inject(AutomationService) automation: AutomationService,
+    @Inject(ModuleRef) refs: ModuleRef,
   ) {
+    this.loader = new SourceLoader(db, refs);
     automation.registerJob('RUN_REPORT_SCHEDULES', async () => { await this.runDueSchedules(); });
   }
 
@@ -105,37 +109,65 @@ export class ReportBuilderService {
 
   async sources() {
     const [sources, frequencies] = await Promise.all([
-      this.db.query('SELECT code, label, columns_spec FROM report_sources ORDER BY sort_order'),
+      this.db.query('SELECT code FROM report_sources ORDER BY sort_order'),
       this.db.query('SELECT code, label FROM report_schedule_frequencies ORDER BY sort_order'),
     ]);
-    return { sources: sources.map((s) => ({ code: s.code, label: s.label, columns: (s.columns_spec as string).split(',') })), frequencies };
+    return { sources: await Promise.all(sources.map((s) => this.spec(s.code))), frequencies };
   }
 
-  /** Figures come straight from ReportsService, which gets them from the engine. Nothing is calculated here. */
-  private async rows(actor: Actor, sourceCode: string, q: z.infer<typeof RunQuery>): Promise<Record<string, any>[]> {
-    if (sourceCode === 'TRIAL_BALANCE') return (await this.reports.trialBalance(actor, q)).rows;
-    if (sourceCode === 'INCOME_STATEMENT') return flatten((await this.reports.incomeStatement(actor, { ...q, view: 'ytd', compare: 'year' })).rows);
-    if (sourceCode === 'BALANCE_SHEET') return flatten((await this.reports.balanceSheet(actor, q)).rows);
-    throw new UnprocessableEntityException('Unknown report source.');
+  private async spec(code: string): Promise<SourceSpec> {
+    const [s] = await this.db.query('SELECT code, label, columns_spec, numeric_spec, key_column, drill_route FROM report_sources WHERE code = ?', [code]);
+    if (!s) throw new UnprocessableEntityException('Unknown report source.');
+    const list = (x: string | null) => (x ? x.split(',').map((c) => c.trim()).filter(Boolean) : []);
+    return { code: s.code, label: s.label, columns: list(s.columns_spec), numeric: list(s.numeric_spec), key: s.key_column ?? null, drill: s.drill_route ?? null };
   }
 
-  private async assertSource(input: { sourceCode: string; columns?: string[] }) {
-    const [source] = await this.db.query('SELECT columns_spec FROM report_sources WHERE code = ?', [input.sourceCode]);
-    if (!source) throw new UnprocessableEntityException('Unknown report source.');
-    const allowed = (source.columns_spec as string).split(',');
-    const bad = input.columns?.filter((c) => !allowed.includes(c)) ?? [];
+  /** Figures come from the services that own them (statements from the engine, sub-ledgers, treasury, planning); nothing is recalculated here. */
+  private async rows(actor: Actor, sourceCode: string, q: z.infer<typeof RunQuery>) {
+    return this.loader.rows(actor, sourceCode, await this.scoped(q));
+  }
+
+  private async scoped(q: z.infer<typeof RunQuery>) {
+    const [p] = await this.db.query('SELECT id, start_date, end_date FROM accounting_periods WHERE id = ? AND entity_id = ?', [q.periodId, q.entityId]);
+    if (!p) throw new NotFoundException('Period not found.');
+    const day = (d: unknown) => (d instanceof Date ? d.toISOString() : String(d)).slice(0, 10);
+    return { entityId: q.entityId, periodId: p.id as string, start: day(p.start_date), end: day(p.end_date) };
+  }
+
+  /** Columns, calculated fields and every column a filter, sort or grouping names must exist; expressions must parse. */
+  private async assertSource(input: { sourceCode: string; columns?: string[]; config?: z.infer<typeof ReportConfig> }) {
+    const spec = await this.spec(input.sourceCode);
+    const config = input.config;
+    const calculated = config?.calculated ?? [];
+    const clash = calculated.filter((c) => spec.columns.includes(c.key));
+    if (clash.length) throw new UnprocessableEntityException(`${clash.map((c) => c.key).join(', ')} is already a column of this source.`);
+    const base = new Set([...spec.columns, ...calculated.map((c) => c.key)]);
+    const numeric = new Set([...spec.numeric, ...calculated.map((c) => c.key)]);
+    for (const c of calculated) parseExpression(c.expression, new Set(spec.numeric));
+    const allowed = new Set([...base, ...(config?.comparative ? [...numeric].flatMap((n) => [`${n}_cmp`, `${n}_change`]) : []), ...(config?.groupBy ? ['line_count'] : [])]);
+    const bad = input.columns?.filter((c) => !allowed.has(c)) ?? [];
     if (bad.length) throw new UnprocessableEntityException(`Unknown columns: ${bad.join(', ')}.`);
+    const named = [...(config?.filters ?? []).map((f) => f.column), ...(config?.sort ?? []).map((x) => x.column), ...(config?.groupBy ? [config.groupBy] : [])];
+    const unknown = named.filter((c) => !allowed.has(c));
+    if (unknown.length) throw new UnprocessableEntityException(`Unknown columns in filters, sorting or grouping: ${[...new Set(unknown)].join(', ')}.`);
+    if (config?.comparative && !spec.key) throw new UnprocessableEntityException(`${spec.label} has no line key to compare periods by.`);
+    if (config?.entityIds?.length && !spec.key) throw new UnprocessableEntityException(`${spec.label} cannot be combined across companies.`);
   }
 
   async definitions(actor: Actor) {
     const rows = await this.db.query('SELECT * FROM report_definitions WHERE tenant_id = ? ORDER BY is_template DESC, name', [actor.tenantId]);
-    return rows.map(({ columns_json, ...d }) => ({ ...d, is_template: Boolean(d.is_template), columns: JSON.parse(columns_json) }));
+    return rows.map(({ columns_json, config_json, ...d }) => ({ ...d, is_template: Boolean(d.is_template), columns: JSON.parse(columns_json), config: this.config(config_json) }));
   }
 
   private async definition(actor: Actor, id: string): Promise<any> {
     const [row] = await this.db.query('SELECT * FROM report_definitions WHERE id = ? AND tenant_id = ?', [id, actor.tenantId]);
     if (!row) throw new NotFoundException('Report not found.');
-    return { ...row, columns: JSON.parse(row.columns_json) as string[] };
+    return { ...row, columns: JSON.parse(row.columns_json) as string[], config: this.config(row.config_json) };
+  }
+
+  private config(raw: unknown): z.infer<typeof ReportConfig> {
+    const value = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    return ReportConfig.parse(value ?? {});
   }
 
   async create(actor: Actor, input: z.infer<typeof DefinitionBody>) {
@@ -146,8 +178,8 @@ export class ReportBuilderService {
     const id = crypto.randomUUID();
     await this.db.tx(async (tx) => {
       await tx.run(
-        `INSERT INTO report_definitions (id, tenant_id, name, source_code, columns_json, filter_text, is_template, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [id, actor.tenantId, input.name, input.sourceCode, JSON.stringify(input.columns), input.filterText ?? null, input.isTemplate, actor.id, timestamp(), timestamp()],
+        `INSERT INTO report_definitions (id, tenant_id, name, source_code, columns_json, filter_text, is_template, config_json, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [id, actor.tenantId, input.name, input.sourceCode, JSON.stringify(input.columns), input.filterText ?? null, input.isTemplate, JSON.stringify(input.config ?? {}), actor.id, timestamp(), timestamp()],
       );
       await audit(tx, actor, 'report.created', 'report_definition', id, input);
     });
@@ -159,8 +191,8 @@ export class ReportBuilderService {
     await this.assertSource(input);
     await this.db.tx(async (tx) => {
       await tx.run(
-        'UPDATE report_definitions SET name = ?, source_code = ?, columns_json = ?, filter_text = ?, is_template = ?, updated_at = ? WHERE id = ?',
-        [input.name, input.sourceCode, JSON.stringify(input.columns), input.filterText ?? null, input.isTemplate, timestamp(), id],
+        'UPDATE report_definitions SET name = ?, source_code = ?, columns_json = ?, filter_text = ?, is_template = ?, config_json = ?, updated_at = ? WHERE id = ?',
+        [input.name, input.sourceCode, JSON.stringify(input.columns), input.filterText ?? null, input.isTemplate, JSON.stringify(input.config ?? {}), timestamp(), id],
       );
       await audit(tx, actor, 'report.updated', 'report_definition', id, input);
     });
@@ -179,20 +211,56 @@ export class ReportBuilderService {
 
   async clone(actor: Actor, id: string, name: string) {
     const source = await this.definition(actor, id);
-    return this.create(actor, { name, sourceCode: source.source_code, columns: source.columns, filterText: source.filter_text, isTemplate: false });
+    return this.create(actor, { name, sourceCode: source.source_code, columns: source.columns, filterText: source.filter_text, isTemplate: false, config: source.config });
   }
 
   async run(actor: Actor, id: string, q: z.infer<typeof RunQuery>) {
     const definition = await this.definition(actor, id);
-    await loadEntity(this.db, actor, q.entityId);
+    const entity = await loadEntity(this.db, actor, q.entityId);
+    const spec = await this.spec(definition.source_code);
+    const config: z.infer<typeof ReportConfig> = definition.config;
+    const calculated = config.calculated.map((c) => ({ ...c, tree: parseExpression(c.expression, new Set(spec.numeric)) }));
+    const numeric = [...spec.numeric, ...calculated.map((c) => c.key)];
+    const scope = await this.scoped(q);
+
+    // Companies: the one asked for, plus any the definition adds in for the same dates and currency.
+    const others = [...new Set(config.entityIds.filter((e) => e !== q.entityId))];
+    const scopes = [{ ...scope, name: entity.name as string }, ...await Promise.all(others.map((e) => matchingScope(this.db, actor, e, scope, entity.functional_currency)))];
+    const load = async (list: { entityId: string; periodId: string; start: string; end: string }[]) => {
+      const per = await Promise.all(list.map((s) => this.loader.rows(actor, definition.source_code, s)));
+      const rows = per.length > 1 ? combine(per, spec.key!, spec.numeric) : per[0];
+      return rows.map((r) => {
+        const out: Record<string, any> = { ...r };
+        for (const c of calculated) { const v = evaluate(c.tree, out); out[c.key] = v === null ? null : money(v); }
+        return out;
+      });
+    };
+    let rows = await load(scopes);
+    let comparativeLabel: string | null = null;
+    if (config.comparative) {
+      const prior = await Promise.all(scopes.map((s) => comparativeScope(this.db, s.entityId, s, config.comparative!)));
+      if (prior.some((p) => !p)) throw new UnprocessableEntityException('There is no comparative period for every company in this report.');
+      comparativeLabel = `${prior[0]!.start} to ${prior[0]!.end}`;
+      rows = compareRows(rows, await load(prior as any[]), spec.key!, numeric);
+    }
+    const numericAll = new Set([...numeric, ...numeric.flatMap((n) => [`${n}_cmp`, `${n}_change`]), 'line_count']);
     const needle = definition.filter_text?.toLowerCase();
-    const rows = (await this.rows(actor, definition.source_code, q))
-      .filter((r) => !needle || definition.columns.some((c: string) => String(r[c] ?? '').toLowerCase().includes(needle)))
-      .map((r) => Object.fromEntries(definition.columns.map((c: string) => [c, r[c] ?? null])));
-    return { id, name: definition.name, columns: definition.columns, rows };
+    if (needle) rows = rows.filter((r) => definition.columns.some((c: string) => String(r[c] ?? '').toLowerCase().includes(needle)));
+    rows = applyFilters(rows, config.filters, numericAll);
+    if (config.groupBy) rows = groupRows(rows, config.groupBy, [...numericAll].filter((n) => n !== 'line_count' && definition.columns.includes(n)));
+    rows = sortRows(rows, config.sort, numericAll);
+    return {
+      id, name: definition.name, source: spec.code, columns: definition.columns, labels: Object.fromEntries(calculated.map((c) => [c.key, c.label])),
+      companies: scopes.map((s) => s.name), period: { start: scope.start, end: scope.end }, comparative_period: comparativeLabel, grouped_by: config.groupBy ?? null,
+      rows: rows.map((r) => ({
+        ...Object.fromEntries(definition.columns.map((c: string) => [c, r[c] ?? null])),
+        ...(config.groupBy ? {} : { _drill: drillLink(spec.drill, r) }),
+      })),
+    };
   }
 
   private asTable(columns: string[], rows: Record<string, any>[]) {
+    // Drill-down links are for the screen; files carry the report's own columns only.
     return [columns, ...rows.map((r) => columns.map((c) => r[c]))];
   }
 

@@ -24,7 +24,9 @@
     "test:api": "npm test -w apps/api",
     "lint": "biome lint && node scripts/check-secrets.mjs",
     "lint:python": "node -e \"const w=process.platform==='win32';require('child_process').execFileSync(w?'services/calc/.venv/Scripts/ruff.exe':'services/calc/.venv/bin/ruff',['check','services'],{stdio:'inherit'})\"",
-    "lint:secrets": "node scripts/check-secrets.mjs"
+    "lint:secrets": "node scripts/check-secrets.mjs",
+    "db:backup": "node --env-file-if-exists=.env scripts/database-backup-restore.mjs backup",
+    "db:verify-restore": "node --env-file-if-exists=.env scripts/database-backup-restore.mjs verify"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.9"

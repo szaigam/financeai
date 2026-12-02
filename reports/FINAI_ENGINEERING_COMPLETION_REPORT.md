@@ -81,7 +81,7 @@ lender's own variable schedule (uneven instalments, holidays, balloons), validat
 
 | Check | Result |
 |---|---|
-| API suite, all modules | API_RESULT |
+| API suite, all modules (commit 93708a7) | 668 passed, 0 failed (642 baseline + 26 new) |
 | Engine (calc) | 383 passed (379 + 4 new) |
 | AI service | 8 passed |
 | Finance verification (company "syed") | 2,100 passed, 0 failed |

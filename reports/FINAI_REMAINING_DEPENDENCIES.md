@@ -28,13 +28,18 @@ Date: 2026-12-01. Each item names exactly what is missing and who can supply it.
 | 15 | GST Suvidha Provider contract | GST filing | Choose a GSP; adapter not built until chosen |
 | 16 | Identity provider registration | SSO | Organisation settings → SSO |
 
-## Engineering work not done in this phase
+## Engineering work not done (updated 2026-12-02)
 
 | # | Item | Notes |
 |---|---|---|
-| 17 | Monetary approval limits and delegation | Maker-checker is enforced; amount limits by role are not |
-| 18 | Report builder sources beyond TB / P&L / balance sheet; calculated columns, grouping, period comparison | Full reports exist on their pages with exports |
-| 19 | 13-week forecast: monthly view, actual-versus-forecast, saved versions, confidence | Weekly forecast with open items, debt, scheduled items and the ledger run-rate exists |
-| 20 | Browser end-to-end workflow suite; linting | API suite covers workflows at the API |
-| 21 | Staging and production deployment configuration; first CI run (no git remote) | |
+| 17 | Parallel approval steps, approval expiry, department policies; routing bills, payments, credit notes, expenses and risks through the workflow engine | Role steps by amount, delegation, escalation, withdrawal and maker-checker exist for journals (and forecasts) |
+| 18 | Browser click-through workflow tests | API suite and page checks only |
+| 19 | Pre-aggregated period balances | Reports take 27–70 s at 1,000,000 lines (FINAI_PERFORMANCE_REPORT.md) |
+| 20 | Statistical confidence bands on the 13-week cash forecast | Versions, approval, accuracy and evidence mix exist |
+| 21 | Staging and production hosts; first CI run (no git remote); error tracker; uptime monitor; scheduled off-host backups | Runbook and backup/verify tool exist (FINAI_OPERATIONS_RUNBOOK.md) |
 | 22 | Multi-instance scheduler lock | The scheduler is safe on one API instance |
+
+Closed in this phase: delegation, escalation and withdrawal of approvals; report builder sources, calculated fields,
+grouping, filters, comparatives, combined companies and drill-down; forecast monthly view, saved versions, approval,
+actual against forecast and accuracy; linting and secret scanning in CI; DSCR on actual debt reduction and lender
+schedules.

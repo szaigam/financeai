@@ -252,10 +252,9 @@ export class ReportBuilderService {
     return {
       id, name: definition.name, source: spec.code, columns: definition.columns, labels: Object.fromEntries(calculated.map((c) => [c.key, c.label])),
       companies: scopes.map((s) => s.name), period: { start: scope.start, end: scope.end }, comparative_period: comparativeLabel, grouped_by: config.groupBy ?? null,
-      rows: rows.map((r) => ({
-        ...Object.fromEntries(definition.columns.map((c: string) => [c, r[c] ?? null])),
-        ...(config.groupBy ? {} : { _drill: drillLink(spec.drill, r) }),
-      })),
+      rows: rows.map((r) => Object.fromEntries(definition.columns.map((c: string) => [c, r[c] ?? null]))),
+      // Where each line opens (same order as rows); none for grouped lines, which have no single source.
+      drill: rows.map((r) => (config.groupBy ? null : drillLink(spec.drill, r))),
     };
   }
 

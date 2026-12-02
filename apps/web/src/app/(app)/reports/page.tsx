@@ -10,7 +10,7 @@ import { useWorkspace } from '@/lib/context';
 const MONEY = /debit|credit|current|comparative/;
 const OPS: [string, string][] = [['eq', '='], ['ne', '≠'], ['gt', '>'], ['gte', '≥'], ['lt', '<'], ['lte', '≤'], ['contains', 'contains'], ['blank', 'is blank'], ['not_blank', 'is not blank']];
 
-function Table({ columns, rows, numeric, labels = {} }: { columns: string[]; rows: any[]; numeric?: string[]; labels?: Record<string, string> }) {
+function Table({ columns, rows, numeric, labels = {}, drill }: { columns: string[]; rows: any[]; numeric?: string[]; labels?: Record<string, string>; drill?: (string | null)[] }) {
   const isMoney = (c: string) => (numeric ? numeric.includes(c) : MONEY.test(c)) && c !== 'line_count';
   return (
     <div className="overflow-auto">
@@ -21,7 +21,7 @@ function Table({ columns, rows, numeric, labels = {} }: { columns: string[]; row
             <tr key={i}>{columns.map((c, j) => {
               const value = isMoney(c) ? (r[c] === null || r[c] === undefined ? '' : <Money value={r[c]} />) : r[c];
               // The first column opens the line's source (the account's ledger, the journal, the document list) where there is one.
-              return <td key={c} className={isMoney(c) ? 'text-end' : ''}>{j === 0 && r._drill ? <a className="text-accent hover:underline" href={r._drill}>{value}</a> : value}</td>;
+              return <td key={c} className={isMoney(c) ? 'text-end' : ''}>{j === 0 && drill?.[i] ? <a className="text-accent hover:underline" href={drill[i]!}>{value}</a> : value}</td>;
             })}</tr>
           ))}
         </tbody>
@@ -64,9 +64,9 @@ function Builder() {
     mutationFn: () => api('/report-builder/definitions', { method: 'POST', body: { ...form, filterText: form.filterText || null, config } }),
     onSuccess: () => { setForm({ ...form, name: '', columns: [], filterText: '' }); setCfg(EMPTY_CONFIG); refresh(); },
   });
-  const run = useMutation({ mutationFn: (id: string) => api('/report-builder/definitions/' + id + '/run?entityId=' + entity.id + '&periodId=' + period!.id), onSuccess: setResult });
-  const clone = useMutation({ mutationFn: (d: any) => api('/report-builder/definitions/' + d.id + '/clone', { method: 'POST', body: { name: d.name + ' copy' } }), onSuccess: refresh });
-  const remove = useMutation({ mutationFn: (id: string) => api('/report-builder/definitions/' + id, { method: 'DELETE' }), onSuccess: refresh });
+  const run = useMutation({ mutationFn: (id: string) => api(`/report-builder/definitions/${id}/run?entityId=${entity.id}&periodId=${period!.id}`), onSuccess: setResult });
+  const clone = useMutation({ mutationFn: (d: any) => api(`/report-builder/definitions/${d.id}/clone`, { method: 'POST', body: { name: `${d.name} copy` } }), onSuccess: refresh });
+  const remove = useMutation({ mutationFn: (id: string) => api(`/report-builder/definitions/${id}`, { method: 'DELETE' }), onSuccess: refresh });
   const toggleColumn = (c: string) => setForm({ ...form, columns: form.columns.includes(c) ? form.columns.filter((x) => x !== c) : [...form.columns, c] });
   const setFilter = (i: number, patch: object) => setCfg({ ...cfg, filters: cfg.filters.map((f, j) => (j === i ? { ...f, ...patch } : f)) });
   const query = period ? 'entityId=' + entity.id + '&periodId=' + period.id : '';
@@ -178,7 +178,7 @@ function Builder() {
             {result.companies.join(' + ')}, {result.period.start} to {result.period.end}
             {result.comparative_period ? ', compared with ' + result.comparative_period : ''}{result.grouped_by ? ', grouped by ' + humanize(result.grouped_by) : ''}. {result.rows.length} line(s).
           </p>
-          <Table columns={result.columns} rows={result.rows} numeric={resultNumeric} labels={result.labels} />
+          <Table columns={result.columns} rows={result.rows} numeric={resultNumeric} labels={result.labels} drill={result.drill} />
         </Card>
       )}
     </div>

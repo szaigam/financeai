@@ -64,6 +64,7 @@ describe('report builder engine', () => {
     assert.equal(r.labels.net, 'Net');
     assert.match(r.comparative_period, /^2026-01-01 to 2026-01-31$/);
     const rows = byCode(r.rows);
+    const drill = Object.fromEntries(r.rows.map((x: any, i: number) => [x.code, r.drill[i]]));
     // Cash at February end: 100,000 + 40,000 - 15,000 - 5,000 = 120,000; at January end 100,000.
     assert.equal(rows['1000'].closing_debit, '120000.0000');
     assert.equal(rows['1000'].net, '120000.0000');
@@ -72,7 +73,7 @@ describe('report builder engine', () => {
     assert.equal(rows['4000'].net, '-40000.0000');
     assert.equal(rows['4000'].closing_debit_cmp, null); // a line new in February has no comparative, not zero
     assert.deepEqual(r.rows.map((x: any) => x.code), [...r.rows.map((x: any) => x.code)].sort());
-    assert.match(rows['1000']._drill, /^\/accounts\/ledger\?account=[0-9a-f-]{36}$/);
+    assert.match(drill['1000'], /^\/accounts\/ledger\?account=[0-9a-f-]{36}$/);
   });
 
   it('filters, groups and sorts exactly', async () => {
@@ -83,10 +84,12 @@ describe('report builder engine', () => {
 
     // February's ledger lines grouped by account: cash in 40,000, out 20,000, three lines.
     const grouped = await define('GL by account', 'GENERAL_LEDGER', ['code', 'debit', 'credit', 'net', 'line_count'], { groupBy: 'code', sort: [{ column: 'code', direction: 'asc' }] });
-    const g = byCode((await run(grouped)).rows);
+    const gr = await run(grouped);
+    const g = byCode(gr.rows);
     assert.deepEqual([g['1000'].debit, g['1000'].credit, g['1000'].net, g['1000'].line_count], ['40000.0000', '20000.0000', '20000.0000', 3]);
     assert.equal(Object.keys(g).length, 4);
-    assert.equal(g['1000']._drill, undefined); // a grouped line has no single document to open
+    assert.ok(gr.drill.every((d: unknown) => d === null)); // a grouped line has no single document to open
+    assert.ok(gr.rows.every((x: any) => !('_drill' in x)));
   });
 
   it('leaves a calculation blank rather than inventing a figure, and refuses bad definitions', async () => {
